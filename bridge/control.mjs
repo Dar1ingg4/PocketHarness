@@ -115,6 +115,54 @@ const openReasoningMenu = async (rt) => {
   return await waitFor(() => document.querySelector('[data-bionic-reasoning-content]'), 1500, 80);
 };
 const normName = (s) => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim().toLowerCase();
+// --- Send queue (queued follow-up turns shown above the composer) ---
+const activePane = () => {
+  const c = activeComposer();
+  if (!c) return null;
+  const p = c.closest('[data-bionic-session-tab-pane]');
+  if (p) return p;
+  const panes = [...document.querySelectorAll('[data-bionic-session-tab-pane]')].filter((x) => !x.closest('[inert]'));
+  return panes[0] || null;
+};
+const queueItemList = () => {
+  const p = activePane();
+  if (!p) return [];
+  const rem = [...p.querySelectorAll('button[aria-label="Remove queued request"], button[aria-label="Cancel scheduled send"]')];
+  return rem.map((b) => {
+    let it = b;
+    for (let i = 0; i < 6 && it.parentElement; i++) {
+      const cls = typeof it.parentElement.className === 'string' ? it.parentElement.className : '';
+      if (cls.indexOf('flex flex-col gap-1') !== -1) break;
+      it = it.parentElement;
+    }
+    return it;
+  });
+};
+const queueItemText = (it) => {
+  if (!it) return '';
+  const first = it.querySelector('div') || it;
+  const s = plain(first.innerText || first.textContent || '');
+  return s.split('\\n')[0].replace(/\\s+/g, ' ').trim();
+};
+const findQueueItem = (expected, occurrence) => {
+  const items = queueItemList();
+  const want = normName(expected).slice(0, 80);
+  const occ = Math.max(0, Number(occurrence) || 0);
+  if (want) {
+    const matches = items.filter((it) => {
+      const got = normName(queueItemText(it));
+      if (!got) return false;
+      if (got === want) return true;
+      if (got.indexOf(want) === 0) return true;
+      const cut = got.endsWith('…') ? got.slice(0, -1) : got;
+      if (cut.length >= 20 && want.indexOf(cut) === 0) return true;
+      return false;
+    });
+    if (matches.length) return matches[Math.min(occ, matches.length - 1)];
+  }
+  if (!want && items.length) return items[Math.min(occ, items.length - 1)] || null;
+  return null;
+};
 const pendingCard = (c) => {
   if (!c) return null;
   const pressed = [...c.querySelectorAll('button[aria-pressed]')].filter((b) => isShown(b) && !b.disabled);
@@ -205,8 +253,11 @@ export function createControl(cdp) {
    *   working, queueing  -> "Add to send queue"  (queued follow-up)
    *   working, no queue  -> "Send"               (sends and interrupts)
    */
-  async function prompt(sid, text) {
-    return run({ sid, text }, `
+  async function prompt(sid, text, attachments) {
+    const att = Array.isArray(attachments) ? attachments : [];
+    const safeText = typeof text === 'string' ? text : '';
+    if (!safeText.trim() && att.length === 0) return { ok: false, error: 'text_required' };
+    return run({ sid, text: safeText, att }, `
       const c = activeComposer();
       if (!c || composerSid(c) !== sid) return { ok: false, error: 'wrong_active_session', active: composerSid(c) };
       const ed = composerEditor(c);
@@ -219,17 +270,55 @@ export function createControl(cdp) {
       sel.addRange(range);
       document.execCommand('delete');
       await sleep(60);
-      document.execCommand('insertText', false, text);
-      await sleep(150);
-      let got = plain(ed.textContent);
-      if (!shrink(got)) {
+      const caretToEnd = () => {
         ed.focus();
-        document.execCommand('insertText', false, text);
-        await sleep(220);
-        got = plain(ed.textContent);
+        const s = window.getSelection();
+        const r = document.createRange();
+        r.selectNodeContents(ed);
+        r.collapse(false);
+        s.removeAllRanges();
+        s.addRange(r);
+      };
+      // Attachments: paste synthetic File objects into the editor; Bionic's
+      // paste handler uploads them to its own file store and inserts chips.
+      const chipCount = () => ed.querySelectorAll('[contenteditable="false"]').length;
+      let imported = 0;
+      for (const a of att) {
+        const bin = atob(a.b64 || '');
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const file = new File([bytes], a.name || 'file', { type: a.mime || 'application/octet-stream' });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const before = chipCount();
+        caretToEnd();
+        ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        const okChip = await waitFor(() => (chipCount() > before ? true : null), 30000, 150);
+        if (!okChip) return { ok: false, error: 'attachment_import_failed', name: a.name || '', imported: imported };
+        imported++;
+        await sleep(150);
       }
-      if (!shrink(got)) return { ok: false, error: 'insert_failed' };
-      if (shrink(got) !== shrink(text)) return { ok: false, error: 'text_mismatch', got: got.slice(0, 160) };
+      let got = plain(ed.textContent);
+      if (shrink(text)) {
+        if (shrink(got).indexOf(shrink(text)) === -1) {
+          caretToEnd();
+          document.execCommand('insertText', false, text);
+          await sleep(180);
+          got = plain(ed.textContent);
+        }
+        if (shrink(got).indexOf(shrink(text)) === -1) {
+          caretToEnd();
+          document.execCommand('insertText', false, text);
+          await sleep(220);
+          got = plain(ed.textContent);
+        }
+        if (shrink(got).indexOf(shrink(text)) === -1) {
+          if (!imported) return { ok: false, error: 'insert_failed', got: got.slice(0, 160) };
+          return { ok: false, error: 'text_mismatch', got: got.slice(0, 160), imported: imported };
+        }
+      } else if (!imported) {
+        return { ok: false, error: 'insert_failed' };
+      }
       const prim = composerPrimary(c);
       if (!prim) return { ok: false, error: 'no_primary_button' };
       let label = prim.getAttribute('aria-label') || '';
@@ -249,8 +338,8 @@ export function createControl(cdp) {
         const e2 = composerEditor(c);
         return e2 && shrink(e2.textContent) === '' ? true : null;
       }, 1500, 100);
-      return { ok: true, action: label, queued: label !== 'Send', cleared: !!cleared };
-    `, 15000);
+      return { ok: true, action: label, queued: label !== 'Send', cleared: !!cleared, attachments: imported };
+    `, att.length ? 180000 : 15000);
   }
 
   /** Stop the current turn of the active session (button reads "Interrupt"). */
@@ -459,5 +548,162 @@ export function createControl(cdp) {
     `, 15000);
   }
 
-  return { status, open, prompt, interrupt, models, setModel, setReasoning, newChat, answer };
+  // -------------------------------------------------------------------------
+  // Send queue: queued follow-up turns shown in a panel above the composer.
+  // Items are matched by their text (Bionic renders the first ~120 chars).
+  // -------------------------------------------------------------------------
+
+  /** Remove a queued message from Bionic's send queue (trash button). */
+  async function queueRemove(sid, expectedText, occurrence) {
+    return run({ sid: sid || '', expectedText: expectedText || '', occurrence: occurrence || 0 }, `
+      const c = activeComposer();
+      if (!c || (sid && composerSid(c) !== sid)) return { ok: false, error: 'wrong_active_session', active: composerSid(c) };
+      const it = findQueueItem(expectedText, occurrence);
+      if (!it) return { ok: false, error: 'queue_item_not_found', count: queueItemList().length };
+      const btn = it.querySelector('button[aria-label="Remove queued request"], button[aria-label="Cancel scheduled send"]');
+      if (!btn) return { ok: false, error: 'remove_button_not_found' };
+      btn.click();
+      const gone = await waitFor(() => (queueItemList().indexOf(it) === -1 ? true : null), 2500, 80);
+      return gone ? { ok: true } : { ok: false, error: 'remove_timeout' };
+    `, 10000);
+  }
+
+  /** Toggle "Steer after tools" on a queued message. */
+  async function queueSteer(sid, expectedText, occurrence, steering) {
+    return run({ sid: sid || '', expectedText: expectedText || '', occurrence: occurrence || 0, steering: !!steering }, `
+      const c = activeComposer();
+      if (!c || (sid && composerSid(c) !== sid)) return { ok: false, error: 'wrong_active_session', active: composerSid(c) };
+      const it = findQueueItem(expectedText, occurrence);
+      if (!it) return { ok: false, error: 'queue_item_not_found', count: queueItemList().length };
+      const sel = 'button[aria-label="Steer after tools"], button[aria-label="Cancel steering"]';
+      const btn = it.querySelector(sel);
+      if (!btn) return { ok: false, error: 'steer_button_not_found' };
+      const pressed = btn.getAttribute('aria-pressed') === 'true' || (btn.getAttribute('aria-label') || '') === 'Cancel steering';
+      if (pressed === steering) return { ok: true, steering: pressed, unchanged: true };
+      btn.click();
+      await sleep(450);
+      return { ok: true, steering: steering, unchanged: false };
+    `, 10000);
+  }
+
+  /** Edit a queued message: pencil -> composer enters "Save to queue" mode -> replace text -> save. */
+  async function queueEdit(sid, expectedText, occurrence, newText) {
+    return run({ sid: sid || '', expectedText: expectedText || '', occurrence: occurrence || 0, newText: newText || '' }, `
+      const c = activeComposer();
+      if (!c || (sid && composerSid(c) !== sid)) return { ok: false, error: 'wrong_active_session', active: composerSid(c) };
+      const ed = composerEditor(c);
+      const prim = composerPrimary(c);
+      if (!ed || !prim) return { ok: false, error: 'no_editor' };
+      if (!newText.trim()) return { ok: false, error: 'text_required' };
+      const it = findQueueItem(expectedText, occurrence);
+      if (!it) return { ok: false, error: 'queue_item_not_found', count: queueItemList().length };
+      const pencil = it.querySelector('button[aria-label="Edit queued request"]');
+      if (!pencil) return { ok: false, error: 'edit_button_not_found' };
+      pencil.click();
+      const entered = await waitFor(() => ((prim.getAttribute('aria-label') || '') === 'Save to queue' ? true : null), 3000, 80);
+      if (!entered) return { ok: false, error: 'edit_mode_not_entered', label: prim.getAttribute('aria-label') || '' };
+      const cancelEdit = () => {
+        const p = activePane();
+        const cb = p ? p.querySelector('button[aria-label="Cancel queued request edit"]') : null;
+        if (cb) cb.click();
+      };
+      const setEditor = (text) => {
+        ed.focus();
+        const s = window.getSelection();
+        const r = document.createRange();
+        r.selectNodeContents(ed);
+        s.removeAllRanges();
+        s.addRange(r);
+        document.execCommand('delete');
+        document.execCommand('insertText', false, text);
+      };
+      setEditor(newText);
+      await sleep(200);
+      let got = plain(ed.textContent);
+      if (shrink(got) !== shrink(newText)) {
+        setEditor(newText);
+        await sleep(250);
+        got = plain(ed.textContent);
+      }
+      if (shrink(got) !== shrink(newText)) {
+        cancelEdit();
+        return { ok: false, error: 'text_mismatch', got: got.slice(0, 160) };
+      }
+      if ((prim.getAttribute('aria-label') || '') !== 'Save to queue') {
+        cancelEdit();
+        return { ok: false, error: 'edit_mode_lost', label: prim.getAttribute('aria-label') || '' };
+      }
+      prim.click();
+      const saved = await waitFor(() => ((prim.getAttribute('aria-label') || '') === 'Save to queue' ? null : true), 4000, 100);
+      if (!saved) return { ok: false, error: 'save_timeout' };
+      await sleep(250);
+      return { ok: true };
+    `, 15000);
+  }
+
+  // -------------------------------------------------------------------------
+  // Shell mode: the "Shell mode" combobox in the composer (command approvals)
+  //   off | manualReview (Ask every time) | autoReview | allowAll
+  // -------------------------------------------------------------------------
+
+  async function shellMode(sid, value) {
+    return run({ sid: sid || '', value: value || '' }, `
+      const labels = { off: 'Off', manualReview: 'Ask every time', autoReview: 'Auto Review', allowAll: 'Allow all' };
+      const label = labels[value] || '';
+      if (!label) return { ok: false, error: 'bad_shell_mode' };
+      const c = activeComposer();
+      if (!c || (sid && composerSid(c) !== sid)) return { ok: false, error: 'wrong_active_session', active: composerSid(c) };
+      const btn = c.querySelector('button[aria-label="Shell mode"]');
+      if (!btn) return { ok: false, error: 'no_shell_mode_button' };
+      btn.scrollIntoView({ block: 'nearest' });
+      await sleep(120);
+      const pt = (el, type, buttons) => {
+        const r = el.getBoundingClientRect();
+        const init = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: buttons, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+        if (type === 'mousedown' || type === 'mouseup' || type === 'click') el.dispatchEvent(new MouseEvent(type, Object.assign({}, init, { detail: 1 })));
+        else el.dispatchEvent(new PointerEvent(type, init));
+      };
+      const closeMenu = async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+        await sleep(220);
+      };
+      pt(btn, 'pointerdown', 1);
+      await sleep(120);
+      pt(btn, 'pointerup', 0);
+      pt(btn, 'mousedown', 0);
+      pt(btn, 'mouseup', 0);
+      pt(btn, 'click', 0);
+      const opts = await waitFor(() => {
+        const list = [...document.querySelectorAll('[role="option"]')];
+        return list.length ? list : null;
+      }, 2000, 80);
+      if (!opts) return { ok: false, error: 'menu_not_opened' };
+      const want = normName(label);
+      const target = opts.find((o) => normName(o.innerText || '') === want)
+        || opts.find((o) => normName(o.innerText || '').indexOf(want) === 0)
+        || opts.find((o) => normName(o.innerText || '').indexOf(want) !== -1);
+      if (!target) {
+        const options = opts.map((o) => (o.innerText || '').split('\\n')[0].trim());
+        await closeMenu();
+        return { ok: false, error: 'option_not_found', options: options };
+      }
+      const checked = target.getAttribute('data-state') === 'checked';
+      if (checked) {
+        await closeMenu();
+        return { ok: true, mode: value, changed: false };
+      }
+      const r = target.getBoundingClientRect();
+      const pm = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+      target.dispatchEvent(new PointerEvent('pointermove', pm));
+      await sleep(60);
+      target.dispatchEvent(new PointerEvent('pointerup', pm));
+      target.dispatchEvent(new MouseEvent('click', Object.assign({}, pm, { detail: 1 })));
+      const closed = await waitFor(() => (document.querySelector('[role="listbox"]') ? null : true), 2000, 80);
+      if (!closed) await closeMenu();
+      await sleep(250);
+      return { ok: true, mode: value, changed: true };
+    `, 15000);
+  }
+
+  return { status, open, prompt, interrupt, models, setModel, setReasoning, newChat, answer, queueRemove, queueSteer, queueEdit, shellMode };
 }

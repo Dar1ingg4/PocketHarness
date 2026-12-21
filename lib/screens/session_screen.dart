@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_recognition_error.dart' show SpeechRecognitionError;
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../api.dart';
 import '../control_text.dart';
@@ -11,6 +14,8 @@ import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
+import '../widgets/queue_panel.dart';
+import '../widgets/shell_mode_sheet.dart';
 
 class SessionScreen extends StatefulWidget {
   const SessionScreen({
@@ -64,21 +69,50 @@ class _SessionScreenState extends State<SessionScreen> {
   bool _stickToBottom = false;
   bool _wasAtBottomOnFocus = false;
 
+  // Send queue (Bionic only; polled when the harness supports it)
+  List<QueueItem> _queueItems = const [];
+  bool _queueSupported = true;
+  bool _queueExpanded = true;
+  bool _queuePolling = false;
+  String? _queueBusyId;
+  String? _queueBusyAction;
+
+  // Attachments uploaded to the gateway, waiting for the next message
+  static const int _maxAttachments = 8;
+  static const int _maxUploadBytes = 25 * 1024 * 1024;
+  final List<UploadedFile> _pendingAttachments = [];
+  bool _uploading = false;
+
+  // Voice dictation (device speech recognition)
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _speechInit = false;
+  bool _speechStarting = false;
+  bool _voiceListening = false;
+  String _voiceBase = '';
+
+  // Shell-command approval policy change in flight
+  bool _shellBusy = false;
+
   @override
   void initState() {
     super.initState();
     _load();
     _pollControl();
+    _pollQueue();
     _composerFocus.addListener(_onFocusChanged);
     _timer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
       _poll();
       _pollControl();
+      _pollQueue();
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    try {
+      _speech.cancel();
+    } catch (_) {}
     _scroll.dispose();
     _composer.dispose();
     _composerFocus.removeListener(_onFocusChanged);
@@ -132,6 +166,7 @@ class _SessionScreenState extends State<SessionScreen> {
         _loading = false;
       });
       _scrollToBottomSoon();
+      _pollQueue();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -163,7 +198,8 @@ class _SessionScreenState extends State<SessionScreen> {
         s.queuedCount != m.queuedCount ||
         s.model != m.model ||
         s.modelDisplay != m.modelDisplay ||
-        s.reasoning != m.reasoning;
+        s.reasoning != m.reasoning ||
+        s.shellMode != m.shellMode;
   }
 
   Future<void> _poll() async {
@@ -290,6 +326,7 @@ class _SessionScreenState extends State<SessionScreen> {
 
   bool get _canSend => !_accessLost && widget.client.can('send') && widget.client.harnessCan('send');
   bool get _canModels => !_accessLost && widget.client.can('models') && widget.client.harnessCan('models');
+  bool get _canShellMode => !_accessLost && widget.client.harnessCan('shellMode') && _meta?.shellMode != null;
 
   bool get _activeInHarness =>
       _control != null && _control!.available && _control!.composer?.sessionId == widget.sessionId;
@@ -337,14 +374,27 @@ class _SessionScreenState extends State<SessionScreen> {
       _toast('This device is not allowed to send tasks');
       return;
     }
+    if (_uploading) {
+      _toast('Wait until the upload finishes');
+      return;
+    }
     final text = _composer.text.trim();
-    if (text.isEmpty || _controlBusy) return;
+    final files = List<UploadedFile>.of(_pendingAttachments);
+    if ((text.isEmpty && files.isEmpty) || _controlBusy) return;
+    if (_voiceListening) await _stopVoice();
+    if (!mounted) return;
     setState(() => _controlBusy = true);
-    final r = await widget.client.controlPost('prompt', {
+    final body = <String, dynamic>{
       'projectId': widget.projectId,
       'sessionId': widget.sessionId,
       'text': text,
-    });
+    };
+    if (files.isNotEmpty) {
+      body['attachments'] = [
+        for (final f in files) {'id': f.id, 'name': f.name},
+      ];
+    }
+    final r = await widget.client.controlPost('prompt', body);
     if (!mounted) return;
     if (r.ok) {
       _composer.clear();
@@ -352,16 +402,365 @@ class _SessionScreenState extends State<SessionScreen> {
       setState(() {
         _hasText = false;
         _controlBusy = false;
+        _pendingAttachments.clear();
       });
       if (r.queued) _toast('Added to send queue');
       await Future<void>.delayed(const Duration(milliseconds: 500));
       _poll();
       _pollControl();
+      _pollQueue();
       await Future<void>.delayed(const Duration(milliseconds: 900));
       _poll();
+      _pollQueue();
     } else {
       setState(() => _controlBusy = false);
       _toast(controlErrorText(r.error, fallback: 'Could not send the message'));
+      _pollControl();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Send queue: list, Send now, Steer, Edit, Delete
+  // ---------------------------------------------------------------------------
+
+  Future<void> _pollQueue() async {
+    if (_queuePolling || !mounted || _accessLost || !widget.client.harnessCan('queue')) return;
+    _queuePolling = true;
+    try {
+      final q = await widget.client.queue(widget.projectId, widget.sessionId);
+      if (!mounted) return;
+      if (!q.supported) {
+        if (_queueSupported || _queueItems.isNotEmpty) {
+          setState(() {
+            _queueSupported = false;
+            _queueItems = const [];
+          });
+        }
+        return;
+      }
+      final prev = _queueItems;
+      var same = _queueSupported && prev.length == q.items.length;
+      if (same) {
+        for (var i = 0; i < prev.length; i++) {
+          final a = prev[i];
+          final b = q.items[i];
+          if (a.id != b.id ||
+              a.text != b.text ||
+              a.isSteering != b.isSteering ||
+              a.attachments != b.attachments ||
+              a.scheduledForTimestamp != b.scheduledForTimestamp) {
+            same = false;
+            break;
+          }
+        }
+      }
+      if (!same) {
+        setState(() {
+          _queueSupported = true;
+          _queueItems = q.items;
+        });
+      }
+    } catch (_) {
+      // Keep the last good queue; the next tick retries.
+    } finally {
+      _queuePolling = false;
+    }
+  }
+
+  Future<void> _queueAction(
+    QueueItem item,
+    String action, {
+    Map<String, dynamic> extra = const {},
+    String? busyAction,
+  }) async {
+    if (_queueBusyId != null) return;
+    if (!_canSend) {
+      _toast('This device is not allowed to manage the queue');
+      return;
+    }
+    setState(() {
+      _queueBusyId = item.id;
+      _queueBusyAction = busyAction ?? action;
+    });
+    final r = await widget.client.controlPost(action, {
+      'projectId': widget.projectId,
+      'sessionId': widget.sessionId,
+      'queuedUserTurnId': item.id,
+      ...extra,
+    });
+    if (!mounted) return;
+    setState(() {
+      _queueBusyId = null;
+      _queueBusyAction = null;
+    });
+    if (r.ok) {
+      if (action == 'queue_send_now') {
+        _stickToBottom = true;
+        if (r.warning == 'queue_copy_remains') {
+          _toast('Sent, but a copy is still in the queue — remove it manually.');
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      _pollQueue();
+      _poll();
+      _pollControl();
+    } else {
+      _toast(controlErrorText(r.error, fallback: 'Could not update the queue'));
+      _pollQueue();
+      _pollControl();
+    }
+  }
+
+  Future<void> _queueRemove(QueueItem item) async {
+    await _queueAction(item, 'queue_remove', busyAction: 'remove');
+  }
+
+  Future<void> _queueSteer(QueueItem item) async {
+    await _queueAction(
+      item,
+      'queue_steer',
+      extra: {'steering': !item.isSteering},
+      busyAction: 'steer',
+    );
+  }
+
+  Future<void> _queueSendNow(QueueItem item) async {
+    if (_working) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: BColor.panel,
+          title: const Text('Send now?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          content: const Text(
+            'This stops the current turn and sends this queued message right away. The rest of the queue stays queued.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(128, 42)),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Stop and send'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    await _queueAction(item, 'queue_send_now', busyAction: 'send');
+  }
+
+  Future<void> _queueEdit(QueueItem item) async {
+    final ctrl = TextEditingController(text: item.text);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: BColor.panel,
+        title: const Text('Edit queued message', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          minLines: 2,
+          maxLines: 6,
+          decoration: const InputDecoration(hintText: 'Message text'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(96, 42)),
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (res == null || res.isEmpty || res == item.text.trim()) return;
+    if (!mounted) return;
+    await _queueAction(item, 'queue_edit', extra: {'text': res}, busyAction: 'edit');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Attachments: pick files on the phone, upload them to the gateway
+  // ---------------------------------------------------------------------------
+
+  Future<void> _pickAttachments() async {
+    if (_uploading || _controlBusy) return;
+    if (!_canSend) {
+      _toast('This device is not allowed to send attachments');
+      return;
+    }
+    if (!widget.client.harnessCan('attachments')) {
+      _toast('This harness does not support attachments');
+      return;
+    }
+    if (_pendingAttachments.length >= _maxAttachments) {
+      _toast('Up to $_maxAttachments attachments per message');
+      return;
+    }
+    List<PlatformFile> picked;
+    try {
+      picked = await FilePicker.pickFiles(dialogTitle: 'Attach files');
+    } catch (_) {
+      _toast('Could not open the file picker');
+      return;
+    }
+    if (!mounted || picked.isEmpty) return;
+    setState(() => _uploading = true);
+    String? problem;
+    for (final f in picked) {
+      if (_pendingAttachments.length >= _maxAttachments) {
+        problem ??= 'Up to $_maxAttachments attachments per message';
+        break;
+      }
+      try {
+        final bytes = await f.readAsBytes();
+        if (bytes.isEmpty) {
+          problem ??= '${f.name}: the file is empty';
+          continue;
+        }
+        if (bytes.length > _maxUploadBytes) {
+          problem ??= '${f.name}: larger than 25 MB';
+          continue;
+        }
+        final up = await widget.client.uploadFile(
+          name: f.name,
+          bytes: bytes,
+          mime: mimeTypeForName(f.name),
+        );
+        if (!mounted) return;
+        setState(() => _pendingAttachments.add(up));
+      } on ApiException catch (e) {
+        problem ??= '${f.name}: ${e.message}';
+      } catch (_) {
+        problem ??= '${f.name}: upload failed';
+      }
+    }
+    if (!mounted) return;
+    setState(() => _uploading = false);
+    if (problem != null) _toast(problem);
+  }
+
+  void _removeAttachment(UploadedFile f) {
+    setState(() => _pendingAttachments.removeWhere((x) => x.id == f.id));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Voice dictation (device speech recognition)
+  // ---------------------------------------------------------------------------
+
+  Future<void> _stopVoice() async {
+    try {
+      await _speech.stop();
+    } catch (_) {}
+    if (mounted) setState(() => _voiceListening = false);
+  }
+
+  Future<void> _toggleVoice() async {
+    if (_voiceListening) {
+      await _stopVoice();
+      return;
+    }
+    if (_speechStarting || !_canSend) return;
+    setState(() => _speechStarting = true);
+    try {
+      if (!_speechInit) {
+        final ok = await _speech.initialize(onStatus: _onSpeechStatus, onError: _onSpeechError);
+        _speechInit = ok;
+        if (!ok) {
+          if (!mounted) return;
+          setState(() => _speechStarting = false);
+          _toast('Speech recognition is not available on this device. Enable Google speech services or use the keyboard.');
+          return;
+        }
+      }
+      if (!mounted) return;
+      _voiceBase = _composer.text;
+      final base = _voiceBase;
+      await _speech.listen(
+        onResult: (r) {
+          if (!mounted) return;
+          final words = r.recognizedWords.trim();
+          final joined = base.trim().isEmpty ? words : (words.isEmpty ? base : '${base.trimRight()} $words');
+          _composer.value = TextEditingValue(
+            text: joined,
+            selection: TextSelection.collapsed(offset: joined.length),
+          );
+          final has = joined.trim().isNotEmpty;
+          if (has != _hasText) setState(() => _hasText = has);
+        },
+        listenOptions: stt.SpeechListenOptions(
+          partialResults: true,
+          cancelOnError: true,
+          listenMode: stt.ListenMode.dictation,
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _speechStarting = false;
+        _voiceListening = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _speechStarting = false;
+        _voiceListening = false;
+      });
+      _toast('Speech recognition is not available on this device');
+    }
+  }
+
+  void _onSpeechStatus(String status) {
+    if (!mounted) return;
+    if (status == 'done' || status == 'notListening') {
+      if (_voiceListening) setState(() => _voiceListening = false);
+    }
+  }
+
+  void _onSpeechError(SpeechRecognitionError err) {
+    if (!mounted) return;
+    if (_voiceListening) setState(() => _voiceListening = false);
+    final msg = err.errorMsg;
+    if (msg.isNotEmpty && msg != 'error_no_match' && msg != 'error_speech_timeout') {
+      _toast('Voice input error: $msg');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shell-command approval policy
+  // ---------------------------------------------------------------------------
+
+  Future<void> _openShellSheet() async {
+    if (!widget.client.can('admin')) {
+      _toast('This device is not allowed to change shell command settings');
+      return;
+    }
+    if (_shellBusy) return;
+    final current = _meta?.shellMode ?? 'autoReview';
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: BColor.panel,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (_) => ShellModeSheet(current: current),
+    );
+    if (chosen == null || !mounted || chosen == current) return;
+    setState(() => _shellBusy = true);
+    final r = await widget.client.controlPost('shell_mode', {
+      'projectId': widget.projectId,
+      'sessionId': widget.sessionId,
+      'mode': chosen,
+    });
+    if (!mounted) return;
+    setState(() => _shellBusy = false);
+    if (r.ok) {
+      final mode = r.shellMode.isNotEmpty ? r.shellMode : chosen;
+      setState(() => _meta = _meta?.copyWith(shellMode: mode));
+      _toast('Shell mode: ${shellModeInfo(mode).label}');
+      _poll();
+      _pollControl();
+    } else {
+      _toast(controlErrorText(r.error, fallback: 'Could not change the shell mode'));
+      _poll();
       _pollControl();
     }
   }
@@ -614,6 +1013,20 @@ class _SessionScreenState extends State<SessionScreen> {
                   ? 'Remote control offline — ${widget.client.harnessHint}'
                   : 'Remote control is not available for this harness',
             ),
+          if (_queueSupported && _queueItems.isNotEmpty)
+            QueuePanel(
+              items: _queueItems,
+              expanded: _queueExpanded,
+              canAct: _canSend,
+              working: _working,
+              busyId: _queueBusyId,
+              busyAction: _queueBusyAction,
+              onToggle: () => setState(() => _queueExpanded = !_queueExpanded),
+              onSendNow: _queueSendNow,
+              onSteer: _queueSteer,
+              onEdit: _queueEdit,
+              onRemove: _queueRemove,
+            ),
           if (_pendingHere != null)
             PendingApprovalCard(
               approval: _pendingHere!,
@@ -632,6 +1045,15 @@ class _SessionScreenState extends State<SessionScreen> {
               modelLabel: _chipModel,
               reasoningLabel: _chipReasoning,
               hint: _working ? 'Send a follow-up message' : 'Ask the agent to do something',
+              attachments: _pendingAttachments,
+              onRemoveAttachment: _removeAttachment,
+              uploading: _uploading,
+              onAttachTap: widget.client.harnessCan('attachments') ? _pickAttachments : null,
+              onVoiceTap: _toggleVoice,
+              voiceBusy: _speechStarting,
+              voiceListening: _voiceListening,
+              shellMode: _canShellMode ? (meta?.shellMode ?? 'autoReview') : null,
+              onShellTap: _openShellSheet,
               onChanged: (v) {
                 final has = v.trim().isNotEmpty;
                 if (has != _hasText) setState(() => _hasText = has);

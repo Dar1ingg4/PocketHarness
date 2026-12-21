@@ -35,6 +35,18 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 - Send prompts from the composer; if the session is busy the message is queued
   (Bionic's *Add to send queue*), with a queued counter in the status bar.
+- **Send queue panel** (above the composer, collapsible): the messages waiting
+  for the current turn, each with **Send now** (stops the current turn and sends
+  it right away — asks for confirmation when a turn is running), **Steer after
+  tools** (bolt toggle), **Edit** (in-place dialog) and **Remove from queue**.
+- **Attachments** (paperclip): pick one or more files on the phone (up to 8 per
+  message, 25 MB each) — they are uploaded to the gateway and attached to the
+  next prompt; chips above the input show name and size, tap ✕ to remove.
+- **Shell mode** button (shield / robot / warning icon, colour shows the
+  policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
+  Bionic's Command approval settings (requires the `admin` permission).
+- **Voice dictation** (microphone): dictates into the composer using the
+  phone's speech recognizer; works with existing text and appends to it.
 - **Stop** to interrupt the current turn.
 - Approval cards above the composer (choice buttons, plus free-form answer for
   "No, tell the agent to do something else").
@@ -78,7 +90,7 @@ Three adapters ship in the box:
 
 | Adapter | What it talks to | Capabilities |
 | --- | --- | --- |
-| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval` |
+| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode` |
 | `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
 | `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat` |
 
@@ -264,7 +276,9 @@ possible returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | `GET /api/projects/:pid/sessions?includeTransient=1` | Sessions of a project |
 | `GET /api/projects/:pid/sessions/:sid` | Session metadata |
 | `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Transcript pages (`before` = older cursor, `head` = poll for changes) |
+| `GET /api/projects/:pid/sessions/:sid/queue` | Queued follow-up turns: `{items: [{id, type, text, createdAt, isSteering, scheduledForTimestamp?, attachments}]}` (capability `queue`; `supported: false` otherwise) |
 | `GET /api/projects/:pid/files/:storeKey` | Images / attachments (capability `files`) |
+| `POST /api/uploads` | Upload a phone attachment: raw body, `X-File-Name` header (URI-encoded), `Content-Type`; returns `{upload: {id, name, size, mime}}` (`send` scope, capability `attachments`, 25 MB limit) |
 
 **Control** (capability-gated; `not_supported` when the adapter lacks it)
 
@@ -272,8 +286,13 @@ possible returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | --- | --- |
 | `GET /api/control/status` | Control interface state, active composer, pending approval, tabs |
 | `GET /api/control/models?projectId=&sessionId=` | Models and reasoning levels (capability `models`) |
-| `POST /api/control/prompt` `{projectId, sessionId, text}` | Send a prompt / queue a message (capability `send`) |
+| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Send a prompt / queue a message, optionally with uploaded files (capability `send`) |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop the current turn (capability `interrupt`) |
+| `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Remove a queued message (capability `queue`) |
+| `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Edit a queued message (capability `queue`) |
+| `POST /api/control/queue_steer` `{projectId, sessionId, queuedUserTurnId, steering}` | Toggle *Steer after tools* (capability `queue`) |
+| `POST /api/control/queue_send_now` `{projectId, sessionId, queuedUserTurnId}` | Interrupt the current turn and send this message right away (capability `queue`) |
+| `POST /api/control/shell_mode` `{projectId, sessionId, mode}` | `off` · `manualReview` · `autoReview` · `allowAll` — shell-command approval policy (`admin` scope, capability `shellMode`) |
 | `POST /api/control/model` `{projectId, sessionId, name}` | Pick a model (capability `models`) |
 | `POST /api/control/reasoning` `{projectId, sessionId, level}` | Pick a reasoning level (capability `reasoning`) |
 | `POST /api/control/answer` `{projectId, sessionId, label, freeForm?}` | Answer a pending approval (capability `approvals`) |
@@ -302,7 +321,11 @@ cannot send), the master token, or a device with the `admin` scope.
 Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 `no_api_key`, `model_required`, `command_failed`, `command_timeout`,
 `cli_not_configured`, `session_not_in_sidebar`, `wrong_active_session`,
-`model_not_found`, `free_form_required`, `choice_not_found`, `not_working`.
+`model_not_found`, `free_form_required`, `choice_not_found`, `not_working`,
+`queue_item_gone`, `queue_item_has_attachments`, `queue_item_empty`,
+`queuedUserTurnId_required`, `bad_shell_mode`, `interrupt_timeout`,
+`session_became_busy`, `attachment_not_found`, `too_many_attachments`,
+`attachments_too_large`, `too_large`.
 
 ## Security
 
@@ -336,6 +359,12 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   A message sent while the session is busy is queued by Bionic; Stop interrupts
   only the current turn. Bionic must run with `--remote-debugging-port=9222`
   for control (otherwise view-only).
+- **Send queue / attachments / shell mode** exist for the Bionic adapter only;
+  other adapters report `not_supported` and the app hides those controls.
+  Editing, Send now and Steer need the desktop UI, so messages that carry
+  attachments can only be removed from the queue from the phone (Bionic
+  re-inserts attachment chips only for composer text). Changing the shell mode
+  needs the `admin` permission; a `send`-only device gets a clear message.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
   itself. Its **Stop** revokes *all* devices active in that window (remembered
@@ -364,7 +393,8 @@ bridge/
     cli.mjs               generic command-line adapter
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
   auth.mjs                password (scrypt), access requests, devices, scopes, rate limit
-  control.mjs, cdp.mjs    Bionic UI control over CDP
+  control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode)
+  uploads.mjs             temporary storage for phone attachments (~/.pocketharness/uploads)
   indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop)
   admin.html              local admin page http://127.0.0.1:8787/admin
   start-bridge.cmd        Windows launcher
@@ -412,8 +442,8 @@ has the shared JSON chat store and paging helpers.
 ## Development
 
 ```sh
-# gateway tests (3 suites: OpenAI adapter, CLI adapter, access control)
-node --test bridge/test/
+# gateway tests (OpenAI adapter, CLI adapter, access control, uploads/queue/scopes)
+node --test bridge/test/*.test.mjs
 
 # Flutter
 flutter pub get

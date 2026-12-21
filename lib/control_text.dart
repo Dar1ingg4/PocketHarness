@@ -84,6 +84,37 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       return 'The harness on the PC is not reachable.';
     case 'session_busy':
       return 'The session is still working. Wait for it to finish or stop it first.';
+    case 'session_became_busy':
+      return 'The session started working again. Try Send now once more.';
+    case 'queue_item_gone':
+      return 'This queued message is no longer in the queue.';
+    case 'queuedUserTurnId_required':
+      return 'Queued message id is missing.';
+    case 'text_required':
+    case 'queue_item_empty':
+      return 'The message text is empty.';
+    case 'queue_item_has_attachments':
+      return 'Messages with attachments can only be removed from the queue; edit or send them from the PC.';
+    case 'queue_item_not_found':
+    case 'remove_button_not_found':
+    case 'edit_button_not_found':
+    case 'steer_button_not_found':
+      return 'Could not find that queued message in the harness. Refresh and try again.';
+    case 'remove_timeout':
+      return 'The harness did not remove the queued message in time. Try again.';
+    case 'bad_shell_mode':
+      return 'Unknown shell-command policy.';
+    case 'interrupt_timeout':
+      return 'The current turn did not stop in time. Try again.';
+    case 'attachment_not_found':
+    case 'attachment_missing':
+      return 'An attached file is no longer available. Attach it again.';
+    case 'too_many_attachments':
+      return 'Too many attachments for one message (max 8).';
+    case 'attachments_too_large':
+      return 'Attachments are too large (max 30 MB per message).';
+    case 'too_large':
+      return 'The file is too large (max 25 MB).';
     case 'model_required':
       return 'Pick a model first.';
     case 'command_failed':
@@ -105,4 +136,96 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       }
       return c;
   }
+}
+
+/// Shell-command approval policies, in the order Bionic shows them.
+class ShellModeInfo {
+  const ShellModeInfo(this.id, this.label, this.description);
+
+  final String id;
+  final String label;
+  final String description;
+}
+
+const List<ShellModeInfo> kShellModes = [
+  ShellModeInfo('off', 'Off', "Don't allow shell commands"),
+  ShellModeInfo('manualReview', 'Ask every time', 'Get asked to review each command'),
+  ShellModeInfo('autoReview', 'Auto Review', 'Agent reviews commands for you'),
+  ShellModeInfo('allowAll', 'Allow all', 'Allow the agent to run any command'),
+];
+
+ShellModeInfo shellModeInfo(String? id) {
+  for (final m in kShellModes) {
+    if (m.id == id) return m;
+  }
+  return kShellModes[2]; // autoReview is Bionic's default
+}
+
+/// Best-effort MIME type by file extension for uploads.
+String mimeTypeForName(String name) {
+  final dot = name.lastIndexOf('.');
+  final ext = dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
+  switch (ext) {
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'gif':
+      return 'image/gif';
+    case 'webp':
+      return 'image/webp';
+    case 'heic':
+      return 'image/heic';
+    case 'bmp':
+      return 'image/bmp';
+    case 'svg':
+      return 'image/svg+xml';
+    case 'pdf':
+      return 'application/pdf';
+    case 'json':
+      return 'application/json';
+    case 'xml':
+      return 'application/xml';
+    case 'csv':
+      return 'text/csv';
+    case 'txt':
+    case 'md':
+    case 'log':
+    case 'yaml':
+    case 'yml':
+    case 'ini':
+    case 'py':
+    case 'js':
+    case 'ts':
+    case 'dart':
+    case 'java':
+    case 'kt':
+    case 'c':
+    case 'h':
+    case 'cpp':
+    case 'cs':
+    case 'go':
+    case 'rs':
+    case 'sh':
+    case 'html':
+    case 'css':
+    case 'sql':
+      return 'text/plain';
+    case 'zip':
+      return 'application/zip';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'mp4':
+      return 'video/mp4';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+/// "12.3 KB" style size for attachment chips.
+String formatFileSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(bytes < 10240 ? 1 : 0)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }

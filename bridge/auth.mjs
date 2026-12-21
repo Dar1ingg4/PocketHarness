@@ -18,7 +18,7 @@ export const SCOPE_INFO = Object.freeze({
   view: 'View projects, sessions and transcripts',
   send: 'Send tasks, stop the agent and answer approvals',
   models: 'Change the model and reasoning level',
-  admin: 'Administer devices and run debug actions',
+  admin: 'Administer devices, change shell-command policy and run debug actions',
 });
 
 export const REQUEST_TTL_MS = 5 * 60 * 1000;

@@ -103,6 +103,7 @@ class SessionMeta {
     this.workingDirectory,
     this.preview,
     this.headType,
+    this.shellMode,
   });
 
   final String id;
@@ -125,8 +126,35 @@ class SessionMeta {
   final String? preview;
   final String? headType;
 
+  /// Shell-command approval policy of the session: off | manualReview |
+  /// autoReview | allowAll. Null when the gateway does not report it.
+  final String? shellMode;
+
   bool get isWorking => status == 'working' || status == 'awaiting_approval';
   bool get isAwaitingApproval => status == 'awaiting_approval';
+
+  SessionMeta copyWith({String? shellMode}) => SessionMeta(
+        id: id,
+        title: title,
+        explicitName: explicitName,
+        updatedAt: updatedAt,
+        isTransient: isTransient,
+        isTemporary: isTemporary,
+        hasUnread: hasUnread,
+        queuedCount: queuedCount,
+        status: status,
+        childrenCount: childrenCount,
+        parentSessionId: parentSessionId,
+        companionSessionAs: companionSessionAs,
+        model: model,
+        modelDisplay: modelDisplay,
+        reasoning: reasoning,
+        contextTokens: contextTokens,
+        workingDirectory: workingDirectory,
+        preview: preview,
+        headType: headType,
+        shellMode: shellMode ?? this.shellMode,
+      );
 
   factory SessionMeta.fromJson(Map<String, dynamic> j) => SessionMeta(
         id: _asString(j['id']),
@@ -148,6 +176,7 @@ class SessionMeta {
         workingDirectory: _asStringOrNull(j['workingDirectory']),
         preview: _asStringOrNull(j['preview']),
         headType: _asStringOrNull(j['headType']),
+        shellMode: _asStringOrNull(j['shellMode']),
       );
 }
 
@@ -345,6 +374,10 @@ class ControlResult {
     this.reasoning = '',
     this.verified = false,
     this.active = '',
+    this.sentNow = false,
+    this.removed = false,
+    this.warning = '',
+    this.shellMode = '',
   });
 
   final bool ok;
@@ -359,6 +392,18 @@ class ControlResult {
   final String reasoning;
   final bool verified;
   final String active;
+
+  /// queue_send_now: the message went out as a new turn.
+  final bool sentNow;
+
+  /// queue_send_now / queue_remove: the queue entry is gone (confirmed).
+  final bool removed;
+
+  /// Non-fatal notice from a successful action (e.g. queue_copy_remains).
+  final String warning;
+
+  /// shell_mode: the policy now stored for the session.
+  final String shellMode;
 
   bool get freeFormRequired => !ok && error == 'free_form_required';
 
@@ -375,6 +420,82 @@ class ControlResult {
         reasoning: _asString(j['reasoning']),
         verified: _asBool(j['verified']),
         active: _asString(j['active']),
+        sentNow: _asBool(j['sentNow']),
+        removed: _asBool(j['removed']),
+        warning: _asString(j['warning']),
+        shellMode: _asString(j['shellMode']),
+      );
+}
+
+/// A file uploaded to the gateway, waiting to be attached to the next message.
+class UploadedFile {
+  const UploadedFile({required this.id, required this.name, required this.size, required this.mime});
+
+  final String id;
+  final String name;
+  final int size;
+  final String mime;
+
+  factory UploadedFile.fromJson(Map<String, dynamic> j) => UploadedFile(
+        id: _asString(j['id']),
+        name: _asString(j['name'], 'file'),
+        size: _asInt(j['size']),
+        mime: _asString(j['mime'], 'application/octet-stream'),
+      );
+}
+
+/// One queued follow-up message (Bionic's send queue).
+class QueueItem {
+  const QueueItem({
+    required this.id,
+    required this.type,
+    required this.text,
+    this.createdAt = 0,
+    this.scheduledForTimestamp,
+    this.isSteering = false,
+    this.attachments = 0,
+  });
+
+  final String id;
+  final String type;
+  final String text;
+  final int createdAt;
+  final int? scheduledForTimestamp;
+  final bool isSteering;
+  final int attachments;
+
+  bool get isScheduled => (scheduledForTimestamp ?? 0) > 0;
+  bool get hasAttachments => attachments > 0;
+
+  factory QueueItem.fromJson(Map<String, dynamic> j) => QueueItem(
+        id: _asString(j['id']),
+        type: _asString(j['type'], 'userMessage'),
+        text: _asString(j['text']),
+        createdAt: _asInt(j['createdAt']),
+        scheduledForTimestamp: _asIntOrNull(j['scheduledForTimestamp']),
+        isSteering: _asBool(j['isSteering']),
+        attachments: _asInt(j['attachments']),
+      );
+}
+
+class QueuePayload {
+  const QueuePayload({required this.ok, required this.supported, this.items = const [], this.error});
+
+  final bool ok;
+  final bool supported;
+  final List<QueueItem> items;
+  final String? error;
+
+  static const unsupported = QueuePayload(ok: true, supported: false);
+
+  factory QueuePayload.fromJson(Map<String, dynamic> j) => QueuePayload(
+        ok: _asBool(j['ok']),
+        supported: j['supported'] != false,
+        error: _asStringOrNull(j['error']),
+        items: ((j['items'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => QueueItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
       );
 }
 

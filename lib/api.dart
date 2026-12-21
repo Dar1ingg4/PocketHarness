@@ -355,6 +355,67 @@ class ApiClient {
     return BlocksPage.fromJson(j);
   }
 
+  /// `GET /api/projects/:pid/sessions/:sid/queue` — queued follow-up turns.
+  /// Older gateways do not have this route (404) -> reported as unsupported.
+  Future<QueuePayload> queue(String projectId, String sessionId) async {
+    try {
+      final j = await _get(
+        '/api/projects/$projectId/sessions/$sessionId/queue',
+        timeout: const Duration(seconds: 15),
+      );
+      return QueuePayload.fromJson(j);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return QueuePayload.unsupported;
+      rethrow;
+    }
+  }
+
+  /// `POST /api/uploads` — sends a picked file to the gateway (raw body, the
+  /// file name travels in the X-File-Name header). Returns the stored upload.
+  Future<UploadedFile> uploadFile({
+    required String name,
+    required List<int> bytes,
+    required String mime,
+  }) async {
+    http.Response res;
+    try {
+      res = await _http
+          .post(
+            _uri('/api/uploads'),
+            headers: {
+              ...authHeaders,
+              'Content-Type': mime,
+              'X-File-Name': Uri.encodeComponent(name),
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(minutes: 3));
+    } on TimeoutException {
+      throw ApiException('Upload timed out');
+    } on SocketException catch (e) {
+      throw ApiException('Cannot reach bridge (${e.message})');
+    } on HttpException catch (e) {
+      throw ApiException('HTTP error: ${e.message}');
+    }
+    Map<String, dynamic>? j;
+    try {
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is Map<String, dynamic>) j = decoded;
+    } catch (_) {}
+    if (res.statusCode == 200 && j != null && j['ok'] == true && j['upload'] is Map) {
+      return UploadedFile.fromJson(Map<String, dynamic>.from(j['upload'] as Map));
+    }
+    final code = _errorCode(j);
+    final msg = _errorMessage(j);
+    final text = switch (code) {
+      'too_large' => 'The file is too large (max 25 MB)',
+      'not_supported' => 'This harness does not support attachments',
+      'insufficient_scope' => 'This device is not allowed to send attachments',
+      _ => msg.isNotEmpty ? msg : 'Upload failed (${res.statusCode})',
+    };
+    throw ApiException(text, res.statusCode, code);
+  }
+
   void close() => _http.close();
 }
 

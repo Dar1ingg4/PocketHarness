@@ -37,6 +37,20 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 - Отправка задач из композера; если сессия занята, сообщение встаёт в очередь
   Bionic (*Add to send queue*) со счётчиком в статус-баре.
+- **Панель очереди** (над композером, сворачивается): сообщения, ждущие
+  текущего хода; у каждого — **Send now** (прервать ход и отправить это
+  сообщение сразу же; при работающем ходе спрашивает подтверждение),
+  **Steer after tools** (переключатель-молния), **Edit** (диалог на месте) и
+  **удаление из очереди**.
+- **Вложения** (скрепка): выбор одного или нескольких файлов на телефоне (до 8
+  на сообщение, по 25 МБ) — они загружаются на шлюз и прикрепляются к
+  следующей задаче; чипы над полем показывают имя и размер, крестик убирает
+  вложение.
+- **Shell mode** (иконка щита / робота / предупреждения, цвет показывает
+  режим): *Off*, *Ask every time*, *Auto Review*, *Allow all* — как в Bionic
+  Command approval settings (нужно право `admin`).
+- **Голосовой ввод** (микрофон): диктовка в композер через распознавание речи
+  телефона; дописывает к уже набранному тексту.
 - **Stop** — прервать текущий ход.
 - Карточки подтверждений над композером (кнопки выбора + свободный ответ для
   «No, tell the agent to do something else»).
@@ -81,7 +95,7 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 | Адаптер | С чем работает | Возможности |
 | --- | --- | --- |
-| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval` |
+| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode` |
 | `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
 | `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat` |
 
@@ -262,7 +276,9 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | `GET /api/projects/:pid/sessions?includeTransient=1` | Сессии проекта |
 | `GET /api/projects/:pid/sessions/:sid` | Метаданные сессии |
 | `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Страницы транскрипта (`before` — в прошлое, `head` — опрос изменений) |
+| `GET /api/projects/:pid/sessions/:sid/queue` | Очередь сообщений: `{items: [{id, type, text, createdAt, isSteering, scheduledForTimestamp?, attachments}]}` (capability `queue`; иначе `supported: false`) |
 | `GET /api/projects/:pid/files/:storeKey` | Картинки и вложения (capability `files`) |
+| `POST /api/uploads` | Загрузить вложение с телефона: тело — сырые байты, заголовок `X-File-Name` (URI-encoded), `Content-Type`; ответ `{upload: {id, name, size, mime}}` (scope `send`, capability `attachments`, лимит 25 МБ) |
 
 **Управление** (проверяется capability; иначе `not_supported`)
 
@@ -270,8 +286,13 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | --- | --- |
 | `GET /api/control/status` | Состояние управления, активный композер, pending-подтверждение, вкладки |
 | `GET /api/control/models?projectId=&sessionId=` | Модели и уровни reasoning (capability `models`) |
-| `POST /api/control/prompt` `{projectId, sessionId, text}` | Отправить задачу / поставить в очередь (capability `send`) |
+| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Отправить задачу / поставить в очередь, с вложениями (capability `send`) |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop текущего хода (capability `interrupt`) |
+| `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Удалить сообщение из очереди (capability `queue`) |
+| `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Отредактировать сообщение в очереди (capability `queue`) |
+| `POST /api/control/queue_steer` `{projectId, sessionId, queuedUserTurnId, steering}` | Переключить *Steer after tools* (capability `queue`) |
+| `POST /api/control/queue_send_now` `{projectId, sessionId, queuedUserTurnId}` | Прервать текущий ход и отправить это сообщение сразу (capability `queue`) |
+| `POST /api/control/shell_mode` `{projectId, sessionId, mode}` | `off` · `manualReview` · `autoReview` · `allowAll` — политика запуска shell-команд (scope `admin`, capability `shellMode`) |
 | `POST /api/control/model` `{projectId, sessionId, name}` | Выбрать модель (capability `models`) |
 | `POST /api/control/reasoning` `{projectId, sessionId, level}` | Выбрать уровень reasoning (capability `reasoning`) |
 | `POST /api/control/answer` `{projectId, sessionId, label, freeForm?}` | Ответить на подтверждение (capability `approvals`) |
@@ -300,7 +321,11 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 Коды ошибок: `not_supported`, `harness_unavailable`, `session_busy`,
 `no_api_key`, `model_required`, `command_failed`, `command_timeout`,
 `cli_not_configured`, `session_not_in_sidebar`, `wrong_active_session`,
-`model_not_found`, `free_form_required`, `choice_not_found`, `not_working`.
+`model_not_found`, `free_form_required`, `choice_not_found`, `not_working`,
+`queue_item_gone`, `queue_item_has_attachments`, `queue_item_empty`,
+`queuedUserTurnId_required`, `bad_shell_mode`, `interrupt_timeout`,
+`session_became_busy`, `attachment_not_found`, `too_many_attachments`,
+`attachments_too_large`, `too_large`.
 
 ## Безопасность
 
@@ -334,6 +359,12 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   модели. Сообщение, отправленное во время работы сессии, Bionic ставит в
   очередь; Stop прерывает только текущий ход. Для управления Bionic должен быть
   запущен с `--remote-debugging-port=9222` (иначе только просмотр).
+- **Очередь / вложения / shell mode** есть только у адаптера Bionic: остальные
+  отвечают `not_supported`, и приложение скрывает эти элементы. Редактирование,
+  Send now и Steer работают через UI на ПК, поэтому сообщения очереди с
+  вложениями с телефона можно только удалить (Bionic вставляет чипы вложений
+  только в текст композера). Смена shell mode требует права `admin`; устройству
+  только с `send` придёт понятное сообщение.
 - **Оверлей:** только с адаптером Bionic (CDP) и только пока удалённое
   устройство было активно за последние 60 секунд; через минуту простоя он сам
   исчезает. Его кнопка **Stop** отзывает все устройства, активные в этом окне
@@ -362,7 +393,8 @@ bridge/
     cli.mjs               универсальная консольная команда
     store.mjs, errors.mjs общие помощники (JSON-хранилище чатов, ошибки)
   auth.mjs                пароль (scrypt), запросы доступа, устройства, scopes, rate limit
-  control.mjs, cdp.mjs    управление UI Bionic через CDP
+  control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode)
+  uploads.mjs             временное хранилище вложений с телефона (~/.pocketharness/uploads)
   indicator.mjs           оверлей «Remote control» в окне Bionic (сворачивание, Stop)
   admin.html              локальная админ-страница http://127.0.0.1:8787/admin
   start-bridge.cmd        запуск в Windows
@@ -410,8 +442,8 @@ open, files, eval`. Шлюз отклоняет неподдерживаемые
 ## Разработка
 
 ```sh
-# тесты шлюза (3 набора: OpenAI-адаптер, CLI-адаптер, доступ)
-node --test bridge/test/
+# тесты шлюза (OpenAI-адаптер, CLI-адаптер, доступ, uploads/очередь/scopes)
+node --test bridge/test/*.test.mjs
 
 # Flutter
 flutter pub get

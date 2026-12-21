@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../control_text.dart';
 import '../models.dart';
 import '../theme.dart';
 
@@ -137,8 +138,9 @@ class _ChoiceButton extends StatelessWidget {
   }
 }
 
-/// Bottom composer: multiline input, model/reasoning chip and Send/Stop/Queue
-/// button. Mirrors Bionic's composer adapted to a phone-width layout.
+/// Bottom composer: attachments strip, multiline input, and a row of
+/// attach / model / shell-mode / voice / Send(Stop) controls. Mirrors Bionic's
+/// composer adapted to a phone-width layout.
 class ComposerBar extends StatelessWidget {
   const ComposerBar({
     super.key,
@@ -155,6 +157,15 @@ class ComposerBar extends StatelessWidget {
     required this.onSend,
     required this.onStop,
     required this.onModelTap,
+    this.attachments = const [],
+    this.onRemoveAttachment,
+    this.uploading = false,
+    this.onAttachTap,
+    this.onVoiceTap,
+    this.voiceBusy = false,
+    this.voiceListening = false,
+    this.shellMode,
+    this.onShellTap,
   });
 
   final TextEditingController controller;
@@ -171,10 +182,25 @@ class ComposerBar extends StatelessWidget {
   final VoidCallback onStop;
   final VoidCallback? onModelTap;
 
+  /// Files already uploaded to the gateway, attached to the next message.
+  final List<UploadedFile> attachments;
+  final ValueChanged<UploadedFile>? onRemoveAttachment;
+  final bool uploading;
+  final VoidCallback? onAttachTap;
+  final VoidCallback? onVoiceTap;
+  final bool voiceBusy;
+  final bool voiceListening;
+
+  /// Shell-command approval policy (off | manualReview | autoReview | allowAll).
+  /// Null hides the Shell mode button (harness/gateway has no such feature).
+  final String? shellMode;
+  final VoidCallback? onShellTap;
+
   @override
   Widget build(BuildContext context) {
-    final showStop = working && !hasText;
-    final canSend = enabled && hasText && !busy;
+    final hasAtt = attachments.isNotEmpty;
+    final showStop = working && !hasText && !hasAtt;
+    final canSend = enabled && (hasText || hasAtt) && !busy && !uploading;
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 6, 10, 8),
       decoration: BoxDecoration(
@@ -185,6 +211,26 @@ class ComposerBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (hasAtt || uploading)
+            SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                children: [
+                  for (final a in attachments)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _AttachmentChip(file: a, onRemove: onRemoveAttachment == null ? null : () => onRemoveAttachment!(a)),
+                    ),
+                  if (uploading)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: _UploadingChip(),
+                    ),
+                ],
+              ),
+            ),
           TextField(
             controller: controller,
             focusNode: focusNode,
@@ -208,18 +254,38 @@ class ComposerBar extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+            padding: const EdgeInsets.fromLTRB(6, 2, 8, 8),
             child: Row(
               children: [
-                Expanded(
+                if (onAttachTap != null)
+                  _ComposerIconButton(
+                    key: const ValueKey('composer-attach'),
+                    tooltip: 'Attach files',
+                    icon: Icons.attach_file_rounded,
+                    busy: uploading,
+                    onTap: enabled && !uploading ? onAttachTap : null,
+                  ),
+                Flexible(
+                  flex: 5,
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: onModelTap == null
+                    child: onModelTap == null && modelLabel.trim().isEmpty
                         ? const SizedBox.shrink()
                         : _ModelChip(model: modelLabel, reasoning: reasoningLabel, onTap: enabled ? onModelTap : null),
                   ),
                 ),
-                const SizedBox(width: 8),
+                if (shellMode != null)
+                  _ShellModeButton(mode: shellMode!, onTap: enabled ? onShellTap : null),
+                if (onVoiceTap != null)
+                  _ComposerIconButton(
+                    key: const ValueKey('composer-voice'),
+                    tooltip: voiceListening ? 'Stop dictation' : 'Dictate a message',
+                    icon: voiceListening ? Icons.stop_circle_rounded : Icons.mic_none_rounded,
+                    color: voiceListening ? BColor.red : BColor.dim,
+                    busy: voiceBusy,
+                    onTap: enabled ? onVoiceTap : null,
+                  ),
+                const SizedBox(width: 4),
                 if (showStop)
                   _RoundButton(
                     key: const ValueKey('composer-stop'),
@@ -244,6 +310,163 @@ class ComposerBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AttachmentChip extends StatelessWidget {
+  const _AttachmentChip({required this.file, this.onRemove});
+
+  final UploadedFile file;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(9, 0, 2, 0),
+      decoration: BoxDecoration(
+        color: BColor.panelHi,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: BColor.borderHi),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_mimeIcon(file.mime), size: 14, color: BColor.dim),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 150),
+            child: Text(
+              file.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, color: BColor.text),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(formatFileSize(file.size), style: const TextStyle(fontSize: 11, color: BColor.muted)),
+          if (onRemove != null)
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: onRemove,
+              child: const Padding(
+                padding: EdgeInsets.all(6),
+                child: Icon(Icons.close_rounded, size: 14, color: BColor.dim),
+              ),
+            )
+          else
+            const SizedBox(width: 6),
+        ],
+      ),
+    );
+  }
+}
+
+IconData _mimeIcon(String mime) {
+  if (mime.startsWith('image/')) return Icons.image_outlined;
+  if (mime == 'application/pdf') return Icons.picture_as_pdf_outlined;
+  if (mime.startsWith('text/') || mime == 'application/json' || mime == 'application/xml') {
+    return Icons.description_outlined;
+  }
+  if (mime.startsWith('audio/')) return Icons.audio_file_outlined;
+  if (mime.startsWith('video/')) return Icons.video_file_outlined;
+  return Icons.insert_drive_file_outlined;
+}
+
+class _UploadingChip extends StatelessWidget {
+  const _UploadingChip();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: BColor.panelHi,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: BColor.borderHi),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+          SizedBox(width: 7),
+          Text('Uploading…', style: TextStyle(fontSize: 12.5, color: BColor.dim)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shell-command approval mode button: icon + colour depend on the policy.
+class _ShellModeButton extends StatelessWidget {
+  const _ShellModeButton({required this.mode, this.onTap});
+
+  final String mode;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = shellModeInfo(mode);
+    final IconData icon;
+    Color color;
+    switch (info.id) {
+      case 'off':
+        icon = Icons.terminal_rounded;
+        color = BColor.muted;
+      case 'manualReview':
+        icon = Icons.shield_outlined;
+        color = BColor.dim;
+      case 'allowAll':
+        icon = Icons.warning_amber_rounded;
+        color = BColor.amber;
+      default:
+        icon = Icons.auto_mode_rounded;
+        color = BColor.dim;
+    }
+    return _ComposerIconButton(
+      key: const ValueKey('composer-shell'),
+      tooltip: 'Shell mode: ${info.label}',
+      icon: icon,
+      color: color,
+      onTap: onTap,
+    );
+  }
+}
+
+class _ComposerIconButton extends StatelessWidget {
+  const _ComposerIconButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.color = BColor.dim,
+    this.busy = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final Color color;
+  final bool busy;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: SizedBox(
+          width: 36,
+          height: 36,
+          child: busy
+              ? Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: color),
+                )
+              : Icon(icon, size: 20, color: onTap == null ? BColor.muted : color),
+        ),
       ),
     );
   }

@@ -32,7 +32,12 @@ const state = {
   projectsRoot: '',
   cdp: null,
   control: null,
+  uploads: null,
 };
+
+const SHELL_MODES = ['off', 'manualReview', 'autoReview', 'allowAll'];
+const MAX_PROMPT_ATTACHMENTS = 8;
+const MAX_PROMPT_ATTACHMENT_BYTES = 30 * 1024 * 1024;
 const projectCache = new Map(); // projectId -> { id, dir, db, project, stmts }
 const inspectCache = new Map(); // `${pid}:${sid}` -> { updatedAt, head, info }
 const totalEntriesCache = new Map(); // `${pid}:${sid}:${head}` -> { at, count }
@@ -466,6 +471,42 @@ function parseModel(sj) {
   return { model: raw || null, modelDisplay: display || null };
 }
 
+// Shell command approval mode of a session (Bionic default: autoReview).
+function draftShellMode(sj) {
+  const m = sj && sj.sessionConfig && sj.sessionConfig.shellMode;
+  return SHELL_MODES.includes(m) ? m : 'autoReview';
+}
+
+// Plain text of a TipTap/ProseMirror draft document (queued turns, drafts).
+function draftText(draft) {
+  if (!draft || typeof draft !== 'object') return '';
+  const inline = (node) => {
+    if (!node || typeof node !== 'object') return '';
+    if (node.type === 'text') return String(node.text == null ? '' : node.text);
+    if (node.type === 'hardBreak') return '\n';
+    if (Array.isArray(node.content)) return node.content.map(inline).join('');
+    return '';
+  };
+  const blocks = Array.isArray(draft.content) ? draft.content : [];
+  return blocks
+    .map((b) => inline(b).replace(/[ \t]+$/gm, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// Number of non-text inline attachments (files, images) inside a draft.
+function draftAttachmentCount(draft) {
+  let n = 0;
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.type === 'string' && /Attachment|Image/.test(node.type)) n++;
+    if (Array.isArray(node.content)) node.content.forEach(walk);
+  };
+  walk(draft);
+  return n;
+}
+
 function baseSessionMeta(row) {
   const sj = safeJson(row.session_json) || {};
   const model = parseModel(sj);
@@ -480,6 +521,7 @@ function baseSessionMeta(row) {
     companionSessionAs: row.companion_session_as || null,
     hasUnread: !!row.has_unread,
     queuedCount: Array.isArray(sj.queuedUserTurns) ? sj.queuedUserTurns.length : 0,
+    shellMode: draftShellMode(sj),
     model: model.model,
     modelDisplay: model.modelDisplay,
     reasoning: (sj.inferenceConfig && sj.inferenceConfig.reasoningLevel) || null,
@@ -801,6 +843,98 @@ async function ensureControlSession(control, pid, sid) {
   return await control.open(pid || '', sid);
 }
 
+// ---- Send queue (queued follow-up turns, stored by Bionic in session_json) ----
+
+function openSessionRow(pid, sid) {
+  const proj = openProject(pid);
+  if (!proj) throw adapterError(404, 'not_found', 'Project not found');
+  if (typeof sid !== 'string' || !/^[0-9a-f-]{8,64}$/i.test(sid)) throw adapterError(400, 'bad_request', 'Invalid session id');
+  const row = stmt(proj, `SELECT ${SESSION_COLUMNS} FROM sessions WHERE session_id = ?`).get(sid);
+  if (!row) throw adapterError(404, 'not_found', 'Session not found');
+  return { proj, row };
+}
+
+function queueItemsFromRow(row) {
+  const sj = safeJson(row.session_json) || {};
+  const list = Array.isArray(sj.queuedUserTurns) ? sj.queuedUserTurns : [];
+  const out = [];
+  for (const q of list) {
+    if (!q || typeof q !== 'object') continue;
+    const id = String(q.queuedUserTurnId || '');
+    if (!id) continue;
+    const type = String(q.type || 'unknown');
+    out.push({
+      id,
+      type,
+      text: type === 'userMessage' ? draftText(q.draft) : '',
+      createdAt: typeof q.createdTimestamp === 'number' ? q.createdTimestamp : null,
+      scheduledForTimestamp: typeof q.scheduledForTimestamp === 'number' ? q.scheduledForTimestamp : null,
+      isSteering: !!q.isSteering,
+      attachments: draftAttachmentCount(q.draft),
+    });
+  }
+  return out;
+}
+
+function readQueue(pid, sid) {
+  try {
+    const { row } = openSessionRow(pid, sid);
+    return queueItemsFromRow(row);
+  } catch {
+    return [];
+  }
+}
+
+function readShellMode(pid, sid) {
+  try {
+    const { row } = openSessionRow(pid, sid);
+    return draftShellMode(safeJson(row.session_json) || {});
+  } catch {
+    return null;
+  }
+}
+
+async function waitUntil(fn, timeoutMs = 3000, stepMs = 120) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() >= end) return null;
+    await new Promise((r) => setTimeout(r, stepMs));
+  }
+}
+
+// Position of the queued item among items with the same text (Bionic renders
+// items by text, so duplicates are told apart by their order).
+function queueOccurrence(items, index) {
+  const it = items[index];
+  let n = 0;
+  for (let i = 0; i < index; i++) {
+    if (items[i].text === it.text && items[i].attachments === it.attachments) n++;
+  }
+  return n;
+}
+
+function resolvePromptAttachments(ids) {
+  const list = Array.isArray(ids) ? ids : [];
+  if (list.length > MAX_PROMPT_ATTACHMENTS) return { error: 'too_many_attachments' };
+  const files = [];
+  let total = 0;
+  const used = [];
+  for (const a of list) {
+    const id = typeof a === 'string' ? a : (a && typeof a.id === 'string' ? a.id : '');
+    const up = state.uploads && id ? state.uploads.get(id) : null;
+    if (!up) return { error: 'attachment_not_found', id };
+    let buf;
+    try { buf = fs.readFileSync(up.path); } catch { return { error: 'attachment_missing', id }; }
+    total += buf.length;
+    if (total > MAX_PROMPT_ATTACHMENT_BYTES) return { error: 'attachments_too_large' };
+    files.push({ name: up.name || 'file', mime: up.mime || 'application/octet-stream', b64: buf.toString('base64') });
+    used.push(id);
+  }
+  return { files, used };
+}
+
 async function runControlAction(action, body) {
   const control = state.control;
   if (!control) return { ok: false, error: 'control_unavailable' };
@@ -823,15 +957,21 @@ async function runControlAction(action, body) {
 
   if (action === 'prompt') {
     const text = typeof body.text === 'string' ? body.text : '';
-    if (!text.trim()) return { ok: false, error: 'text_required' };
+    const attIds = Array.isArray(body.attachments) ? body.attachments : [];
+    if (!text.trim() && attIds.length === 0) return { ok: false, error: 'text_required' };
     if (!sid) return { ok: false, error: 'sessionId_required' };
     if (text.length > 200000) return { ok: false, error: 'text_too_long' };
+    const resolved = resolvePromptAttachments(attIds);
+    if (resolved.error) return { ok: false, error: resolved.error, id: resolved.id };
     let last = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       const eo = await ensureOpen();
       if (!eo.ok) return eo;
-      const r = await control.prompt(sid, text);
-      if (r.ok) return r;
+      const r = await control.prompt(sid, text, resolved.files);
+      if (r.ok) {
+        if (state.uploads) for (const id of resolved.used) state.uploads.remove(id);
+        return r;
+      }
       last = r;
       if (r.error !== 'wrong_active_session' && r.error !== 'active_changed_before_send' && r.error !== 'send_button_not_ready') return r;
       await pause(250);
@@ -870,6 +1010,131 @@ async function runControlAction(action, body) {
     const eo = await ensureOpen();
     if (!eo.ok) return eo;
     return await control.answer(sid, body.label, body.freeForm);
+  }
+
+  // ---- Send queue actions ----------------------------------------------------
+  if (action === 'queue_remove' || action === 'queue_edit' || action === 'queue_steer' || action === 'queue_send_now') {
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    const qid = typeof body.queuedUserTurnId === 'string' ? body.queuedUserTurnId : '';
+    if (!qid) return { ok: false, error: 'queuedUserTurnId_required' };
+    const items = readQueue(pid, sid);
+    const idx = items.findIndex((x) => x.id === qid);
+    if (idx < 0) return { ok: false, error: 'queue_item_gone' };
+    const item = items[idx];
+    const occ = queueOccurrence(items, idx);
+    if (item.attachments > 0 && (action === 'queue_edit' || action === 'queue_send_now')) {
+      return { ok: false, error: 'queue_item_has_attachments' };
+    }
+
+    if (action === 'queue_remove') {
+      const eo = await ensureOpen();
+      if (!eo.ok) return eo;
+      const r = await control.queueRemove(sid, item.text, occ);
+      if (!r.ok) return r;
+      const verified = await waitUntil(() => !readQueue(pid, sid).some((x) => x.id === qid), 2500);
+      return { ok: true, removed: true, verified: !!verified };
+    }
+
+    if (action === 'queue_steer') {
+      const steering = body.steering === true;
+      const eo = await ensureOpen();
+      if (!eo.ok) return eo;
+      const r = await control.queueSteer(sid, item.text, occ, steering);
+      if (!r.ok) return r;
+      const verified = await waitUntil(() => {
+        const cur = readQueue(pid, sid).find((x) => x.id === qid);
+        return cur && cur.isSteering === steering ? true : null;
+      }, 2500);
+      return { ok: true, steering, verified: !!verified };
+    }
+
+    if (action === 'queue_edit') {
+      const newText = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!newText) return { ok: false, error: 'text_required' };
+      if (newText.length > 200000) return { ok: false, error: 'text_too_long' };
+      const eo = await ensureOpen();
+      if (!eo.ok) return eo;
+      const r = await control.queueEdit(sid, item.text, occ, newText);
+      if (!r.ok) return r;
+      const verified = await waitUntil(() => {
+        const cur = readQueue(pid, sid).find((x) => x.id === qid);
+        return cur && cur.text.trim() === newText ? true : null;
+      }, 2500);
+      return { ok: true, text: newText, verified: !!verified };
+    }
+
+    // queue_send_now: make this queued message the next turn. Bionic submits a
+    // prompt immediately when the session is idle (even with a non-empty queue)
+    // and drains the queue only after that turn, so the reliable order is:
+    // interrupt a running turn -> submit the text as a prompt -> drop the stale
+    // copy from the queue. Removing the head of the queue first is not safe:
+    // after a queued item was edited, Bionic starts the edited item by itself
+    // as soon as the head disappears.
+    if (!item.text.trim()) return { ok: false, error: 'queue_item_empty' };
+    const eo0 = await ensureOpen();
+    if (!eo0.ok) return eo0;
+    const st = await control.status();
+    const label = st && st.composer ? st.composer.primaryLabel : '';
+    if (label === 'Interrupt') {
+      const ir = await control.interrupt();
+      if (!ir.ok) return ir;
+      const idle = await waitUntil(async () => {
+        const s = await control.status();
+        return s && s.composer && s.composer.primaryLabel === 'Send' ? true : null;
+      }, 6000);
+      if (!idle) return { ok: false, error: 'interrupt_timeout' };
+    }
+    // The queue may have drained on its own while the turn was finishing.
+    const before = readQueue(pid, sid);
+    const still = before.find((x) => x.id === qid);
+    if (!still) return { ok: false, error: 'queue_item_gone' };
+    let r = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const eo = await ensureOpen();
+      if (!eo.ok) return eo;
+      r = await control.prompt(sid, still.text, []);
+      if (r.ok) break;
+      if (r.error !== 'wrong_active_session' && r.error !== 'active_changed_before_send' && r.error !== 'send_button_not_ready') return r;
+      await pause(250);
+    }
+    if (!r || !r.ok) return r || { ok: false, error: 'prompt_failed' };
+    if (r.queued) {
+      // The session became busy right before the click, so the text was
+      // appended to the queue. Drop that fresh copy (the last one with this
+      // text) to avoid a duplicate and report that nothing was sent now.
+      const all = readQueue(pid, sid);
+      const dups = all.filter((x) => x.id !== qid && x.text.trim() === still.text.trim());
+      const dup = dups.length ? dups[dups.length - 1] : null;
+      if (dup) {
+        const di = all.findIndex((x) => x.id === dup.id);
+        if (di >= 0) await control.queueRemove(sid, dup.text, queueOccurrence(all, di));
+      }
+      return { ok: false, error: 'session_became_busy', text: still.text };
+    }
+    // The prompt is running now; remove the original queue entry so it is not
+    // delivered a second time, and confirm against the database.
+    let removed = false;
+    for (let attempt = 0; attempt < 2 && !removed; attempt++) {
+      const cur = readQueue(pid, sid);
+      const idx = cur.findIndex((x) => x.id === qid);
+      if (idx < 0) { removed = true; break; }
+      const rr = await control.queueRemove(sid, cur[idx].text, queueOccurrence(cur, idx));
+      if (rr && rr.ok) removed = !!await waitUntil(() => !readQueue(pid, sid).some((x) => x.id === qid), 2500);
+    }
+    return { ok: true, sentNow: true, text: still.text, action: r.action, removed, warning: removed ? undefined : 'queue_copy_remains' };
+  }
+
+  // ---- Shell command approval mode ---------------------------------------------
+  if (action === 'shell_mode') {
+    const mode = typeof body.mode === 'string' ? body.mode : '';
+    if (!SHELL_MODES.includes(mode)) return { ok: false, error: 'bad_shell_mode' };
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    const eo = await ensureOpen();
+    if (!eo.ok) return eo;
+    const r = await control.shellMode(sid, mode);
+    if (!r.ok) return r;
+    const verified = await waitUntil(() => (readShellMode(pid, sid) === mode ? mode : null), 3000);
+    return { ok: true, mode, changed: !!r.changed, verified: !!verified, shellMode: readShellMode(pid, sid) };
   }
 
   return { ok: false, error: 'unknown_action' };
@@ -914,17 +1179,18 @@ const SESSION_COLUMNS = 'session_id, session_name, suggested_session_name, commi
 // Adapter factory
 // ---------------------------------------------------------------------------
 
-export function createBionicAdapter({ bionicHome, cdp = null, control = null }) {
+export function createBionicAdapter({ bionicHome, cdp = null, control = null, uploads = null }) {
   state.bionicHome = bionicHome;
   state.projectsRoot = path.join(bionicHome, 'apps', 'bionic', 'projects');
   state.cdp = cdp;
   state.control = control;
+  state.uploads = uploads;
 
   return {
     id: 'bionic',
     name: 'LM Studio Bionic',
     description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode'],
     offlineHint: 'start Bionic with scripts/start-bionic-debug.cmd (CDP port 9222)',
     cdp,
     dataInfo: `Bionic data: ${bionicHome}`,
@@ -1000,6 +1266,11 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null }) 
 
     async controlAction(action, body) {
       return await runControlAction(action, body);
+    },
+
+    queue(pid, sid) {
+      const { row } = openSessionRow(pid, sid);
+      return { ok: true, projectId: pid, sessionId: sid, items: queueItemsFromRow(row) };
     },
 
     async evaluate(expression) {

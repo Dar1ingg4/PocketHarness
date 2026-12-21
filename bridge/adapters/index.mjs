@@ -12,11 +12,13 @@
  *   controlStatus() -> ControlStatus payload
  *   controlModels({ pid, sid }) -> ModelsResult payload    (capability "models")
  *   controlAction(action, body) -> ControlResult payload
+ *   queue(projectId, sessionId) -> { items: [...] }        (capability "queue")
  *   evaluate(expression) -> JSON value                      (capability "eval")
  *   close()
  *
  * Capabilities: view, send, interrupt, approvals, models, reasoning,
- * newChat, open, files, eval. The app hides actions the adapter lacks.
+ * newChat, open, files, eval, queue, attachments, shellMode.
+ * The app hides actions the adapter lacks.
  */
 
 import { CdpClient } from '../cdp.mjs';
@@ -30,7 +32,7 @@ export const ADAPTERS = [
     id: 'bionic',
     name: 'LM Studio Bionic',
     description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP. The richest adapter: projects, sub-sessions, files, approvals, model picker.',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode'],
     install: 'run Bionic with --remote-debugging-port=9222 (scripts/start-bionic-debug.cmd)',
   },
   {
@@ -70,7 +72,7 @@ export async function createAdapter(opts = {}) {
   if (id === 'bionic') {
     const cdp = new CdpClient({ host: '127.0.0.1', port: opts.cdpPort || 9222 });
     const control = createControl(cdp);
-    return createBionicAdapter({ bionicHome: opts.bionicHome, cdp, control });
+    return createBionicAdapter({ bionicHome: opts.bionicHome, cdp, control, uploads: opts.uploads || null });
   }
   if (id === 'openai') {
     return createOpenAiAdapter({

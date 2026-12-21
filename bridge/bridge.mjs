@@ -48,8 +48,9 @@ import { fileURLToPath } from 'node:url';
 import { createAuth, ALL_SCOPES } from './auth.mjs';
 import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
+import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -185,6 +186,7 @@ const state = {
   token: '',
   port: DEFAULT_PORT,
   adminHtml: '',
+  uploads: null,
 };
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
@@ -215,7 +217,20 @@ const ACTION_CAPABILITY = {
   reasoning: 'reasoning',
   new_chat: 'newChat',
   answer: 'approvals',
+  queue_remove: 'queue',
+  queue_edit: 'queue',
+  queue_steer: 'queue',
+  queue_send_now: 'queue',
+  shell_mode: 'shellMode',
 };
+
+// Permission scope needed for each control action (default: send).
+function scopeForAction(action) {
+  if (action === 'model' || action === 'reasoning') return 'models';
+  // Changing the shell-command approval policy is a security-sensitive setting.
+  if (action === 'shell_mode') return 'admin';
+  return 'send';
+}
 
 async function handle(req, res) {
   const started = Date.now();
@@ -305,6 +320,37 @@ async function handle(req, res) {
       return;
     }
 
+    // POST /api/uploads — phone attachment upload (raw bytes, name in X-File-Name)
+    if (segments.length === 2 && segments[1] === 'uploads') {
+      if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+      if (!hasScope(principal, 'send')) { denyScope(req, res, 'send'); return; }
+      if (!adapter.capabilities.includes('attachments')) {
+        sendError(req, res, 400, 'not_supported', 'This harness does not support attachments');
+        return;
+      }
+      if (!state.uploads) { sendError(req, res, 503, 'uploads_unavailable', 'Upload storage is not ready'); return; }
+      let rawName = String(req.headers['x-file-name'] || '');
+      try { rawName = decodeURIComponent(rawName); } catch {}
+      if (!rawName) rawName = 'file';
+      const mime = String(req.headers['content-type'] || 'application/octet-stream');
+      let buf;
+      try {
+        buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+      } catch (e) {
+        sendError(req, res, 413, 'too_large', e.message || 'Upload too large');
+        return;
+      }
+      if (!buf.length) { sendError(req, res, 400, 'bad_request', 'Empty upload'); return; }
+      try {
+        const meta = state.uploads.save(buf, rawName, mime);
+        state.uploads.cleanup();
+        sendJson(req, res, 200, { ok: true, upload: { id: meta.id, name: meta.name, size: meta.size, mime: meta.mime } });
+      } catch (e) {
+        sendError(req, res, 500, 'upload_failed', e.message || 'Could not store the upload');
+      }
+      return;
+    }
+
     // ---- Remote control -----------------------------------------------------
     if (segments.length === 3 && segments[1] === 'control') {
       const action = segments[2];
@@ -361,10 +407,10 @@ async function handle(req, res) {
         return;
       }
 
-      // POST /api/control/{open,prompt,interrupt,model,reasoning,new_chat,answer}
+      // POST /api/control/{open,prompt,interrupt,model,reasoning,new_chat,answer,...}
       const POST_ACTIONS = new Set(Object.keys(ACTION_CAPABILITY));
       if (POST_ACTIONS.has(action)) {
-        const need = action === 'model' || action === 'reasoning' ? 'models' : 'send';
+        const need = scopeForAction(action);
         if (!hasScope(principal, need)) { denyScope(req, res, need); return; }
         if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
         const cap = ACTION_CAPABILITY[action];
@@ -430,6 +476,18 @@ async function handle(req, res) {
       const includeTransient = ['1', 'true', 'yes'].includes(String(url.searchParams.get('includeTransient') || '').toLowerCase());
       try {
         sendJson(req, res, 200, await adapter.sessions(segments[2], { includeTransient }));
+      } catch (e) { sendAdapterError(req, res, e); }
+      return;
+    }
+
+    // GET /api/projects/:pid/sessions/:sid/queue — queued follow-up turns
+    if (segments.length === 6 && segments[1] === 'projects' && segments[3] === 'sessions' && segments[5] === 'queue') {
+      if (!adapter.capabilities.includes('queue') || typeof adapter.queue !== 'function') {
+        sendJson(req, res, 200, { ok: true, supported: false, items: [] });
+        return;
+      }
+      try {
+        sendJson(req, res, 200, await adapter.queue(segments[2], segments[4]));
       } catch (e) { sendAdapterError(req, res, e); }
       return;
     }
@@ -634,6 +692,31 @@ function serveAdminPage(req, res) {
 // ---------------------------------------------------------------------------
 // Request handler
 // ---------------------------------------------------------------------------
+
+function readRawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    req.on('data', (c) => {
+      if (done) return;
+      size += c.length;
+      if (size > limit) {
+        done = true;
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!done) resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (e) => {
+      if (!done) { done = true; reject(e); }
+    });
+  });
+}
 
 function readJsonBody(req, limit = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -895,10 +978,14 @@ async function main() {
   }
 
   // ---- Harness adapter ---------------------------------------------------------
+  const uploads = createUploadStore(path.join(configPaths().dir, 'uploads'));
+  try { uploads.cleanup(); } catch {}
+  state.uploads = uploads;
   const harnessId = args.harness || process.env.POCKETHARNESS_HARNESS || 'bionic';
   let adapter;
   try {
     adapter = await createAdapter({
+      uploads,
       id: harnessId,
       bionicHome: args.bionicHome || process.env.BIONIC_HOME || path.join(os.homedir(), '.lmstudio'),
       cdpPort: args.cdpPort || Number(process.env.BIONIC_CDP_PORT) || 9222,
