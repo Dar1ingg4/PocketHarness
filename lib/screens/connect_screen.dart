@@ -257,7 +257,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   Row(
                     children: [
                       IconButton(
-                        tooltip: 'Saved hosts',
+                        tooltip: 'Menu',
                         icon: const Icon(Icons.menu_rounded, color: BColor.dim),
                         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                       ),

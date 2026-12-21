@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../control_text.dart';
@@ -8,12 +9,14 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
+import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
 
 class SessionScreen extends StatefulWidget {
   const SessionScreen({
     super.key,
     required this.client,
+    required this.prefs,
     required this.projectId,
     required this.projectName,
     required this.sessionId,
@@ -21,6 +24,7 @@ class SessionScreen extends StatefulWidget {
   });
 
   final ApiClient client;
+  final SharedPreferences prefs;
   final String projectId;
   final String projectName;
   final String sessionId;
@@ -33,6 +37,7 @@ class SessionScreen extends StatefulWidget {
 class _SessionScreenState extends State<SessionScreen> {
   static const int _pageSize = 60;
 
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   final ScrollController _scroll = ScrollController();
   final TextEditingController _composer = TextEditingController();
   final FocusNode _composerFocus = FocusNode();
@@ -471,11 +476,40 @@ class _SessionScreenState extends State<SessionScreen> {
       MaterialPageRoute(
         builder: (_) => SessionScreen(
           client: widget.client,
+          prefs: widget.prefs,
           projectId: widget.projectId,
           projectName: widget.projectName,
           sessionId: sessionId,
         ),
       ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation drawer (same menu as on the Home screen)
+  // ---------------------------------------------------------------------------
+
+  void _closeMenu() {
+    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) _scaffoldKey.currentState!.closeDrawer();
+  }
+
+  void _goToConnect({String? url}) {
+    openConnectScreen(context, widget.prefs, widget.client, url: url);
+  }
+
+  Future<void> _disconnect() async {
+    await ConnectionStore.clear(widget.prefs);
+    if (!mounted) return;
+    _goToConnect();
+  }
+
+  void _openConnectionInfo() {
+    showConnectionSheet(
+      context,
+      client: widget.client,
+      prefs: widget.prefs,
+      hostname: ConnectionStore.load(widget.prefs)?.hostname,
+      onReconnect: _load,
     );
   }
 
@@ -494,8 +528,36 @@ class _SessionScreenState extends State<SessionScreen> {
     ];
 
     return Scaffold(
+      key: _scaffoldKey,
+      drawer: AppMenuDrawer(
+        client: widget.client,
+        prefs: widget.prefs,
+        hostname: ConnectionStore.load(widget.prefs)?.hostname,
+        onClose: _closeMenu,
+        onConnectionInfo: _openConnectionInfo,
+        onGoToConnect: _goToConnect,
+        onDisconnect: _disconnect,
+      ),
+      // Android gesture navigation owns the innermost ~20dp from the edge, so
+      // widen the drag zone past it to keep swipe-to-open working.
+      drawerEdgeDragWidth: 64,
       appBar: AppBar(
         toolbarHeight: 60,
+        leadingWidth: 96,
+        leading: Row(
+          children: [
+            IconButton(
+              tooltip: 'Back',
+              icon: const Icon(Icons.arrow_back_rounded, color: BColor.dim),
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
+            IconButton(
+              tooltip: 'Menu',
+              icon: const Icon(Icons.menu_rounded, color: BColor.dim),
+              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+            ),
+          ],
+        ),
         titleSpacing: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
