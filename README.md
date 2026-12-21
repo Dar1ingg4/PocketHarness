@@ -1,0 +1,430 @@
+# PocketHarness
+
+**Your AI agent harness in your pocket.** An Android app (Flutter) plus a small,
+zero-dependency Node.js gateway that lets you watch and drive AI agent sessions
+on your PC from your phone — over home Wi-Fi or [Tailscale](https://tailscale.com).
+
+The interface mirrors the harness sidebar, transcript and composer and is tuned
+for a phone: projects and chats, live transcript, Markdown, reasoning, tool
+calls, approvals, model picker, Stop, New Chat.
+
+Free and open source (MIT). Free as in beer too: home Wi-Fi or Tailscale, no
+cloud, no accounts, no telemetry.
+
+```
+Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, no deps)  ──▶  Harness adapter
+   LAN / Tailscale                     access control, API, remote-control        ├─ bionic  (LM Studio Bionic)
+                                       indicator, admin page                      ├─ openai  (any /v1/chat/completions)
+                                                                                  └─ cli     (any command-line agent)
+```
+
+## Features
+
+**View**
+
+- Projects and chats, like the desktop harness sidebar; working / waiting for
+  approval / unread status dots.
+- Session transcript: user bubbles, assistant answers, rendered Markdown,
+  collapsed **Reasoned** blocks, tool calls with arguments and results, changed
+  file badges (+/−), approval cards, errors, sub-sessions (tap to open).
+- Live updates (polling every 2.5 s), status bar with entry count and context
+  tokens, **Load older messages** paging for huge sessions, images/attachments.
+- Any existing session can be opened.
+
+**Control** (depends on the harness adapter, see [Harnesses](#harnesses))
+
+- Send prompts from the composer; if the session is busy the message is queued
+  (Bionic's *Add to send queue*), with a queued counter in the status bar.
+- **Stop** to interrupt the current turn.
+- Approval cards above the composer (choice buttons, plus free-form answer for
+  "No, tell the agent to do something else").
+- Model chip → bottom sheet with model search, model list and reasoning levels
+  (the set of levels depends on the model).
+- **New Chat** and opening a session in the desktop harness.
+
+**Remote access with a password**
+
+- **Request access** on the phone: address, remote-control password (set on the
+  PC) and device name → a pending request appears on the PC.
+- The PC owner approves it in the local admin page `http://127.0.0.1:8787/admin`:
+  tick permissions, optionally **Remember this device**, press Approve.
+- **Permissions (scopes):** `view` (projects, sessions, transcripts), `send`
+  (prompts, Stop, approvals, New Chat), `models` (model and reasoning), `admin`
+  (administration, debug `eval`). The app hides actions a device may not use and
+  the gateway answers `403 insufficient_scope`.
+- **Remembered devices** get their own token (`phd_…`) that survives gateway
+  restarts until revoked; session devices expire after 24 h or a gateway restart.
+- **Remote-control overlay** in the harness window: while a remote device has
+  been active in the last 60 seconds, a bar in the top-left corner says
+  `● Remote control: <device> — <scopes>`. It collapses to a small square with
+  `!` (click to expand). The expanded bar has a **■ Stop** button that revokes
+  the tokens of active remote devices and disconnects them immediately.
+- The **master token** still works (full access, no approval) for personal
+  devices.
+
+**Connect screen**
+
+- Enter only **IP and port** — `100.64.0.10:8787`, no `http://` needed
+  (`http://` and `https://` are also accepted; the default port is `8787`).
+- **Quick connect**: saved hosts as chips, plus **+ Add host** (IP/host, port,
+  optional name). A left-edge swipe (or the ☰ button) opens the hosts drawer,
+  and the Home screen has the same drawer with the connection info and
+  Disconnect.
+
+**Harness adapters**
+
+The gateway is harness-agnostic; the harness-specific part lives in an adapter.
+Three adapters ship in the box:
+
+| Adapter | What it talks to | Capabilities |
+| --- | --- | --- |
+| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval` |
+| `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
+| `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat` |
+
+`/api/health` and `/api/harness` report the active harness and its
+capabilities; the app uses them to hide controls the harness does not support
+(for example, the model chip disappears for the `cli` adapter).
+
+## Quick start
+
+### 1. PC — run the gateway
+
+Requirements: [Node.js](https://nodejs.org) 22 or newer (tested on Node 26).
+No `npm install` — the gateway has zero dependencies.
+
+```sh
+node bridge/bridge.mjs
+# or on Windows: bridge\start-bridge.cmd
+```
+
+On first start the gateway prints its master token and addresses:
+
+```
+Token: 1de3f914d0b3f41ac0b4ecfa3297a5128...
+Listening on http://0.0.0.0:8787
+  LAN:       http://192.168.1.3:8787
+  Tailscale: http://100.64.0.10:8787
+```
+
+- The token is stored in `~/.pocketharness/config.json` (print it again with
+  `node bridge/bridge.mjs --print-token`).
+- Config directory: `~/.pocketharness` (`%USERPROFILE%\.pocketharness` on
+  Windows). Override with `POCKETHARNESS_HOME`. A legacy `~/.bionic-remote`
+  directory is migrated automatically on first start.
+- Default port `8787` (`--port 8787`), bind address `0.0.0.0` (`--host`).
+
+Options:
+
+```
+--port <n>             Port to listen on (default 8787, env BRIDGE_PORT)
+--host <addr>          Address to bind (default 0.0.0.0, env BRIDGE_HOST)
+--harness <id>         Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
+--list-harnesses       Print the available harness adapters and exit
+--token <token>        Use this token instead of the one in config.json
+--print-token          Print the saved master token and exit
+--set-password [pw]    Set the remote-control password (asked on stdin when omitted)
+--clear-password       Remove the remote-control password
+--list-devices         Print approved remote devices and exit
+--revoke-device <id>   Revoke a remote device and exit
+```
+
+### 2. Choose a harness
+
+One harness per gateway process; pick it with `--harness` (or
+`POCKETHARNESS_HARNESS`).
+
+<details>
+<summary><b>LM Studio Bionic</b> (<code>--harness bionic</code>, default)</summary>
+
+- **Viewing** reads Bionic's session database (`~/.lmstudio`, or `--bionic-home
+  <dir>`) — read-only, the gateway never writes to it.
+- **Control** goes through Bionic's UI over a local CDP port. Start Bionic with
+  `--remote-debugging-port=9222` — on Windows use `scripts\start-bionic-debug.cmd`
+  after fully quitting Bionic. Without CDP the app still works in view-only mode.
+- Options: `--bionic-home <dir>` (env `BIONIC_HOME`), `--cdp-port <n>` (default
+  9222, env `BIONIC_CDP_PORT`).
+- This is the richest adapter: projects, sub-sessions, files, approvals, model
+  and reasoning picker, the remote-control overlay.
+</details>
+
+<details>
+<summary><b>Any OpenAI-compatible API</b> (<code>--harness openai</code>)</summary>
+
+Works with LM Studio Server (start the local server in LM Studio, default
+`http://127.0.0.1:1234/v1`), Ollama (`http://127.0.0.1:11434/v1`),
+llama.cpp server, vLLM, OpenAI and friends.
+
+```sh
+node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:1234/v1
+node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:11434/v1 --openai-key sk-...
+```
+
+- Options: `--openai-base <url>` (env `OPENAI_BASE_URL`, default
+  `http://127.0.0.1:1234/v1`; a bare `host:port` gets `/v1` appended),
+  `--openai-key <key>` (env `OPENAI_API_KEY`).
+- Chats are stored locally by the gateway in
+  `~/.pocketharness/adapters/openai.json` and shown in the app under *Chats*.
+- It is a plain chat harness: no tools, no approvals, no projects.
+</details>
+
+<details>
+<summary><b>Generic CLI command</b> (<code>--harness cli</code>)</summary>
+
+Runs a command for every prompt: the prompt is written to **stdin** (and passed
+in `POCKETHARNESS_PROMPT`), **stdout** becomes the assistant answer.
+
+```sh
+node bridge/bridge.mjs --harness cli --cli-command "ollama run qwen2.5-coder"
+node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-cwd D:\repo
+```
+
+- Options: `--cli-command <cmd>` (env `POCKETHARNESS_CLI_COMMAND`), `--cli-cwd
+  <dir>` (env `POCKETHARNESS_CLI_CWD`), `--cli-timeout <seconds>` (default 600,
+  env `POCKETHARNESS_CLI_TIMEOUT`).
+- Stop/interrupt kills the whole process tree. A non-zero exit code is shown as
+  an error block in the transcript.
+- Chats are stored in `~/.pocketharness/adapters/cli.json`. The command is
+  started fresh for every prompt, so keep conversation state inside the command
+  if you need it.
+</details>
+
+### 3. Phone — install the app
+
+- Build it yourself (below) or download the APK from the GitHub **Releases**
+  page.
+- On the connect screen enter `IP:port` of the PC, for example
+  `100.64.0.10:8787` (Tailscale) or `192.168.1.50:8787` (home Wi-Fi).
+  Save it with **+ Add host** to reconnect with one tap later.
+- Then either **Request access** (recommended) or paste the **Access token**
+  (master token).
+
+### 4. Remote access (recommended for phones)
+
+1. On the PC set a remote-control password:
+
+   ```sh
+   node bridge/bridge.mjs --set-password        # asks for the password
+   node bridge/bridge.mjs --set-password my-pass
+   ```
+
+   It can also be set, changed and cleared on `http://127.0.0.1:8787/admin`
+   (opens in a browser on the PC only). The password is stored as a scrypt hash
+   in `~/.pocketharness/access.json`.
+
+2. On the phone open the connect screen → **Request access** → enter the
+   password and a device name → tap **Request access**. The phone waits for
+   approval.
+
+3. On the PC open `http://127.0.0.1:8787/admin`: tick permissions (View /
+   Control / Model / Admin, or a preset), optionally tick **Remember this
+   device**, press **Approve**. The phone connects automatically.
+
+In the same admin page you can change a device's permissions or **Revoke** it;
+CLI equivalents:
+
+```sh
+node bridge/bridge.mjs --list-devices
+node bridge/bridge.mjs --revoke-device dev_…
+node bridge/bridge.mjs --clear-password
+```
+
+If a device is revoked while the app is open, the session shows a red
+"Access revoked" bar and hides the composer; Home switches to an "Access
+revoked" screen with Retry / Change connection.
+
+### 5. Tailscale (from anywhere)
+
+1. Install Tailscale on the PC and on the phone and sign in to the same account.
+2. Restart the gateway — its output shows the `Tailscale: http://100.x.y.z:8787`
+   line.
+3. In the app use that address.
+
+Tailscale is free for personal use and everything stays in your tailnet. (LM
+Studio's LM Link can coexist with Tailscale — their FAQ says so.)
+
+### Autostart on Windows
+
+`Win+R` → `shell:startup` → put a shortcut to `bridge\start-bridge.cmd` there.
+
+## API
+
+Everything except the public auth endpoints requires
+`Authorization: Bearer <token>` (master token, or a device token). Errors use
+JSON `{"error": {"code": "...", "message": "..."}}`; an action that is not
+possible returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
+
+**View**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/harness` | Active harness: `{id, name, description, capabilities, offlineHint}` |
+| `GET /api/health` | Gateway + harness state, hostname, version, `harness`, `adapters` |
+| `GET /api/projects` | Projects (or the single *No Project* of a local-chat adapter) |
+| `GET /api/projects/:pid/sessions?includeTransient=1` | Sessions of a project |
+| `GET /api/projects/:pid/sessions/:sid` | Session metadata |
+| `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Transcript pages (`before` = older cursor, `head` = poll for changes) |
+| `GET /api/projects/:pid/files/:storeKey` | Images / attachments (capability `files`) |
+
+**Control** (capability-gated; `not_supported` when the adapter lacks it)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/control/status` | Control interface state, active composer, pending approval, tabs |
+| `GET /api/control/models?projectId=&sessionId=` | Models and reasoning levels (capability `models`) |
+| `POST /api/control/prompt` `{projectId, sessionId, text}` | Send a prompt / queue a message (capability `send`) |
+| `POST /api/control/interrupt` `{projectId, sessionId}` | Stop the current turn (capability `interrupt`) |
+| `POST /api/control/model` `{projectId, sessionId, name}` | Pick a model (capability `models`) |
+| `POST /api/control/reasoning` `{projectId, sessionId, level}` | Pick a reasoning level (capability `reasoning`) |
+| `POST /api/control/answer` `{projectId, sessionId, label, freeForm?}` | Answer a pending approval (capability `approvals`) |
+| `POST /api/control/new_chat` | Create a new chat → `{sessionId}` (capability `newChat`) |
+| `POST /api/control/open` `{projectId, sessionId}` | Switch the desktop harness to a session (capability `open`) |
+| `POST /api/control/eval` `{expression}` | Run JS in the desktop renderer; `admin` scope only (capability `eval`) |
+
+**Access**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/auth/info` | Public: is a password set, gateway version |
+| `POST /api/auth/request` `{password, deviceName, platform}` | Public: create an access request (401 `bad_password`, 409 `password_not_set`, 429 `too_many_attempts`) |
+| `POST /api/auth/poll` `{requestId, pollToken}` | Public: poll a request; after approval returns the device `token` |
+| `GET /api/auth/me` | Who am I: `{isMaster, scopes, device, …}` |
+| `GET /admin` (and `/`) | Local admin page (loopback only) |
+| `GET /api/admin/overview` | Password state, pending requests, devices |
+| `POST /api/admin/password` `{password}` · `/password/clear` | Set / clear the remote-control password |
+| `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Approve / deny a request |
+| `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Revoke a device / change its scopes |
+
+Scopes: `view`, `send`, `models`, `admin`. The admin API accepts a loopback
+request with the `X-PocketHarness-Admin: 1` header (which a third-party web page
+cannot send), the master token, or a device with the `admin` scope.
+
+Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
+`no_api_key`, `model_required`, `command_failed`, `command_timeout`,
+`cli_not_configured`, `session_not_in_sidebar`, `wrong_active_session`,
+`model_not_found`, `free_form_required`, `choice_not_found`, `not_working`.
+
+## Security
+
+- All `/api/*` endpoints require a bearer token: the master token (192 random
+  bits, stored only on the PC in `config.json`) or a device token (`phd_…`)
+  handed out only after approval on the PC. Device tokens are stored in
+  `access.json` as SHA-256 hashes only.
+- The only public endpoints are `/api/auth/info`, `/api/auth/request` and
+  `/api/auth/poll`. Passwords are checked against a scrypt hash; 8 failures in
+  10 minutes lock the endpoint for 5 minutes (`429 too_many_attempts`).
+- Scopes are checked on every route; missing scope → `403 insufficient_scope`.
+- Pending requests expire after 5 minutes; session devices after 24 hours or a
+  gateway restart.
+- The admin page is served on loopback only. `/api/admin/*` allows loopback with
+  `X-PocketHarness-Admin: 1`, the master token, or an `admin` device.
+- Viewing Bionic never writes to its files (SQLite is opened read-only). Control
+  uses Bionic's UI over CDP, which listens on loopback (`127.0.0.1:9222`) only.
+- The gateway is not meant for the public internet: use home Wi-Fi or
+  Tailscale. Do not port-forward 8787 on your router.
+- The gateway speaks plain HTTP. Over Tailscale traffic is encrypted by the
+  tunnel; on untrusted Wi-Fi put a reverse proxy with TLS in front or use
+  Tailscale.
+
+## Limitations
+
+- **Bionic adapter:** control goes through Bionic's UI, so an action switches
+  Bionic's active tab to the managed session (like clicking it in the sidebar).
+  Pending approvals are read from the active composer; an approval waiting in
+  another chat is shown as "Approval needed in another chat". Transient
+  sub-sessions are view-only. The set of reasoning levels depends on the model.
+  A message sent while the session is busy is queued by Bionic; Stop interrupts
+  only the current turn. Bionic must run with `--remote-debugging-port=9222`
+  for control (otherwise view-only).
+- **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
+  device was active in the last 60 seconds; after a minute of silence it hides
+  itself. Its **Stop** revokes *all* devices active in that window (remembered
+  ones included), so the phone has to request access again. The Stop square in
+  the app's composer is different: it interrupts the agent's current turn.
+- **OpenAI-compatible adapter:** plain chat — chats live in the gateway's JSON
+  file, not in the server; no approvals, tools or projects. `reasoning` and the
+  reasoning-effort parameter are not sent.
+- **CLI adapter:** one process per prompt; conversation memory depends on the
+  command you run. No approvals or model list.
+- One harness per gateway process: restart the gateway with another `--harness`
+  to switch (the phone just reconnects to the same address — or run several
+  gateways on different ports and save each as a quick-connect host).
+- The admin page is available in a browser on the PC only (loopback); from the
+  phone use the app.
+
+## Project layout
+
+```
+bridge/
+  bridge.mjs              gateway: HTTP API, access control, admin page, overlay, adapter host
+  adapters/
+    index.mjs             adapter registry + contract; --list-harnesses
+    bionic.mjs            LM Studio Bionic (SQLite read-only + CDP control)
+    openai.mjs            OpenAI-compatible /v1/chat/completions adapter
+    cli.mjs               generic command-line adapter
+    store.mjs, errors.mjs shared helpers (JSON chat store, errors)
+  auth.mjs                password (scrypt), access requests, devices, scopes, rate limit
+  control.mjs, cdp.mjs    Bionic UI control over CDP
+  indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop)
+  admin.html              local admin page http://127.0.0.1:8787/admin
+  start-bridge.cmd        Windows launcher
+  test/                   node --test suites + mock OpenAI / CLI harnesses
+scripts/
+  start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
+lib/
+  main.dart               startup, saved connection, access check
+  api.dart, models.dart   HTTP client, data models, scopes, harness capabilities
+  saved_hosts.dart        quick-connect hosts (SharedPreferences)
+  control_text.dart       reasoning/model labels and error texts
+  theme.dart              palette
+  screens/                connect / access_pending / home (sidebar) / session (transcript + composer)
+  widgets/                transcript blocks, Markdown, composer, model sheet
+test/                     Flutter widget test
+android/, pubspec.yaml    Flutter Android project
+```
+
+## Writing an adapter
+
+An adapter is one file in `bridge/adapters/` registered in
+`bridge/adapters/index.mjs`. It exports a factory returning an object with:
+
+```
+id, name, description, capabilities[], offlineHint?, dataInfo?
+healthExtra() -> object                      extra fields for /api/health
+projects() -> { projects: [...] }
+sessions(pid, { includeTransient }) -> { project, counts, sessions }
+session(pid, sid) -> { project, session, headEntryId, totalEntries }
+blocks(pid, sid, { head, before, limit }) -> BlocksPage
+file(pid, key) -> { path, size, mime }      capability "files"
+controlStatus() -> status payload
+controlModels({ pid, sid }) -> models payload  capability "models"
+controlAction(action, body) -> action result
+evaluate(expr) -> JSON value                 capability "eval"
+close()
+```
+
+Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
+open, files, eval`. The gateway rejects unsupported actions with
+`not_supported`, and the app hides controls the active harness lacks. The
+`openai.mjs` and `cli.mjs` adapters are short, good templates; `store.mjs`
+has the shared JSON chat store and paging helpers.
+
+## Development
+
+```sh
+# gateway tests (3 suites: OpenAI adapter, CLI adapter, access control)
+node --test bridge/test/
+
+# Flutter
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release   # → build/app/outputs/flutter-apk/app-release.apk
+```
+
+CI runs the gateway tests and `flutter analyze` / `flutter test` on every push
+(`.github/workflows/ci.yml`).
+
+## License
+
+[MIT](LICENSE) © Dar1ingg4

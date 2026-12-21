@@ -1,0 +1,421 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'models.dart';
+
+class ApiException implements Exception {
+  ApiException(this.message, [this.statusCode, this.code]);
+
+  final String message;
+  final int? statusCode;
+  final String? code;
+
+  @override
+  String toString() => message;
+}
+
+class _RawResponse {
+  const _RawResponse(this.statusCode, this.json, this.code);
+  final int statusCode;
+  final Map<String, dynamic> json;
+  final String? code;
+}
+
+const int kDefaultBridgePort = 8787;
+
+/// Turns what the user typed into a bridge base URL.
+/// Accepts `100.64.0.10:8787`, `100.64.0.10` (port 8787 by default),
+/// `my-pc:8787`, `http://host:8787`, `https://host`.
+String normalizeBridgeAddress(String raw) {
+  var u = raw.trim();
+  if (u.isEmpty) return '';
+  if (!u.contains('://')) u = 'http://$u';
+  Uri? p;
+  try {
+    p = Uri.parse(u);
+  } catch (_) {
+    p = null;
+  }
+  if (p == null || p.host.isEmpty) return u.replaceAll(RegExp(r'/+$'), '');
+  final scheme = (p.scheme == 'https' || p.scheme == 'http') ? p.scheme : 'http';
+  final host = p.host.contains(':') ? '[${p.host}]' : p.host;
+  final port = p.hasPort ? p.port : kDefaultBridgePort;
+  var path = p.path;
+  while (path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  return '$scheme://$host:$port$path';
+}
+
+/// Short form for the address field: no `http://`, no trailing slash.
+/// `http://100.64.0.10:8787` -> `100.64.0.10:8787`.
+String prettyBridgeAddress(String raw) {
+  var u = raw.trim();
+  if (u.startsWith('http://')) u = u.substring(7);
+  while (u.endsWith('/')) {
+    u = u.substring(0, u.length - 1);
+  }
+  return u;
+}
+
+/// Thin HTTP client for the PocketHarness gateway.
+class ApiClient {
+  ApiClient({
+    required String baseUrl,
+    required String token,
+    List<String>? scopes,
+    this.isMaster = false,
+  })  : baseUrl = normalizeBridgeAddress(baseUrl),
+        token = token.trim(),
+        _scopes = {...(scopes ?? kAllScopes)};
+
+  final String baseUrl;
+  final String token;
+  final http.Client _http = http.Client();
+
+  Set<String> _scopes;
+  Set<String> _harnessCaps = {};
+
+  /// True when connected with the PC master token (full access, no scopes).
+  bool isMaster;
+
+  /// Harness adapter behind the gateway (from `/api/health`).
+  String harnessId = '';
+  String harnessName = '';
+  String harnessHint = '';
+
+  List<String> get scopes => kAllScopes.where(_scopes.contains).toList();
+
+  /// Whether this device may use the given bridge permission scope.
+  bool can(String scope) => isMaster || _scopes.contains(scope);
+
+  /// Whether the connected harness adapter supports a capability
+  /// (send, models, interrupt, approvals, newChat, open, files, eval).
+  /// Older gateways do not report capabilities -> assume everything is supported.
+  bool harnessCan(String capability) => _harnessCaps.isEmpty || _harnessCaps.contains(capability);
+
+  String get harnessLabel => harnessName.isNotEmpty ? harnessName : (harnessId.isNotEmpty ? harnessId : 'the harness');
+
+  void applyAccess(AccessInfo info) {
+    _scopes = info.scopes.toSet();
+    isMaster = info.isMaster;
+  }
+
+  void applyHealth(HealthInfo h) {
+    harnessId = h.harnessId;
+    harnessName = h.harnessName;
+    harnessHint = h.harnessHint;
+    _harnessCaps = h.capabilities;
+  }
+
+  static String normalizeBaseUrl(String raw) => normalizeBridgeAddress(raw);
+
+  Map<String, String> get authHeaders => {'Authorization': 'Bearer $token'};
+
+  Uri absolute(String path) => Uri.parse('$baseUrl$path');
+
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final base = Uri.parse('$baseUrl$path');
+    if (query == null || query.isEmpty) return base;
+    return base.replace(queryParameters: query);
+  }
+
+  static String? _errorCode(Map<String, dynamic>? j) {
+    final err = j?['error'];
+    if (err is Map) return err['code']?.toString();
+    return null;
+  }
+
+  static String _errorMessage(Map<String, dynamic>? j) {
+    final err = j?['error'];
+    if (err is Map) return '${err['message'] ?? ''}';
+    if (err is String) return err;
+    return '';
+  }
+
+  Future<Map<String, dynamic>> _get(
+    String path, {
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    http.Response res;
+    try {
+      res = await _http.get(_uri(path, query), headers: authHeaders).timeout(timeout);
+    } on TimeoutException {
+      throw ApiException('Server did not respond');
+    } on SocketException catch (e) {
+      throw ApiException('Cannot reach bridge (${e.message})');
+    } on HandshakeException {
+      throw ApiException('TLS handshake failed');
+    } on HttpException catch (e) {
+      throw ApiException('HTTP error: ${e.message}');
+    }
+    Map<String, dynamic>? j;
+    try {
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is Map<String, dynamic>) j = decoded;
+    } catch (_) {}
+    if (res.statusCode == 401) {
+      throw ApiException('Access denied: the device was revoked or the token is invalid', 401, _errorCode(j));
+    }
+    if (res.statusCode == 403) {
+      final msg = _errorMessage(j);
+      throw ApiException(msg.isNotEmpty ? msg : 'Not enough permissions for this action', 403, _errorCode(j));
+    }
+    if (res.statusCode == 404) throw ApiException('Not found on the bridge', 404);
+    if (res.statusCode != 200) {
+      throw ApiException('Bridge error ${res.statusCode}', res.statusCode);
+    }
+    if (j == null) throw ApiException('Unexpected response from bridge');
+    return j;
+  }
+
+  Future<Map<String, dynamic>> _post(
+    String path, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
+    http.Response res;
+    try {
+      res = await _http
+          .post(
+            _uri(path),
+            headers: {...authHeaders, 'Content-Type': 'application/json'},
+            body: jsonEncode(body ?? const <String, dynamic>{}),
+          )
+          .timeout(timeout);
+    } on TimeoutException {
+      throw ApiException('Server did not respond');
+    } on SocketException catch (e) {
+      throw ApiException('Cannot reach bridge (${e.message})');
+    } on HttpException catch (e) {
+      throw ApiException('HTTP error: ${e.message}');
+    }
+    Map<String, dynamic>? j;
+    try {
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is Map<String, dynamic>) j = decoded;
+    } catch (_) {}
+    if (res.statusCode == 401) {
+      throw ApiException('Access denied: the device was revoked or the token is invalid', 401, _errorCode(j));
+    }
+    if (res.statusCode >= 400) {
+      if (j != null && j['ok'] == false) return j; // 502 from a control action
+      final msg = _errorMessage(j);
+      throw ApiException(msg.isNotEmpty ? msg : 'Bridge error ${res.statusCode}', res.statusCode, _errorCode(j));
+    }
+    return j ?? <String, dynamic>{'ok': false, 'error': 'bad_response'};
+  }
+
+  // ---- Access / permissions -------------------------------------------------
+
+  /// `GET /api/auth/me` — device name, permission scopes, master-token flag.
+  Future<AccessInfo> authMe() async {
+    final j = await _get('/api/auth/me', timeout: const Duration(seconds: 8));
+    return AccessInfo.fromJson(j);
+  }
+
+  static Future<_RawResponse> _publicPost(String url, Map<String, dynamic> body) async {
+    final client = http.Client();
+    try {
+      final res = await client
+          .post(Uri.parse(url), headers: {'Content-Type': 'application/json'}, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 15));
+      Map<String, dynamic> j = {};
+      try {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map<String, dynamic>) j = decoded;
+      } catch (_) {}
+      return _RawResponse(res.statusCode, j, _errorCode(j));
+    } on TimeoutException {
+      throw ApiException('Server did not respond');
+    } on SocketException catch (e) {
+      throw ApiException('Cannot reach bridge (${e.message})');
+    } on HandshakeException {
+      throw ApiException('TLS handshake failed');
+    } on HttpException catch (e) {
+      throw ApiException('HTTP error: ${e.message}');
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Ask the PC for access using the remote-control password set on the PC.
+  /// The PC user approves or denies the request in the admin page.
+  static Future<AccessRequestInfo> requestAccess({
+    required String baseUrl,
+    required String password,
+    required String deviceName,
+    required String platform,
+  }) async {
+    final url = '${normalizeBaseUrl(baseUrl)}/api/auth/request';
+    final res = await _publicPost(url, {
+      'password': password,
+      'deviceName': deviceName,
+      'platform': platform,
+    });
+    if (res.statusCode == 200 && res.json['ok'] == true) {
+      return AccessRequestInfo(
+        requestId: '${res.json['requestId'] ?? ''}',
+        pollToken: '${res.json['pollToken'] ?? ''}',
+        expiresAt: res.json['expiresAt'] is int ? res.json['expiresAt'] as int : 0,
+      );
+    }
+    final code = res.code;
+    final message = switch (code) {
+      'password_not_set' =>
+        'No remote-control password is set on the PC yet. On the PC open http://127.0.0.1:8787/admin '
+            '(or run: node bridge/bridge.mjs --set-password).',
+      'bad_password' => 'Wrong password',
+      'too_many_attempts' => 'Too many wrong attempts. Try again in a few minutes.',
+      _ => _errorMessage(res.json).isNotEmpty ? _errorMessage(res.json) : 'Could not request access (${res.statusCode})',
+    };
+    throw ApiException(message, res.statusCode, code);
+  }
+
+  /// Poll a pending access request. Returns status: pending / approved / denied / expired / unknown.
+  static Future<AccessPollResult> pollAccess({
+    required String baseUrl,
+    required String requestId,
+    required String pollToken,
+  }) async {
+    final url = '${normalizeBaseUrl(baseUrl)}/api/auth/poll';
+    final res = await _publicPost(url, {'requestId': requestId, 'pollToken': pollToken});
+    if (res.statusCode != 200) {
+      throw ApiException('Bridge error ${res.statusCode}', res.statusCode, res.code);
+    }
+    return AccessPollResult.fromJson(res.json);
+  }
+
+  // ---- Control --------------------------------------------------------------
+
+  Future<ControlStatus> controlStatus() async {
+    final j = await _get('/api/control/status', timeout: const Duration(seconds: 10));
+    return ControlStatus.fromJson(j);
+  }
+
+  Future<ModelsResult> controlModels({String? projectId, String? sessionId}) async {
+    final query = <String, String>{
+      if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+      if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+    };
+    final j = await _get('/api/control/models', query: query, timeout: const Duration(seconds: 25));
+    return ModelsResult.fromJson(j);
+  }
+
+  /// POST `/api/control/<action>` — prompt, interrupt, model, reasoning,
+  /// answer, new_chat, open. Operation failures come back as ok=false.
+  Future<ControlResult> controlPost(String action, Map<String, dynamic> body) async {
+    try {
+      final j = await _post('/api/control/$action', body: body);
+      return ControlResult.fromJson(j);
+    } on ApiException catch (e) {
+      return ControlResult(ok: false, error: e.message);
+    }
+  }
+
+  Future<HealthInfo> health() async {
+    final h = HealthInfo.fromJson(await _get('/api/health', timeout: const Duration(seconds: 8)));
+    applyHealth(h);
+    return h;
+  }
+
+  Future<List<ProjectInfo>> projects() async {
+    final j = await _get('/api/projects');
+    final list = ((j['projects'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => ProjectInfo.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return list;
+  }
+
+  Future<SessionsPayload> sessions(String projectId, {bool includeTransient = true}) async {
+    final j = await _get(
+      '/api/projects/$projectId/sessions',
+      query: {'includeTransient': includeTransient ? '1' : '0'},
+    );
+    return SessionsPayload.fromJson(j);
+  }
+
+  Future<BlocksPage> blocks(
+    String projectId,
+    String sessionId, {
+    String? before,
+    int limit = 60,
+    String? head,
+  }) async {
+    final q = <String, String>{'limit': '$limit'};
+    if (before != null) q['before'] = before;
+    if (head != null) q['head'] = head;
+    final j = await _get('/api/projects/$projectId/sessions/$sessionId/blocks', query: q);
+    return BlocksPage.fromJson(j);
+  }
+
+  void close() => _http.close();
+}
+
+/// Persisted connection settings (bridge URL + token + device permissions).
+class SavedConnection {
+  const SavedConnection({
+    required this.baseUrl,
+    required this.token,
+    this.hostname,
+    this.scopes,
+    this.deviceName,
+    this.isMaster = false,
+  });
+
+  final String baseUrl;
+  final String token;
+  final String? hostname;
+  final List<String>? scopes;
+  final String? deviceName;
+  final bool isMaster;
+}
+
+class ConnectionStore {
+  static const _kUrl = 'bridge_url';
+  static const _kToken = 'bridge_token';
+  static const _kHost = 'bridge_hostname';
+  static const _kScopes = 'bridge_scopes';
+  static const _kDevice = 'bridge_device';
+  static const _kMaster = 'bridge_master';
+
+  static SavedConnection? load(SharedPreferences prefs) {
+    final url = prefs.getString(_kUrl);
+    final token = prefs.getString(_kToken);
+    if (url == null || url.isEmpty || token == null || token.isEmpty) return null;
+    final scopesRaw = prefs.getString(_kScopes);
+    final scopes = scopesRaw == null || scopesRaw.isEmpty ? null : scopesRaw.split(',').where((s) => s.isNotEmpty).toList();
+    return SavedConnection(
+      baseUrl: url,
+      token: token,
+      hostname: prefs.getString(_kHost),
+      scopes: scopes,
+      deviceName: prefs.getString(_kDevice),
+      isMaster: prefs.getBool(_kMaster) ?? false,
+    );
+  }
+
+  static Future<void> save(SharedPreferences prefs, SavedConnection c) async {
+    await prefs.setString(_kUrl, c.baseUrl);
+    await prefs.setString(_kToken, c.token);
+    if (c.hostname != null) await prefs.setString(_kHost, c.hostname!);
+    if (c.scopes != null) await prefs.setString(_kScopes, c.scopes!.join(','));
+    if (c.deviceName != null) await prefs.setString(_kDevice, c.deviceName!);
+    await prefs.setBool(_kMaster, c.isMaster);
+  }
+
+  static Future<void> clear(SharedPreferences prefs) async {
+    await prefs.remove(_kUrl);
+    await prefs.remove(_kToken);
+    await prefs.remove(_kHost);
+    await prefs.remove(_kScopes);
+    await prefs.remove(_kDevice);
+    await prefs.remove(_kMaster);
+  }
+}

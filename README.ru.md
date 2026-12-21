@@ -1,0 +1,428 @@
+# PocketHarness
+
+**Ваш AI-агентный харнесс в кармане.** Android-приложение (Flutter) и небольшой
+шлюз на Node.js без зависимостей, который позволяет смотреть и вести сессии
+AI-агента на ПК с телефона — по домашнему Wi-Fi или через
+[Tailscale](https://tailscale.com).
+
+Интерфейс повторяет сайдбар, ленту и композер харнесса и адаптирован под
+телефон: проекты и чаты, живой транскрипт, Markdown, reasoning, tool calls,
+подтверждения, выбор модели, Stop, New Chat.
+
+Бесплатно и open source (MIT). Без облака, аккаунтов и телеметрии.
+
+```
+Телефон (приложение PocketHarness)  ──HTTP──▶  Шлюз (bridge.mjs, Node 22+, без зависимостей)  ──▶  Адаптер харнесса
+   LAN / Tailscale                            доступ, API, оверлей, админка                         ├─ bionic  (LM Studio Bionic)
+                                                                                                  ├─ openai  (любой /v1/chat/completions)
+                                                                                                  └─ cli     (любая консольная команда)
+```
+
+## Что умеет
+
+**Просмотр**
+
+- Проекты и чаты, как в сайдбаре на ПК; статусы: работает / ждёт подтверждения /
+  непрочитанные.
+- Транскрипт сессии: реплики пользователя, ответы ассистента, Markdown,
+  свёрнутые блоки **Reasoned**, tool calls с аргументами и результатом, бейджи
+  изменённых файлов (+/−), карточки одобрения, ошибки, подсессии (открываются
+  тапом).
+- Живое обновление (опрос каждые 2.5 с), статус-бар с числом записей и
+  токенами контекста, **Load older messages** для огромных сессий, картинки и
+  вложения.
+- Можно открыть любую существующую сессию.
+
+**Управление** (зависит от адаптера харнесса, см. [Харнессы](#харнессы))
+
+- Отправка задач из композера; если сессия занята, сообщение встаёт в очередь
+  Bionic (*Add to send queue*) со счётчиком в статус-баре.
+- **Stop** — прервать текущий ход.
+- Карточки подтверждений над композером (кнопки выбора + свободный ответ для
+  «No, tell the agent to do something else»).
+- Чип модели → bottom sheet: поиск по моделям, список моделей, уровни reasoning
+  (набор зависит от модели).
+- **New Chat** и переключение сессии на ПК.
+
+**Удалённый доступ по паролю**
+
+- **Request access** на телефоне: адрес, remote-control пароль (задаётся на ПК)
+  и имя устройства → на ПК появляется запрос.
+- Владелец ПК подтверждает его в локальной админ-странице
+  `http://127.0.0.1:8787/admin`: галочки прав, при желании **Remember this
+  device**, кнопка Approve.
+- **Права (scopes):** `view` (проекты, сессии, транскрипты), `send` (задачи,
+  Stop, подтверждения, New Chat), `models` (модель и reasoning), `admin`
+  (администрирование и отладочный `eval`). Приложение скрывает недоступные
+  действия, шлюз отвечает `403 insufficient_scope`.
+- **Запомненные устройства** получают собственный токен (`phd_…`), который живёт
+  до отзыва; session-устройства — 24 часа или до перезапуска шлюза.
+- **Оверлей «Remote control»** в окне харнесса: пока удалённое устройство было
+  активно за последние 60 секунд, слева сверху висит плашка
+  `● Remote control: <устройство> — <права>`. Она сворачивается в маленький
+  квадрат с `!` (клик — развернуть). В развёрнутой плашке есть кнопка **■ Stop**:
+  она отзывает токены активных удалённых устройств и сразу их отключает.
+- **Master-токен** по-прежнему работает (полный доступ без подтверждения) — для
+  личных устройств.
+
+**Экран подключения**
+
+- Вводится только **IP и порт** — `100.64.0.10:8787`, без `http://`
+  (`http://` и `https://` тоже принимаются; порт по умолчанию `8787`).
+- **Quick connect**: сохранённые хосты чипами и кнопка **+ Add host**
+  (IP/хост, порт, необязательное имя). Свайп от левого края (или ☰) открывает
+  шторку со списком хостов; на Home такая же шторка с данными подключения и
+  Disconnect.
+
+**Адаптеры харнессов**
+
+Шлюз не знает, с каким харнессом работает: всё специфичное — в адаптере. В
+комплекте три адаптера:
+
+| Адаптер | С чем работает | Возможности |
+| --- | --- | --- |
+| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval` |
+| `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
+| `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat` |
+
+`/api/health` и `/api/harness` сообщают активный харнесс и его capabilities;
+приложение по ним скрывает недоступные элементы (например, у `cli` исчезает
+чип модели).
+
+## Быстрый старт
+
+### 1. ПК — запустить шлюз
+
+Нужен [Node.js](https://nodejs.org) 22+ (проверено на Node 26). `npm install`
+не нужен — у шлюза нет зависимостей.
+
+```sh
+node bridge/bridge.mjs
+# или в Windows: bridge\start-bridge.cmd
+```
+
+При первом старте шлюз печатает master-токен и адреса:
+
+```
+Token: 1de3f914d0b3f41ac0b4ecfa3297a5128...
+Listening on http://0.0.0.0:8787
+  LAN:       http://192.168.1.3:8787
+  Tailscale: http://100.64.0.10:8787
+```
+
+- Токен хранится в `~/.pocketharness/config.json` (напечатать снова:
+  `node bridge/bridge.mjs --print-token`).
+- Каталог настроек: `~/.pocketharness` (`%USERPROFILE%\.pocketharness` в
+  Windows), переопределяется `POCKETHARNESS_HOME`. Старый `~/.bionic-remote`
+  мигрирует автоматически при первом старте.
+- Порт по умолчанию `8787` (`--port`), адрес привязки `0.0.0.0` (`--host`).
+
+Ключи:
+
+```
+--port <n>             порт (по умолчанию 8787, env BRIDGE_PORT)
+--host <addr>          адрес (по умолчанию 0.0.0.0, env BRIDGE_HOST)
+--harness <id>         адаптер: bionic | openai | cli (по умолчанию bionic, env POCKETHARNESS_HARNESS)
+--list-harnesses       показать доступные адаптеры и выйти
+--token <token>        использовать этот токен вместо токена из config.json
+--print-token          напечатать сохранённый master-токен и выйти
+--set-password [pw]    задать remote-control пароль (без аргумента — спросит в консоли)
+--clear-password       снять пароль
+--list-devices         список одобренных устройств
+--revoke-device <id>   отозвать устройство
+```
+
+### 2. Выбрать харнесс
+
+Один харнесс на процесс шлюза; выбирается ключом `--harness` (или env
+`POCKETHARNESS_HARNESS`).
+
+<details>
+<summary><b>LM Studio Bionic</b> (<code>--harness bionic</code>, по умолчанию)</summary>
+
+- **Просмотр** читает базу сессий Bionic (`~/.lmstudio` или `--bionic-home
+  <dir>`) — только чтение, шлюз в неё не пишет.
+- **Управление** идёт через UI Bionic по локальному CDP-порту. Запустите Bionic
+  с `--remote-debugging-port=9222` — в Windows это
+  `scripts\start-bionic-debug.cmd` (Bionic предварительно полностью закрыть).
+  Без CDP приложение работает в режиме просмотра.
+- Ключи: `--bionic-home <dir>` (env `BIONIC_HOME`), `--cdp-port <n>` (по
+  умолчанию 9222, env `BIONIC_CDP_PORT`).
+- Самый богатый адаптер: проекты, подсессии, файлы, подтверждения, выбор модели
+  и reasoning, оверлей «Remote control».
+</details>
+
+<details>
+<summary><b>Любой OpenAI-совместимый API</b> (<code>--harness openai</code>)</summary>
+
+LM Studio Server (включить локальный сервер в LM Studio, по умолчанию
+`http://127.0.0.1:1234/v1`), Ollama (`http://127.0.0.1:11434/v1`),
+llama.cpp server, vLLM, OpenAI и т.п.
+
+```sh
+node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:1234/v1
+node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:11434/v1 --openai-key sk-...
+```
+
+- Ключи: `--openai-base <url>` (env `OPENAI_BASE_URL`, по умолчанию
+  `http://127.0.0.1:1234/v1`; к голому `host:port` дописывается `/v1`),
+  `--openai-key <key>` (env `OPENAI_API_KEY`).
+- Чаты хранятся локально у шлюза в `~/.pocketharness/adapters/openai.json` и
+  видны в приложении в разделе *Chats*.
+- Это обычный чат: без инструментов, подтверждений и проектов.
+</details>
+
+<details>
+<summary><b>Консольная команда</b> (<code>--harness cli</code>)</summary>
+
+Запускает команду на каждую задачу: задача пишется в **stdin** (и в переменную
+`POCKETHARNESS_PROMPT`), **stdout** становится ответом ассистента.
+
+```sh
+node bridge/bridge.mjs --harness cli --cli-command "ollama run qwen2.5-coder"
+node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-cwd D:\repo
+```
+
+- Ключи: `--cli-command <cmd>` (env `POCKETHARNESS_CLI_COMMAND`), `--cli-cwd
+  <dir>` (env `POCKETHARNESS_CLI_CWD`), `--cli-timeout <секунд>` (по умолчанию
+  600, env `POCKETHARNESS_CLI_TIMEOUT`).
+- Stop прерывает всё дерево процессов; ненулевой код выхода показывается
+  блоком ошибки в транскрипте.
+- Чаты хранятся в `~/.pocketharness/adapters/cli.json`. Команда запускается
+  заново на каждую задачу — историю храните внутри команды, если она нужна.
+</details>
+
+### 3. Телефон — установить приложение
+
+- Собрать самому (см. ниже) или скачать APK из раздела **Releases** на GitHub.
+- На экране подключения введите `IP:порт` ПК, например `100.64.0.10:8787`
+  (Tailscale) или `192.168.1.50:8787` (домашний Wi-Fi). Сохраните кнопкой
+  **+ Add host**, чтобы потом подключаться одним тапом.
+- Дальше **Request access** (рекомендуется) или **Access token** (master-токен).
+
+### 4. Удалённый доступ (рекомендуется для телефона)
+
+1. На ПК задайте remote-control пароль:
+
+   ```sh
+   node bridge/bridge.mjs --set-password        # спросит пароль
+   node bridge/bridge.mjs --set-password my-pass
+   ```
+
+   Пароль также задаётся, меняется и снимается на `http://127.0.0.1:8787/admin`
+   (страница открывается только в браузере на ПК). Хранится как scrypt-хэш в
+   `~/.pocketharness/access.json`.
+
+2. На телефоне: экран подключения → **Request access** → пароль и имя
+   устройства → **Request access**. Телефон ждёт подтверждения.
+
+3. На ПК откройте `http://127.0.0.1:8787/admin`: отметьте права (View / Control
+   / Model / Admin или пресет), при желании **Remember this device**, нажмите
+   **Approve**. Телефон подключится сам.
+
+Там же можно менять права устройств и отзывать их; из консоли:
+
+```sh
+node bridge/bridge.mjs --list-devices
+node bridge/bridge.mjs --revoke-device dev_…
+node bridge/bridge.mjs --clear-password
+```
+
+Если устройство отозвали, пока приложение открыто, сессия показывает красную
+плашку «Access revoked» и прячет композер, а Home — экран «Access revoked» с
+кнопками Retry и Change connection.
+
+### 5. Tailscale (работа откуда угодно)
+
+1. Поставьте Tailscale на ПК и на телефон, войдите в один аккаунт.
+2. Перезапустите шлюз — в выводе появится строка `Tailscale: http://100.x.y.z:8787`.
+3. Укажите этот адрес в приложении.
+
+Tailscale бесплатен для личного использования, трафик идёт внутри вашего
+tailnet. LM Studio LM Link с Tailscale сосуществует (так написано в их FAQ).
+
+### Автозапуск в Windows
+
+`Win+R` → `shell:startup` → положить туда ярлык на `bridge\start-bridge.cmd`.
+
+## API
+
+Всё, кроме публичных auth-эндпоинтов, требует `Authorization: Bearer <token>`
+(master-токен или токен устройства). Ошибки — JSON
+`{"error": {"code": "...", "message": "..."}}`; невозможное действие
+возвращает HTTP 200 и `{"ok": false, "error": "<код>"}`.
+
+**Просмотр**
+
+| Эндпоинт | Назначение |
+| --- | --- |
+| `GET /api/harness` | Активный харнесс: `{id, name, description, capabilities, offlineHint}` |
+| `GET /api/health` | Состояние шлюза и харнесса, hostname, версия, `harness`, `adapters` |
+| `GET /api/projects` | Проекты (или один *No Project* у локальных чат-адаптеров) |
+| `GET /api/projects/:pid/sessions?includeTransient=1` | Сессии проекта |
+| `GET /api/projects/:pid/sessions/:sid` | Метаданные сессии |
+| `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Страницы транскрипта (`before` — в прошлое, `head` — опрос изменений) |
+| `GET /api/projects/:pid/files/:storeKey` | Картинки и вложения (capability `files`) |
+
+**Управление** (проверяется capability; иначе `not_supported`)
+
+| Эндпоинт | Назначение |
+| --- | --- |
+| `GET /api/control/status` | Состояние управления, активный композер, pending-подтверждение, вкладки |
+| `GET /api/control/models?projectId=&sessionId=` | Модели и уровни reasoning (capability `models`) |
+| `POST /api/control/prompt` `{projectId, sessionId, text}` | Отправить задачу / поставить в очередь (capability `send`) |
+| `POST /api/control/interrupt` `{projectId, sessionId}` | Stop текущего хода (capability `interrupt`) |
+| `POST /api/control/model` `{projectId, sessionId, name}` | Выбрать модель (capability `models`) |
+| `POST /api/control/reasoning` `{projectId, sessionId, level}` | Выбрать уровень reasoning (capability `reasoning`) |
+| `POST /api/control/answer` `{projectId, sessionId, label, freeForm?}` | Ответить на подтверждение (capability `approvals`) |
+| `POST /api/control/new_chat` | Создать новый чат → `{sessionId}` (capability `newChat`) |
+| `POST /api/control/open` `{projectId, sessionId}` | Переключить харнесс на сессию (capability `open`) |
+| `POST /api/control/eval` `{expression}` | Выполнить JS в рендерере харнесса; scope `admin` (capability `eval`) |
+
+**Доступ**
+
+| Эндпоинт | Назначение |
+| --- | --- |
+| `GET /api/auth/info` | Публично: задан ли пароль, версия шлюза |
+| `POST /api/auth/request` `{password, deviceName, platform}` | Публично: создать запрос доступа (401 `bad_password`, 409 `password_not_set`, 429 `too_many_attempts`) |
+| `POST /api/auth/poll` `{requestId, pollToken}` | Публично: статус запроса; после Approve вернёт токен устройства |
+| `GET /api/auth/me` | Кто я: `{isMaster, scopes, device, …}` |
+| `GET /admin` (и `/`) | Локальная админ-страница (только loopback) |
+| `GET /api/admin/overview` | Пароль, ожидающие запросы, устройства |
+| `POST /api/admin/password` `{password}` · `/password/clear` | Задать / снять пароль |
+| `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Подтвердить / отклонить запрос |
+| `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Отозвать устройство / изменить права |
+
+Права: `view`, `send`, `models`, `admin`. Admin API пускает loopback с
+заголовком `X-PocketHarness-Admin: 1` (сторонняя веб-страница такой запрос
+отправить не может), master-токен или устройство с правом `admin`.
+
+Коды ошибок: `not_supported`, `harness_unavailable`, `session_busy`,
+`no_api_key`, `model_required`, `command_failed`, `command_timeout`,
+`cli_not_configured`, `session_not_in_sidebar`, `wrong_active_session`,
+`model_not_found`, `free_form_required`, `choice_not_found`, `not_working`.
+
+## Безопасность
+
+- Все `/api/*` требуют bearer-токен: master (192 случайных бита, хранится
+  только на ПК в `config.json`) или токен устройства (`phd_…`), который
+  выдаётся только после подтверждения на ПК. Токены устройств лежат в
+  `access.json` лишь как SHA-256.
+- Публичные эндпоинты только три: `/api/auth/info`, `/api/auth/request`,
+  `/api/auth/poll`. Пароль проверяется по scrypt-хэшу; 8 ошибок за 10 минут →
+  блокировка на 5 минут (`429 too_many_attempts`).
+- Права проверяются на каждом роуте; нехватка права → `403 insufficient_scope`.
+- Запросы доступа живут 5 минут; session-устройства — 24 часа или до
+  перезапуска шлюза.
+- Админ-страница отдаётся только на loopback. `/api/admin/*` пускает loopback с
+  заголовком `X-PocketHarness-Admin: 1`, master-токен или устройство с `admin`.
+- Просмотр Bionic ничего не пишет в его файлы (SQLite открывается read-only).
+  Управление идёт через UI Bionic по CDP, который слушает только loopback
+  (`127.0.0.1:9222`).
+- Шлюз не рассчитан на публичный интернет: домашний Wi-Fi или Tailscale. Не
+  пробрасывайте порт 8787 на роутере.
+- Шлюз говорит по обычному HTTP. В Tailscale трафик шифрует туннель; в чужом
+  Wi-Fi поставьте перед шлюзом reverse proxy с TLS или используйте Tailscale.
+
+## Ограничения
+
+- **Адаптер Bionic:** управление идёт через UI Bionic, поэтому действие
+  переключает активную вкладку Bionic на управляемую сессию (как клик в
+  сайдбаре). Pending-подтверждение читается из активного композера; запрос,
+  ждущий в другом чате, показывается как «Approval needed in another chat».
+  Transient-подсессии — только просмотр. Набор уровней reasoning зависит от
+  модели. Сообщение, отправленное во время работы сессии, Bionic ставит в
+  очередь; Stop прерывает только текущий ход. Для управления Bionic должен быть
+  запущен с `--remote-debugging-port=9222` (иначе только просмотр).
+- **Оверлей:** только с адаптером Bionic (CDP) и только пока удалённое
+  устройство было активно за последние 60 секунд; через минуту простоя он сам
+  исчезает. Его кнопка **Stop** отзывает все устройства, активные в этом окне
+  (включая запомненные), — телефону придётся запросить доступ заново. Квадрат
+  Stop в композере приложения — другое: он прерывает ход агента.
+- **Адаптер OpenAI-совместимый:** обычный чат — чаты лежат в JSON-файле шлюза,
+  а не на сервере; нет подтверждений, инструментов и проектов; `reasoning` не
+  передаётся.
+- **Адаптер CLI:** один процесс на задачу; память диалога зависит от команды.
+  Нет подтверждений и списка моделей.
+- Один харнесс на процесс шлюза: чтобы сменить, перезапустите шлюз с другим
+  `--harness` (телефон просто переподключится по тому же адресу), либо держите
+  несколько шлюзов на разных портах и сохраните их как хосты в Quick connect.
+- Админ-страница доступна только в браузере на ПК (loopback); с телефона —
+  приложение.
+
+## Структура
+
+```
+bridge/
+  bridge.mjs              шлюз: HTTP API, доступ, админка, оверлей, хост адаптеров
+  adapters/
+    index.mjs             реестр адаптеров и контракт; --list-harnesses
+    bionic.mjs            LM Studio Bionic (SQLite read-only + управление по CDP)
+    openai.mjs            OpenAI-совместимый /v1/chat/completions
+    cli.mjs               универсальная консольная команда
+    store.mjs, errors.mjs общие помощники (JSON-хранилище чатов, ошибки)
+  auth.mjs                пароль (scrypt), запросы доступа, устройства, scopes, rate limit
+  control.mjs, cdp.mjs    управление UI Bionic через CDP
+  indicator.mjs           оверлей «Remote control» в окне Bionic (сворачивание, Stop)
+  admin.html              локальная админ-страница http://127.0.0.1:8787/admin
+  start-bridge.cmd        запуск в Windows
+  test/                   тесты node --test + mock OpenAI / CLI
+scripts/
+  start-bionic-debug.cmd  запуск Bionic с --remote-debugging-port=9222
+lib/
+  main.dart               старт, сохранённое подключение, проверка доступа
+  api.dart, models.dart   HTTP-клиент, модели, scopes, capabilities харнесса
+  saved_hosts.dart        хосты Quick connect (SharedPreferences)
+  control_text.dart       подписи reasoning/моделей и тексты ошибок
+  theme.dart              палитра
+  screens/                connect / access_pending / home (сайдбар) / session (лента + композер)
+  widgets/                блоки транскрипта, Markdown, composer, model sheet
+test/                     Flutter widget-тест
+android/, pubspec.yaml    Flutter-проект
+```
+
+## Как написать адаптер
+
+Адаптер — один файл в `bridge/adapters/`, зарегистрированный в
+`bridge/adapters/index.mjs`. Фабрика возвращает объект:
+
+```
+id, name, description, capabilities[], offlineHint?, dataInfo?
+healthExtra() -> объект                      доп. поля для /api/health
+projects() -> { projects: [...] }
+sessions(pid, { includeTransient }) -> { project, counts, sessions }
+session(pid, sid) -> { project, session, headEntryId, totalEntries }
+blocks(pid, sid, { head, before, limit }) -> страница блоков
+file(pid, key) -> { path, size, mime }       capability "files"
+controlStatus() -> статус
+controlModels({ pid, sid }) -> модели        capability "models"
+controlAction(action, body) -> результат
+evaluate(expr) -> JSON                       capability "eval"
+close()
+```
+
+Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
+open, files, eval`. Шлюз отклоняет неподдерживаемые действия с
+`not_supported`, приложение скрывает недоступные элементы. `openai.mjs` и
+`cli.mjs` — короткие шаблоны; в `store.mjs` общее JSON-хранилище чатов и
+постраничная нарезка.
+
+## Разработка
+
+```sh
+# тесты шлюза (3 набора: OpenAI-адаптер, CLI-адаптер, доступ)
+node --test bridge/test/
+
+# Flutter
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release   # → build/app/outputs/flutter-apk/app-release.apk
+```
+
+CI гоняет тесты шлюза и `flutter analyze` / `flutter test` на каждый push
+(`.github/workflows/ci.yml`).
+
+## Лицензия
+
+[MIT](LICENSE) © Dar1ingg4

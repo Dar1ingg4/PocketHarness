@@ -1,0 +1,93 @@
+/*
+ * Harness adapter registry for PocketHarness.
+ *
+ * An adapter hides one agent harness behind a small common contract:
+ *   id, name, description, capabilities[], offlineHint?, cdp?, dataInfo?
+ *   healthExtra() -> extra fields for /api/health
+ *   projects() -> { projects: [...] }
+ *   sessions(projectId, { includeTransient }) -> { project, counts, sessions }
+ *   session(projectId, sessionId) -> { project, session, headEntryId, totalEntries }
+ *   blocks(projectId, sessionId, { head, before, limit }) -> BlocksPage
+ *   file(projectId, key) -> { path, size, mime }            (capability "files")
+ *   controlStatus() -> ControlStatus payload
+ *   controlModels({ pid, sid }) -> ModelsResult payload    (capability "models")
+ *   controlAction(action, body) -> ControlResult payload
+ *   evaluate(expression) -> JSON value                      (capability "eval")
+ *   close()
+ *
+ * Capabilities: view, send, interrupt, approvals, models, reasoning,
+ * newChat, open, files, eval. The app hides actions the adapter lacks.
+ */
+
+import { CdpClient } from '../cdp.mjs';
+import { createControl } from '../control.mjs';
+import { createBionicAdapter } from './bionic.mjs';
+import { createOpenAiAdapter } from './openai.mjs';
+import { createCliAdapter } from './cli.mjs';
+
+export const ADAPTERS = [
+  {
+    id: 'bionic',
+    name: 'LM Studio Bionic',
+    description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP. The richest adapter: projects, sub-sessions, files, approvals, model picker.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval'],
+    install: 'run Bionic with --remote-debugging-port=9222 (scripts/start-bionic-debug.cmd)',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI-compatible API',
+    description: 'Any /v1/chat/completions server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI. Chats are stored locally by the gateway.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat'],
+    install: 'start a server, e.g. LM Studio Server on http://127.0.0.1:1234/v1; pass --openai-base and --openai-key',
+  },
+  {
+    id: 'cli',
+    name: 'Generic CLI command',
+    description: 'Runs a command-line harness for every prompt (prompt on stdin, stdout is the answer). Works with ollama run, aider, custom scripts…',
+    capabilities: ['view', 'send', 'interrupt', 'newChat'],
+    install: 'pass --cli-command "<command>" (and optionally --cli-cwd, --cli-timeout)',
+  },
+];
+
+export function listAdapters() {
+  return ADAPTERS.map((a) => ({ ...a, capabilities: [...a.capabilities] }));
+}
+
+/** Normalises --openai-base: adds /v1 when only scheme://host[:port] was given. */
+export function normalizeOpenAiBase(raw) {
+  let s = String(raw || 'http://127.0.0.1:1234/v1').trim();
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  s = s.replace(/\/+$/, '');
+  try {
+    const u = new URL(s);
+    if (!u.pathname || u.pathname === '/') return `${u.origin}/v1`;
+  } catch {}
+  return s;
+}
+
+export async function createAdapter(opts = {}) {
+  const id = String(opts.id || 'bionic').toLowerCase().trim();
+  if (id === 'bionic') {
+    const cdp = new CdpClient({ host: '127.0.0.1', port: opts.cdpPort || 9222 });
+    const control = createControl(cdp);
+    return createBionicAdapter({ bionicHome: opts.bionicHome, cdp, control });
+  }
+  if (id === 'openai') {
+    return createOpenAiAdapter({
+      baseUrl: normalizeOpenAiBase(opts.openaiBase),
+      apiKey: opts.openaiKey || '',
+      dataDir: opts.dataDir,
+      log: opts.log,
+    });
+  }
+  if (id === 'cli') {
+    return createCliAdapter({
+      command: opts.cliCommand || '',
+      cwd: opts.cliCwd || '',
+      timeoutMs: opts.cliTimeoutMs || 600000,
+      dataDir: opts.dataDir,
+      log: opts.log,
+    });
+  }
+  throw new Error(`Unknown harness "${id}". Known harnesses: ${ADAPTERS.map((a) => a.id).join(', ')}`);
+}

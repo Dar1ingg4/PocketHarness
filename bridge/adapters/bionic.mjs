@@ -1,0 +1,1018 @@
+/*
+ * LM Studio Bionic adapter for PocketHarness.
+ *
+ * Exposes Bionic to the gateway: projects, sessions and transcripts from the
+ * local SQLite stores (opened read-only — nothing is ever written into
+ * Bionic's directories) and UI control through Bionic's local CDP port
+ * (composer, model picker, approvals, new chat).
+ *
+ * This is the "rich" reference adapter: projects + sub-sessions + files +
+ * approvals + model/reasoning picker.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { adapterError } from './errors.mjs';
+
+const TOOL_RESULT_TEXT_LIMIT = 12000;
+const PARAMS_TEXT_LIMIT = 20000;
+const PAGE_DEFAULT = 60;
+const PAGE_MAX = 200;
+const PAGE_HARD_RAW_CAP = 20000;
+const STATUS_WALK_LIMIT = 400;
+const WORKING_RECENCY_MS = 15 * 60 * 1000;
+
+// ---------------------------------------------------------------------------
+// Adapter state + caches
+// ---------------------------------------------------------------------------
+
+const state = {
+  bionicHome: '',
+  projectsRoot: '',
+  cdp: null,
+  control: null,
+};
+const projectCache = new Map(); // projectId -> { id, dir, db, project, stmts }
+const inspectCache = new Map(); // `${pid}:${sid}` -> { updatedAt, head, info }
+const totalEntriesCache = new Map(); // `${pid}:${sid}:${head}` -> { at, count }
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+function safeJson(s) {
+  try { return JSON.parse(s); } catch { return null; }
+}
+
+function collapseWs(s) {
+  return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+}
+
+function truncate(s, max) {
+  if (s == null) return '';
+  s = String(s);
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+function escapeRe(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function formatBytes(n) {
+  if (n == null || !Number.isFinite(n)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// ---------------------------------------------------------------------------
+// File store: base64 sha256 -> base32 store key -> path <key[0..2]>/<key[2..]>
+// ---------------------------------------------------------------------------
+
+const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
+
+function storeKeyFromSha(shaB64) {
+  if (typeof shaB64 !== 'string' || !shaB64) return null;
+  let buf;
+  try { buf = Buffer.from(shaB64, 'base64'); } catch { return null; }
+  if (buf.length !== 32) return null;
+  let out = '', bits = 0, val = 0;
+  for (const b of buf) {
+    val = ((val << 8) | b);
+    bits += 8;
+    while (bits >= 5) {
+      out += B32[(val >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+
+function fileUrl(pid, key) {
+  return key ? `/api/projects/${encodeURIComponent(pid)}/files/${key}` : null;
+}
+
+// ---------------------------------------------------------------------------
+// Bionic entry -> human text helpers
+// ---------------------------------------------------------------------------
+
+// Formats Bionic's preview descriptor tokens (the same token format LM Studio's
+// UI uses to render sentences like "Read 57 lines in capture.gd").
+function argText(name, values, partValues) {
+  const pv = partValues ? partValues[name] : null;
+  if (pv && typeof pv === 'object') {
+    if (typeof pv.text === 'string') return pv.text;
+    if (pv.value != null) return String(pv.value);
+  }
+  const v = values ? values[name] : null;
+  if (v == null) return '';
+  if (typeof v === 'object') return v.text != null ? String(v.text) : JSON.stringify(v);
+  return String(v);
+}
+
+// Token types used by the descriptor (react-intl-ish):
+//   0 literal text, 1 argument, 6 plural, 7 plural value, 8 highlighted tag
+function fmtTokens(tokens, values = {}, partValues = {}, pluralValue = null) {
+  let out = '';
+  for (const t of tokens || []) {
+    if (t == null) continue;
+    switch (t.type) {
+      case 0: out += t.value == null ? '' : String(t.value); break;
+      case 1: out += argText(t.value, values, partValues); break;
+      case 6: {
+        const n = values ? values[t.value] : null;
+        const opt = n === 1 ? (t.options && (t.options.one || t.options.other)) : (t.options && t.options.other);
+        out += fmtTokens(opt ? opt.value : [], values, partValues, n);
+        break;
+      }
+      case 7: out += pluralValue == null ? '' : String(pluralValue); break;
+      case 8: out += fmtTokens(t.children, values, partValues, pluralValue); break;
+      default: break;
+    }
+  }
+  return out;
+}
+
+// Plain token arrays (elicitation titles / slash-command display):
+// [{type:'text',text:'...'}, {type:'path',text:'...'}, ...]
+function tokensPlain(tokens) {
+  if (!Array.isArray(tokens)) return '';
+  let out = '';
+  for (const t of tokens) {
+    if (t == null) continue;
+    if (typeof t === 'string') { out += t; continue; }
+    switch (t.type) {
+      case 'text':
+      case 'path':
+      case 'code':
+      case 'highlighted':
+        if (Array.isArray(t.children)) out += tokensPlain(t.children);
+        out += (t.text != null ? String(t.text) : (t.value != null ? String(t.value) : ''));
+        break;
+      default:
+        out += (t.text != null ? String(t.text) : (t.value != null ? String(t.value) : ''));
+        break;
+    }
+  }
+  return collapseWs(out);
+}
+
+// Handles every text shape Bionic uses in entries: a localizableMessage
+// ({descriptor, values?} + partValues), a plain token array, or a string.
+function prettyText(v) {
+  if (v == null) return '';
+  if (typeof v === 'string') return collapseWs(v);
+  if (Array.isArray(v)) return tokensPlain(v);
+  if (v.localizableMessage) {
+    const lm = v.localizableMessage;
+    if (lm.descriptor && Array.isArray(lm.descriptor.defaultMessage)) {
+      const s = collapseWs(fmtTokens(lm.descriptor.defaultMessage, lm.values || {}, v.partValues || {}));
+      if (s) return s;
+    }
+  }
+  if (v.descriptor && Array.isArray(v.descriptor.defaultMessage)) {
+    const s = collapseWs(fmtTokens(v.descriptor.defaultMessage, v.values || {}, v.partValues || {}));
+    if (s) return s;
+  }
+  if (typeof v.text === 'string' && v.text.trim()) return collapseWs(v.text);
+  return '';
+}
+
+function titleFromPreview(preview) {
+  if (!preview || typeof preview !== 'object') return null;
+  const s = prettyText(preview);
+  return s || null;
+}
+
+// Parses XML-ish blocks that Bionic injects into user text parts and turns
+// them into compact "chips" instead of raw tags (same idea as the desktop UI).
+function tag(inner, name) {
+  const re = new RegExp(`<${escapeRe(name)}>([\\s\\S]*?)<\\/${escapeRe(name)}>`);
+  const m = re.exec(inner || '');
+  return m ? m[1].trim() : null;
+}
+
+const ENV_RE = /<environment>[\s\S]*?<\/environment>/g;
+const FILE_PATH_RE = /<file-path>([\s\S]*?)<\/file-path>/g;
+const USER_ATTACH_RE = /<user-attachment>([\s\S]*?)<\/user-attachment>/g;
+const SKILL_RE = /<skill>([\s\S]*?)<\/skill>/g;
+const SKILL_CONTENT_RE = /<content>[\s\S]*?<\/content>/g;
+
+function parseUserText(text) {
+  if (!text) return { text: '', chips: [] };
+  let rest = String(text).replace(ENV_RE, '');
+  const chips = [];
+  rest = rest.replace(FILE_PATH_RE, (_, inner) => {
+    const p = tag(inner, 'path');
+    if (p) chips.push({ kind: 'path', path: p, entryType: tag(inner, 'kind') || 'file' });
+    return '';
+  });
+  rest = rest.replace(USER_ATTACH_RE, (_, inner) => {
+    const name = tag(inner, 'name');
+    const sz = Number(tag(inner, 'size-bytes'));
+    chips.push({
+      kind: 'attachment',
+      name: name || 'file',
+      size: Number.isFinite(sz) ? sz : null,
+      path: tag(inner, 'path'),
+      identifier: tag(inner, 'identifier'),
+    });
+    return '';
+  });
+  rest = rest.replace(SKILL_RE, (_, inner) => {
+    const naked = inner.replace(SKILL_CONTENT_RE, '');
+    chips.push({
+      kind: 'skill',
+      name: tag(naked, 'name'),
+      description: tag(naked, 'description'),
+      path: tag(naked, 'path'),
+    });
+    return '';
+  });
+  rest = rest.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return { text: rest, chips };
+}
+
+function stripMarkdown(md) {
+  return collapseWs(String(md || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_#>~|]+/g, ' '));
+}
+
+function imageObj(pid, part) {
+  const key = storeKeyFromSha(part.fileSha256Base64);
+  return {
+    storeKey: key,
+    url: fileUrl(pid, key),
+    name: part.fileName || null,
+    mime: part.mimeType || null,
+    width: part.widthPx || null,
+    height: part.heightPx || null,
+  };
+}
+
+function fallbackToolTitle(part) {
+  const params = part.parameters || {};
+  const first = params.path || params.file_path || params.command || params.pattern || params.query || params.url || params.objective || params.mcp_name || '';
+  const name = String(part.name || 'tool').replace(/_/g, ' ');
+  const s = collapseWs(`${name}${first ? ' ' + String(first) : ''}`);
+  return s.length > 120 ? s.slice(0, 117) + '…' : s;
+}
+
+function toolCallObj(part) {
+  return {
+    id: part.uniqueToolCallId || null,
+    name: part.name || null,
+    title: titleFromPreview(part.details && part.details.previewContent) || fallbackToolTitle(part),
+    paramsText: truncate(part.parametersText || (part.parameters ? JSON.stringify(part.parameters) : ''), PARAMS_TEXT_LIMIT),
+    result: null,
+  };
+}
+
+function toolResultObj(pid, part) {
+  const details = part.details || {};
+  const texts = [];
+  const images = [];
+  for (const r of part.result || []) {
+    if (!r) continue;
+    if (r.type === 'text') texts.push(r.text == null ? '' : String(r.text));
+    else if (r.type === 'image') images.push(imageObj(pid, r));
+  }
+  let text = texts.join('\n');
+  const textChars = text.length;
+  let textTruncated = false;
+  if (text.length > TOOL_RESULT_TEXT_LIMIT) {
+    text = text.slice(0, TOOL_RESULT_TEXT_LIMIT);
+    textTruncated = true;
+  }
+  let fileChanged = null;
+  const pa = details.presentAs;
+  if (pa && pa.type === 'fileChanged') {
+    fileChanged = { path: pa.filePath || null, added: pa.added == null ? null : pa.added, removed: pa.removed == null ? null : pa.removed };
+  }
+  return {
+    id: part.uniqueToolCallId || null,
+    title: titleFromPreview(details.previewContent) || null,
+    isError: !!details.isError,
+    text,
+    textChars,
+    textTruncated,
+    images,
+    fileChanged,
+  };
+}
+
+function userBlock(pid, ej) {
+  if (ej.hidden) return null;
+  const parts = (ej.message && ej.message.parts) || [];
+  const chips = [];
+  const images = [];
+  const textParts = [];
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.type === 'text') {
+      const pu = parseUserText(p.text || '');
+      if (pu.text) textParts.push(pu.text);
+      for (const c of pu.chips) chips.push(c);
+    } else if (p.type === 'fileAttachment') {
+      const key = storeKeyFromSha(p.fileSha256Base64);
+      chips.push({
+        kind: 'attachment',
+        name: p.fileName || 'file',
+        size: p.fileSizeBytes == null ? null : p.fileSizeBytes,
+        storeKey: key,
+        url: fileUrl(pid, key),
+      });
+    } else if (p.type === 'pathReference') {
+      chips.push({ kind: 'path', path: p.path || '', entryType: p.initialKind || 'file' });
+    } else if (p.type === 'resource') {
+      chips.push({ kind: 'resource', name: p.name || '', description: p.description || '', moduleIdentifier: p.moduleIdentifier || '' });
+    } else if (p.type === 'image') {
+      images.push(imageObj(pid, p));
+    }
+  }
+  const text = textParts.join('\n').trim();
+  if (!text && chips.length === 0 && images.length === 0) return null;
+  return {
+    kind: 'user',
+    id: ej.id,
+    ts: ej.createdTimestamp || null,
+    text,
+    chips,
+    images,
+  };
+}
+
+function assistantBlock(pid, ej) {
+  if (ej.hidden) return null;
+  const parts = (ej.message && ej.message.parts) || [];
+  const segments = [];
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.type === 'reasoning') {
+      if (p.text) segments.push({ type: 'reasoning', text: p.text });
+    } else if (p.type === 'text') {
+      if (p.text) segments.push({ type: 'text', text: p.text });
+    } else if (p.type === 'toolCallRequest') {
+      segments.push({ type: 'toolCall', call: toolCallObj(p) });
+    }
+  }
+  if (segments.length === 0) return null;
+  return { kind: 'assistant', id: ej.id, ts: ej.createdTimestamp || null, segments };
+}
+
+function elicitationBlock(ej) {
+  const steps = (ej.steps || []).map((st) => ({
+    question: prettyText(st.question),
+    choices: (st.choices || []).map((c) => ({ value: c.value, label: prettyText(c.label) || String(c.value) })),
+  }));
+  return {
+    kind: 'elicitation',
+    id: ej.id,
+    ts: ej.createdTimestamp || null,
+    requestId: ej.requestId || null,
+    title: prettyText(ej.title),
+    description: prettyText(ej.description),
+    steps,
+    answers: null,
+  };
+}
+
+function applyAnswers(block, answers) {
+  if (!Array.isArray(answers)) return;
+  const out = [];
+  for (const a of answers) {
+    if (!a) continue;
+    let label = a.value == null ? '' : String(a.value);
+    for (const st of block.steps || []) {
+      for (const ch of st.choices || []) {
+        if (ch.value === a.value) label = ch.label || label;
+      }
+    }
+    out.push({ value: a.value, label });
+  }
+  block.answers = out;
+}
+
+// ---------------------------------------------------------------------------
+// Project DB access
+// ---------------------------------------------------------------------------
+
+function listProjectIds() {
+  let ents = [];
+  try { ents = fs.readdirSync(state.projectsRoot, { withFileTypes: true }); } catch { return []; }
+  return ents
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .filter((n) => /^[0-9a-f-]{8,64}$/i.test(n));
+}
+
+function openProject(pid) {
+  if (typeof pid !== 'string' || !/^[0-9a-f-]{8,64}$/i.test(pid)) return null;
+  const cached = projectCache.get(pid);
+  if (cached) return cached;
+  const dir = path.join(state.projectsRoot, pid);
+  const dbPath = path.join(dir, '.internal', 'ng-sessions.sqlite');
+  if (!fs.existsSync(dbPath)) return null;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 3000');
+  } catch (e) {
+    console.error(`failed to open ${dbPath}: ${e.message}`);
+    return null;
+  }
+  let projectJson = { name: pid, projectType: 'regular' };
+  try { projectJson = JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8')); } catch {}
+  const proj = { id: pid, dir, db, project: projectJson, stmts: new Map() };
+  projectCache.set(pid, proj);
+  return proj;
+}
+
+function stmt(proj, sql) {
+  let s = proj.stmts.get(sql);
+  if (!s) {
+    s = proj.db.prepare(sql);
+    proj.stmts.set(sql, s);
+  }
+  return s;
+}
+
+function deleteProjectFromCache(pid) {
+  const cached = projectCache.get(pid);
+  if (cached) {
+    try { cached.db.close(); } catch {}
+    projectCache.delete(pid);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Session metadata
+// ---------------------------------------------------------------------------
+
+function parseModel(sj) {
+  const ms = (sj && sj.modelSpecifier) || {};
+  let raw = '';
+  if (ms.type === 'cloudInference') raw = ms.model || '';
+  else if (ms.type === 'indexed') raw = ms.indexedModelIdentifier || '';
+  else if (ms.model) raw = ms.model;
+  else if (ms.identifier) raw = ms.identifier;
+  const display = raw ? String(raw).split('/').pop() : '';
+  return { model: raw || null, modelDisplay: display || null };
+}
+
+function baseSessionMeta(row) {
+  const sj = safeJson(row.session_json) || {};
+  const model = parseModel(sj);
+  return {
+    id: row.session_id,
+    title: row.session_name || row.suggested_session_name || null,
+    explicitName: !!row.session_name,
+    updatedAt: row.updated_timestamp,
+    isTransient: !!row.is_transient,
+    isTemporary: !!row.is_temporary,
+    parentSessionId: row.parent_session_id || null,
+    companionSessionAs: row.companion_session_as || null,
+    hasUnread: !!row.has_unread,
+    queuedCount: Array.isArray(sj.queuedUserTurns) ? sj.queuedUserTurns.length : 0,
+    model: model.model,
+    modelDisplay: model.modelDisplay,
+    reasoning: (sj.inferenceConfig && sj.inferenceConfig.reasoningLevel) || null,
+    contextTokens: (sj.contextEstimation && sj.contextEstimation.total) || null,
+    workingDirectory: (sj.sessionParams && sj.sessionParams.working_directory) || null,
+    programId: sj.programId || null,
+  };
+}
+
+// Walks the newest entries of the session to figure out: status, short preview,
+// first visible user text (for sessions without a name).
+function inspectChain(proj, session) {
+  const res = { status: 'idle', preview: null, firstUserText: null, headType: null };
+  if (!session.committed_head_entry_id) return res;
+  const getStmt = stmt(proj, 'SELECT id, previous_id, entry_json FROM chat_entries WHERE id = ?');
+  let cursor = session.committed_head_entry_id;
+  const seen = new Set();
+  const responses = new Set();
+  let pendingElicit = false;
+  let i = 0;
+  while (cursor && !seen.has(cursor) && i < STATUS_WALK_LIMIT) {
+    seen.add(cursor);
+    i++;
+    const row = getStmt.get(cursor);
+    if (!row) break;
+    const ej = safeJson(row.entry_json);
+    if (ej) {
+      if (i === 1) res.headType = ej.type + (ej.message && ej.message.role ? '/' + ej.message.role : '');
+      if (ej.type === 'elicitationResponse') {
+        if (ej.requestId) responses.add(ej.requestId);
+      } else if (ej.type === 'elicitationRequest') {
+        if (!ej.requestId || !responses.has(ej.requestId)) pendingElicit = true;
+      } else if (ej.type === 'message' && ej.message) {
+        if (ej.message.role === 'user') {
+          if (!res.firstUserText && !ej.hidden) {
+            const b = userBlock(proj.id, ej);
+            if (b && b.text) res.firstUserText = collapseWs(b.text);
+          }
+          // Reached the start of the current turn; older entries cannot change
+          // the status/preview and are not needed for the title fallback.
+          break;
+        }
+        if (ej.message.role === 'assistant' && !res.preview && !ej.hidden) {
+          for (const p of ej.message.parts || []) {
+            if (p && p.type === 'text' && p.text && p.text.trim()) {
+              const s = stripMarkdown(p.text);
+              if (s) { res.preview = s.length > 160 ? s.slice(0, 157) + '…' : s; break; }
+            }
+          }
+        }
+      }
+    }
+    cursor = row.previous_id;
+  }
+  if (pendingElicit) {
+    res.status = 'awaiting_approval';
+  } else {
+    const ht = res.headType || '';
+    const terminal = ht === 'forkPoint' || ht === 'interrupted' || ht === 'error' || ht.startsWith('turnSummary');
+    const recent = Date.now() - session.updated_timestamp < WORKING_RECENCY_MS;
+    res.status = !terminal && recent ? 'working' : 'idle';
+  }
+  return res;
+}
+
+function enrichSession(proj, row) {
+  // Fields from session_json (model, reasoning, queued turns, ...) are read
+  // fresh every time: Bionic can change them (e.g. model switch) without
+  // bumping updated_timestamp. Only the chain walk is cached, keyed by
+  // head + updated timestamp.
+  const meta = baseSessionMeta(row);
+  const cacheKey = `${proj.id}:${row.session_id}`;
+  const cached = inspectCache.get(cacheKey);
+  let info = cached && cached.updatedAt === row.updated_timestamp && cached.head === row.committed_head_entry_id ? cached.info : null;
+  if (!info) {
+    info = inspectChain(proj, row);
+    inspectCache.set(cacheKey, { updatedAt: row.updated_timestamp, head: row.committed_head_entry_id, info });
+    if (inspectCache.size > 500) {
+      const first = inspectCache.keys().next().value;
+      inspectCache.delete(first);
+    }
+  }
+  meta.status = info.status;
+  meta.headType = info.headType;
+  meta.preview = info.preview;
+  if (!meta.title) {
+    const ft = info.firstUserText ? (info.firstUserText.length > 60 ? info.firstUserText.slice(0, 57) + '…' : info.firstUserText) : null;
+    meta.title = ft || 'New chat';
+  }
+  return meta;
+}
+
+function listSessionRows(proj, includeTransient) {
+  const sql = includeTransient
+    ? 'SELECT session_id, session_name, suggested_session_name, committed_head_entry_id, session_json, updated_timestamp, is_transient, is_temporary, parent_session_id, companion_session_as, has_unread FROM sessions ORDER BY updated_timestamp DESC'
+    : 'SELECT session_id, session_name, suggested_session_name, committed_head_entry_id, session_json, updated_timestamp, is_transient, is_temporary, parent_session_id, companion_session_as, has_unread FROM sessions WHERE is_transient = 0 ORDER BY updated_timestamp DESC';
+  return stmt(proj, sql).all();
+}
+
+function sessionsPayload(proj, includeTransient) {
+  const rows = listSessionRows(proj, true);
+  const children = new Map();
+  for (const r of rows) {
+    if (r.parent_session_id) children.set(r.parent_session_id, (children.get(r.parent_session_id) || 0) + 1);
+  }
+  const all = rows.map((r) => {
+    const m = enrichSession(proj, r);
+    m.childrenCount = children.get(r.session_id) || 0;
+    return m;
+  });
+  const sessions = includeTransient ? all : all.filter((s) => !s.isTransient);
+  return {
+    project: { id: proj.id, name: proj.project.name || proj.id, projectType: proj.project.projectType || 'regular' },
+    counts: {
+      main: all.filter((s) => !s.isTransient).length,
+      transient: all.filter((s) => s.isTransient).length,
+    },
+    sessions,
+  };
+}
+
+function projectsPayload() {
+  const ids = listProjectIds();
+  const out = [];
+  for (const pid of ids) {
+    const proj = openProject(pid);
+    if (!proj) continue;
+    let counts = { main: 0, transient: 0, lastActivity: 0 };
+    try {
+      const row = stmt(proj, 'SELECT COUNT(*) AS total, SUM(CASE WHEN is_transient = 0 THEN 1 ELSE 0 END) AS mainCount, MAX(updated_timestamp) AS lastActivity FROM sessions').get();
+      counts = { main: Number(row.mainCount || 0), transient: Number(row.total || 0) - Number(row.mainCount || 0), lastActivity: Number(row.lastActivity || 0) };
+    } catch (e) {
+      console.error(`project ${pid}: ${e.message}`);
+      continue;
+    }
+    out.push({
+      id: pid,
+      name: proj.project.name || pid,
+      projectType: proj.project.projectType || 'regular',
+      sessionCount: counts.main,
+      subSessionCount: counts.transient,
+      totalSessions: counts.main + counts.transient,
+      lastActivity: counts.lastActivity || null,
+    });
+  }
+  out.sort((a, b) => (b.lastActivity || 0) - (a.lastActivity || 0));
+  return { projects: out };
+}
+
+// ---------------------------------------------------------------------------
+// Transcript pages
+// ---------------------------------------------------------------------------
+
+function sessionTotalEntries(proj, sid, head) {
+  if (!head) return 0;
+  const key = `${proj.id}:${sid}:${head}`;
+  const cached = totalEntriesCache.get(key);
+  if (cached) return cached.count;
+  let count = 0;
+  try {
+    const row = stmt(proj,
+      'WITH RECURSIVE chain(id, previous_id, depth) AS (' +
+      ' SELECT id, previous_id, 0 FROM chat_entries WHERE id = ?' +
+      ' UNION ALL' +
+      ' SELECT c.id, c.previous_id, ch.depth + 1 FROM chat_entries c JOIN chain ch ON c.id = ch.previous_id WHERE ch.depth < 200000' +
+      ') SELECT COUNT(*) AS c FROM chain'
+    ).get(head);
+    count = Number(row && row.c) || 0;
+  } catch (e) {
+    console.error(`totalEntries ${sid}: ${e.message}`);
+  }
+  totalEntriesCache.set(key, { at: Date.now(), count });
+  if (totalEntriesCache.size > 300) {
+    const first = totalEntriesCache.keys().next().value;
+    totalEntriesCache.delete(first);
+  }
+  return count;
+}
+
+// Returns up to `limit` visible blocks, walking backwards from `before`
+// (inclusive) or from the session head. Blocks are returned oldest -> newest.
+// `nextOlder` is the entry id to pass as ?before= for the next older page.
+function blocksPage(proj, session, { before, limit }) {
+  const pid = proj.id;
+  const getStmt = stmt(proj, 'SELECT id, previous_id, entry_json FROM chat_entries WHERE id = ?');
+  const collected = []; // newest -> oldest
+  const placeholders = new Map(); // uniqueToolCallId -> placeholder block
+  const responses = new Map(); // requestId -> answers
+  let cursor = before || session.committed_head_entry_id;
+  const seen = new Set();
+  let raw = 0;
+  let visible = 0;
+  let lastWasUser = false;
+
+  while (cursor && !seen.has(cursor) && raw < PAGE_HARD_RAW_CAP) {
+    seen.add(cursor);
+    raw++;
+    const row = getStmt.get(cursor);
+    if (!row) { cursor = null; break; }
+    const ej = safeJson(row.entry_json);
+    if (ej) {
+      const t = ej.type;
+      if (t === 'message' && ej.message) {
+        const role = ej.message.role;
+        if (role === 'user') {
+          const b = userBlock(pid, ej);
+          if (b) { collected.push(b); visible++; lastWasUser = true; } else { lastWasUser = false; }
+        } else if (role === 'assistant') {
+          const b = assistantBlock(pid, ej);
+          if (b) {
+            for (const seg of b.segments) {
+              if (seg.type === 'toolCall' && seg.call.id) {
+                const ph = placeholders.get(seg.call.id);
+                if (ph && !ph.consumed) {
+                  seg.call.result = ph.call;
+                  ph.consumed = true;
+                }
+              }
+            }
+            collected.push(b);
+            visible++;
+          }
+          lastWasUser = false;
+        } else if (role === 'tool') {
+          for (const part of ej.message.parts || []) {
+            if (part && part.type === 'toolCallResult') {
+              const call = toolResultObj(pid, part);
+              const ph = { kind: 'toolResult', id: ej.id, ts: ej.createdTimestamp || null, call, consumed: false, _placeholder: true };
+              collected.push(ph);
+              if (call.id) placeholders.set(call.id, ph);
+              visible++;
+            }
+          }
+          lastWasUser = false;
+        } else {
+          lastWasUser = false;
+        }
+      } else if (t === 'elicitationRequest') {
+        const block = elicitationBlock(ej);
+        if (block.requestId && responses.has(block.requestId)) applyAnswers(block, responses.get(block.requestId));
+        collected.push(block);
+        visible++;
+        lastWasUser = false;
+      } else if (t === 'elicitationResponse') {
+        if (ej.requestId) responses.set(ej.requestId, ej.answers || []);
+      } else if (t === 'error') {
+        collected.push({ kind: 'error', id: ej.id, message: ej.message || 'Error', critical: !!ej.critical, errorCode: ej.errorCode || null });
+        visible++;
+        lastWasUser = false;
+      } else if (t === 'interrupted') {
+        collected.push({ kind: 'interrupted', id: ej.id });
+        visible++;
+        lastWasUser = false;
+      } else if (t === 'slashCommand') {
+        collected.push({ kind: 'slashCommand', id: ej.id, text: tokensPlain(ej.display) || ej.slashCommandId || '' });
+        visible++;
+        lastWasUser = false;
+      } else if (t === 'subSessionReference') {
+        collected.push({
+          kind: 'subSessionRef',
+          id: ej.id,
+          ts: ej.createdTimestamp || null,
+          sessionId: ej.sessionId || null,
+          title: ej.doneTitle || ej.workingTitle || 'Sub-session',
+          workingTitle: ej.workingTitle || null,
+          doneTitle: ej.doneTitle || null,
+        });
+        visible++;
+        lastWasUser = false;
+      } else if (t === 'turnSummary') {
+        collected.push({ kind: 'turnSummary', id: ej.id, durationMs: ej.durationMs == null ? null : ej.durationMs });
+        // not counted towards the page limit
+      }
+      // skipped entry types: stateChange, forkPoint, redirect, fileReference,
+      // fileAttachment, resourceHold, companionSessionSyncPoint,
+      // subSessionReferenceCutoff
+    }
+    cursor = row.previous_id;
+    if (visible >= limit && lastWasUser) break;
+    if (visible >= limit * 2) break;
+  }
+
+  const blocks = [];
+  for (let i = collected.length - 1; i >= 0; i--) {
+    const b = collected[i];
+    if (b.kind === 'toolResult' && b._placeholder) {
+      if (b.consumed) continue;
+      blocks.push({ kind: 'toolResult', id: b.id, ts: b.ts, call: b.call });
+    } else {
+      blocks.push(b);
+    }
+  }
+  return { blocks, nextOlder: cursor || null };
+}
+
+function sessionPayload(proj, sessionRow, { before, limit }) {
+  const meta = enrichSession(proj, sessionRow);
+  const headId = sessionRow.committed_head_entry_id || null;
+  const page = blocksPage(proj, sessionRow, { before, limit });
+  return {
+    project: { id: proj.id, name: proj.project.name || proj.id, projectType: proj.project.projectType || 'regular' },
+    session: meta,
+    headEntryId: headId,
+    totalEntries: sessionTotalEntries(proj, sessionRow.session_id, headId),
+    blocks: page.blocks,
+    nextOlder: page.nextOlder,
+    generatedAt: Date.now(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Remote control actions (CDP)
+// ---------------------------------------------------------------------------
+
+// Make sure the given session is the active composer in Bionic (no-op when already active).
+async function ensureControlSession(control, pid, sid) {
+  const st = await control.status();
+  if (st && st.composer && st.composer.sessionId === sid) return { ok: true, alreadyActive: true };
+  return await control.open(pid || '', sid);
+}
+
+async function runControlAction(action, body) {
+  const control = state.control;
+  if (!control) return { ok: false, error: 'control_unavailable' };
+  const pid = typeof body.projectId === 'string' ? body.projectId : '';
+  const sid = typeof body.sessionId === 'string' ? body.sessionId : '';
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Bionic can switch its active tab on its own (a working session may reclaim
+  // focus when new entries arrive), so re-check right before acting.
+  const ensureOpen = async () => {
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    const st = await control.status();
+    if (st && st.composer && st.composer.sessionId === sid) return { ok: true };
+    return await control.open(pid, sid);
+  };
+
+  if (action === 'open') {
+    return await control.open(pid, sid);
+  }
+
+  if (action === 'prompt') {
+    const text = typeof body.text === 'string' ? body.text : '';
+    if (!text.trim()) return { ok: false, error: 'text_required' };
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    if (text.length > 200000) return { ok: false, error: 'text_too_long' };
+    let last = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const eo = await ensureOpen();
+      if (!eo.ok) return eo;
+      const r = await control.prompt(sid, text);
+      if (r.ok) return r;
+      last = r;
+      if (r.error !== 'wrong_active_session' && r.error !== 'active_changed_before_send' && r.error !== 'send_button_not_ready') return r;
+      await pause(250);
+    }
+    return last || { ok: false, error: 'prompt_failed' };
+  }
+
+  if (action === 'interrupt') {
+    if (sid) {
+      const eo = await ensureOpen();
+      if (!eo.ok) return eo;
+    }
+    return await control.interrupt();
+  }
+
+  if (action === 'model') {
+    const name = typeof body.name === 'string' ? body.name : '';
+    if (!name) return { ok: false, error: 'name_required' };
+    if (sid) { const eo = await ensureOpen(); if (!eo.ok) return eo; }
+    return await control.setModel(sid, name);
+  }
+
+  if (action === 'reasoning') {
+    const level = typeof body.level === 'string' ? body.level : '';
+    if (!level) return { ok: false, error: 'level_required' };
+    if (sid) { const eo = await ensureOpen(); if (!eo.ok) return eo; }
+    return await control.setReasoning(sid, level);
+  }
+
+  if (action === 'new_chat') {
+    return await control.newChat();
+  }
+
+  if (action === 'answer') {
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    const eo = await ensureOpen();
+    if (!eo.ok) return eo;
+    return await control.answer(sid, body.label, body.freeForm);
+  }
+
+  return { ok: false, error: 'unknown_action' };
+}
+
+// ---------------------------------------------------------------------------
+// File store (images / attachments from messages)
+// ---------------------------------------------------------------------------
+
+function sniffMime(buf) {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 6 && buf.subarray(0, 3).toString('latin1') === 'GIF') return 'image/gif';
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return 'application/octet-stream';
+}
+
+function resolveFile(pid, key) {
+  if (typeof key !== 'string' || !/^[a-z2-7]{4,64}$/.test(key)) throw adapterError(400, 'bad_request', 'Invalid file key');
+  const proj = openProject(pid);
+  if (!proj) throw adapterError(404, 'not_found', 'Project not found');
+  const p = path.join(proj.dir, '.internal', 'files', key.slice(0, 2), key.slice(2));
+  let fd;
+  try {
+    fd = fs.openSync(p, 'r');
+  } catch {
+    throw adapterError(404, 'not_found', 'File not found');
+  }
+  let stat;
+  try { stat = fs.fstatSync(fd); } catch { try { fs.closeSync(fd); } catch {} throw adapterError(404, 'not_found', 'File not found'); }
+  if (!stat.isFile()) { try { fs.closeSync(fd); } catch {} throw adapterError(404, 'not_found', 'File not found'); }
+  const head = Buffer.alloc(16);
+  let n = 0;
+  try { n = fs.readSync(fd, head, 0, 16, 0); } catch {}
+  try { fs.closeSync(fd); } catch {}
+  return { path: p, size: stat.size, mime: sniffMime(head.subarray(0, n)) };
+}
+
+const SESSION_COLUMNS = 'session_id, session_name, suggested_session_name, committed_head_entry_id, session_json, updated_timestamp, is_transient, is_temporary, parent_session_id, companion_session_as, has_unread';
+
+// ---------------------------------------------------------------------------
+// Adapter factory
+// ---------------------------------------------------------------------------
+
+export function createBionicAdapter({ bionicHome, cdp = null, control = null }) {
+  state.bionicHome = bionicHome;
+  state.projectsRoot = path.join(bionicHome, 'apps', 'bionic', 'projects');
+  state.cdp = cdp;
+  state.control = control;
+
+  return {
+    id: 'bionic',
+    name: 'LM Studio Bionic',
+    description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval'],
+    offlineHint: 'start Bionic with scripts/start-bionic-debug.cmd (CDP port 9222)',
+    cdp,
+    dataInfo: `Bionic data: ${bionicHome}`,
+
+    async healthExtra() {
+      return { projects: listProjectIds().length };
+    },
+
+    projects() {
+      return projectsPayload();
+    },
+
+    sessions(pid, { includeTransient = false } = {}) {
+      const proj = openProject(pid);
+      if (!proj) throw adapterError(404, 'not_found', 'Project not found');
+      return sessionsPayload(proj, includeTransient);
+    },
+
+    session(pid, sid) {
+      const proj = openProject(pid);
+      if (!proj) throw adapterError(404, 'not_found', 'Project not found');
+      const row = stmt(proj, `SELECT ${SESSION_COLUMNS} FROM sessions WHERE session_id = ?`).get(sid);
+      if (!row) throw adapterError(404, 'not_found', 'Session not found');
+      return {
+        project: { id: proj.id, name: proj.project.name || proj.id, projectType: proj.project.projectType || 'regular' },
+        session: enrichSession(proj, row),
+        headEntryId: row.committed_head_entry_id || null,
+        totalEntries: sessionTotalEntries(proj, sid, row.committed_head_entry_id),
+      };
+    },
+
+    blocks(pid, sid, { head = null, before = null, limit = null } = {}) {
+      const proj = openProject(pid);
+      if (!proj) throw adapterError(404, 'not_found', 'Project not found');
+      if (!/^[0-9a-f-]{8,64}$/i.test(sid)) throw adapterError(400, 'bad_request', 'Invalid session id');
+      const row = stmt(proj, `SELECT ${SESSION_COLUMNS} FROM sessions WHERE session_id = ?`).get(sid);
+      if (!row) throw adapterError(404, 'not_found', 'Session not found');
+
+      if (head && row.committed_head_entry_id && head === row.committed_head_entry_id && !before) {
+        return { unchanged: true, headEntryId: row.committed_head_entry_id, session: enrichSession(proj, row) };
+      }
+
+      let lim = Number(limit || PAGE_DEFAULT);
+      if (!Number.isFinite(lim)) lim = PAGE_DEFAULT;
+      lim = Math.max(1, Math.min(PAGE_MAX, Math.floor(lim)));
+      let bef = before || null;
+      if (bef && !/^[0-9a-f-]{8,64}$/i.test(bef)) bef = null;
+
+      return sessionPayload(proj, row, { before: bef, limit: lim });
+    },
+
+    file(pid, key) {
+      return resolveFile(pid, key);
+    },
+
+    async controlStatus() {
+      const st = cdp ? await cdp.status() : { available: false, connected: false, target: null };
+      let ui = null;
+      if (st.available && control) {
+        try { ui = await control.status(); } catch (e) { ui = { active: false, error: e.message || String(e) }; }
+      }
+      return { ok: true, cdpPort: cdp ? cdp.port : null, ...st, ui };
+    },
+
+    async controlModels({ pid = '', sid = '' } = {}) {
+      if (!cdp || !control) return { ok: false, error: 'control_unavailable' };
+      if (sid) {
+        const eo = await ensureControlSession(control, pid, sid);
+        if (!eo.ok) return eo;
+      }
+      return await control.models();
+    },
+
+    async controlAction(action, body) {
+      return await runControlAction(action, body);
+    },
+
+    async evaluate(expression) {
+      if (!cdp) throw adapterError(502, 'control_unavailable', 'Bionic CDP is not available');
+      const value = await cdp.evaluate(expression);
+      return value === undefined ? null : value;
+    },
+
+    close() {
+      for (const p of projectCache.values()) { try { p.db.close(); } catch {} }
+      projectCache.clear();
+      inspectCache.clear();
+      totalEntriesCache.clear();
+    },
+  };
+}

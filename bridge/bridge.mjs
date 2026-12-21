@@ -1,0 +1,969 @@
+#!/usr/bin/env node
+/*
+ * PocketHarness gateway v1.4.0
+ *
+ * A tiny zero-dependency HTTP gateway between the PocketHarness Android app
+ * and an AI agent harness running on this PC.
+ *
+ * It handles everything that does not depend on the harness:
+ *   - access control: master token, remote-control password, pending access
+ *     requests, per-device permission scopes (view/send/models/admin),
+ *     "remember this device", rate limiting, the local admin page;
+ *   - the HTTP API the phone talks to (/api/auth/*, /api/admin/*, /api/projects,
+ *     /api/projects/:pid/sessions/:sid/blocks, /api/control/*, ...);
+ *   - the "Remote control" overlay inside the harness window (via CDP) with
+ *     the Stop button that disconnects active remote devices.
+ *
+ * The harness itself lives behind a pluggable adapter (see adapters/):
+ *   bionic  - LM Studio Bionic (SQLite + CDP; projects, approvals, models)
+ *   openai  - any OpenAI-compatible /v1/chat/completions server
+ *   cli     - a generic command-line harness (prompt on stdin, stdout is the answer)
+ *
+ * Usage:
+ *   node bridge.mjs [--port 8787] [--host 0.0.0.0] [--harness bionic|openai|cli]
+ *   node bridge.mjs --list-harnesses
+ *   node bridge.mjs --print-token
+ *   node bridge.mjs --set-password [password]
+ *   node bridge.mjs --clear-password
+ *   node bridge.mjs --list-devices
+ *   node bridge.mjs --revoke-device <id>
+ *
+ * Access:
+ *   - master token (generated on first start, ~/.pocketharness/config.json):
+ *     full access, "Authorization: Bearer <token>"
+ *   - remote devices: request access with the remote-control password set on
+ *     this PC (--set-password or the admin page http://127.0.0.1:8787/admin);
+ *     the PC user approves the request, picks permission scopes and whether to
+ *     remember the device, and the device gets its own bearer token.
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { createAuth, ALL_SCOPES } from './auth.mjs';
+import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
+import { createAdapter, listAdapters } from './adapters/index.mjs';
+
+const VERSION = '1.4.0';
+const DEFAULT_PORT = 8787;
+const APP_NAME = 'pocketharness-gateway';
+const CONFIG_DIR_NAME = '.pocketharness';
+const LEGACY_CONFIG_DIR_NAME = '.bionic-remote';
+
+// ---------------------------------------------------------------------------
+// CLI & config
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const out = {
+    port: null, host: null, token: null, bionicHome: null, cdpPort: null,
+    harness: null, openaiBase: null, openaiKey: null,
+    cliCommand: null, cliCwd: null, cliTimeout: null,
+    printToken: false, help: false, listHarnesses: false,
+    setPassword: undefined, clearPassword: false, listDevices: false, revokeDevice: null,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--port') out.port = Number(argv[++i]);
+    else if (a === '--host') out.host = argv[++i];
+    else if (a === '--token') out.token = argv[++i];
+    else if (a === '--bionic-home') out.bionicHome = argv[++i];
+    else if (a === '--cdp-port') out.cdpPort = Number(argv[++i]);
+    else if (a === '--harness') out.harness = argv[++i];
+    else if (a === '--openai-base') out.openaiBase = argv[++i];
+    else if (a === '--openai-key') out.openaiKey = argv[++i];
+    else if (a === '--cli-command') out.cliCommand = argv[++i];
+    else if (a === '--cli-cwd') out.cliCwd = argv[++i];
+    else if (a === '--cli-timeout') out.cliTimeout = Number(argv[++i]);
+    else if (a === '--print-token') out.printToken = true;
+    else if (a === '--list-harnesses') out.listHarnesses = true;
+    else if (a === '--set-password') {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) { out.setPassword = next; i++; }
+      else out.setPassword = '';
+    }
+    else if (a === '--clear-password') out.clearPassword = true;
+    else if (a === '--list-devices') out.listDevices = true;
+    else if (a === '--revoke-device') out.revokeDevice = argv[++i] || '';
+    else if (a === '-h' || a === '--help') out.help = true;
+  }
+  return out;
+}
+
+function usage() {
+  return `PocketHarness gateway v${VERSION}
+
+Usage:
+  node bridge.mjs [options]
+
+Options:
+  --port <n>           Port to listen on (default ${DEFAULT_PORT}, env BRIDGE_PORT)
+  --host <addr>        Address to bind (default 0.0.0.0, env BRIDGE_HOST)
+  --harness <id>       Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
+  --list-harnesses     Print the available harness adapters and exit
+  --token <token>      Use this token instead of the one in config.json
+  --print-token        Print the saved master token and exit
+  --set-password [pw]  Set the remote-control password (asked on stdin when omitted)
+  --clear-password     Remove the remote-control password
+  --list-devices       Print approved remote devices and exit
+  --revoke-device <id> Revoke a remote device and exit
+  -h, --help           Show this help
+
+Bionic adapter options:
+  --bionic-home <dir>  LM Studio data dir (default ~/.lmstudio, env BIONIC_HOME)
+  --cdp-port <n>       Bionic remote-debugging port (default 9222, env BIONIC_CDP_PORT)
+
+OpenAI-compatible adapter options (LM Studio Server, Ollama, llama.cpp, OpenAI, ...):
+  --openai-base <url>  Server base URL (default http://127.0.0.1:1234/v1, env OPENAI_BASE_URL)
+  --openai-key <key>   API key (env OPENAI_API_KEY)
+
+Generic CLI adapter options:
+  --cli-command <cmd>  Command to run per prompt (prompt on stdin, stdout = answer; env POCKETHARNESS_CLI_COMMAND)
+  --cli-cwd <dir>      Working directory for the command (env POCKETHARNESS_CLI_CWD)
+  --cli-timeout <sec>  Timeout per prompt in seconds (default 600, env POCKETHARNESS_CLI_TIMEOUT)
+
+The master token is generated on first start and stored in ~/.pocketharness/config.json.
+Remote devices, the password hash and their permission scopes live in
+~/.pocketharness/access.json. The admin page for approving requests is at
+http://127.0.0.1:8787/admin (local browser on this PC only).
+`;
+}
+
+function configPaths() {
+  const dir = process.env.POCKETHARNESS_HOME || path.join(os.homedir(), CONFIG_DIR_NAME);
+  return { dir, file: path.join(dir, 'config.json'), accessFile: path.join(dir, 'access.json') };
+}
+
+// Seamless upgrade from the pre-rename gateway: reuse its master token and
+// approved devices when the new config dir is still empty.
+function migrateLegacyConfig() {
+  try {
+    if (process.env.POCKETHARNESS_HOME) return; // explicit config dir: never mix with legacy
+    const legacy = path.join(os.homedir(), LEGACY_CONFIG_DIR_NAME);
+    const cur = configPaths();
+    if (fs.existsSync(cur.file) || !fs.existsSync(legacy)) return;
+    fs.mkdirSync(cur.dir, { recursive: true });
+    for (const name of ['config.json', 'access.json']) {
+      const from = path.join(legacy, name);
+      const to = path.join(cur.dir, name);
+      if (!fs.existsSync(to) && fs.existsSync(from)) fs.copyFileSync(from, to);
+    }
+  } catch {}
+}
+
+function loadOrCreateConfig(explicitToken) {
+  migrateLegacyConfig();
+  const { dir, file } = configPaths();
+  if (explicitToken) return { token: explicitToken, file };
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  if (cfg && typeof cfg.token === 'string' && cfg.token.length >= 16) return { token: cfg.token, file };
+  const token = crypto.randomBytes(24).toString('hex');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ token }, null, 2) + '\n', { mode: 0o600 });
+  } catch (e) {
+    console.error(`warning: could not write ${file}: ${e.message}`);
+  }
+  return { token, file };
+}
+
+// ---------------------------------------------------------------------------
+// Global gateway state
+// ---------------------------------------------------------------------------
+
+const state = {
+  adapter: null,
+  auth: null,
+  indicator: null,
+  remoteActivity: new Map(), // deviceId -> { id, name, scopes, firstAt, lastAt }
+  token: '',
+  port: DEFAULT_PORT,
+  adminHtml: '',
+};
+
+const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
+const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const ADMIN_HEADER = 'x-pocketharness-admin';
+
+
+
+// ---------------------------------------------------------------------------
+// Request handler
+// ---------------------------------------------------------------------------
+
+function sendAdapterError(req, res, e) {
+  if (e && typeof e.status === 'number' && e.code) {
+    sendError(req, res, e.status, e.code, e.message);
+    return;
+  }
+  console.error('adapter error:', e);
+  if (!res.headersSent) sendError(req, res, 500, 'internal_error', (e && e.message) || 'Internal error');
+  else { try { res.destroy(); } catch {} }
+}
+
+const ACTION_CAPABILITY = {
+  open: 'open',
+  prompt: 'send',
+  interrupt: 'interrupt',
+  model: 'models',
+  reasoning: 'reasoning',
+  new_chat: 'newChat',
+  answer: 'approvals',
+};
+
+async function handle(req, res) {
+  const started = Date.now();
+  const url = new URL(req.url || '/', 'http://localhost');
+  let segments;
+  try {
+    segments = url.pathname.split('/').filter(Boolean).map((s) => decodeURIComponent(s));
+  } catch {
+    sendError(req, res, 400, 'bad_request', 'Malformed URL');
+    return;
+  }
+  const method = req.method || 'GET';
+
+  res.on('finish', () => {
+    console.log(`[${new Date().toLocaleTimeString('en-GB', { hour12: false })}] ${method} ${url.pathname}${url.search} -> ${res.statusCode} (${Date.now() - started}ms)`);
+  });
+
+  // ---- Admin page (local browser on the PC only) ---------------------------
+  if (segments.length === 0 || (segments.length === 1 && segments[0] === 'admin')) {
+    if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+    if (!isLoopback(req)) {
+      sendPlain(req, res, 403, 'The access admin page is available only in a browser on the PC that runs the gateway.');
+      return;
+    }
+    try {
+      serveAdminPage(req, res);
+    } catch (e) {
+      sendPlain(req, res, 500, `Could not load admin.html: ${e.message}`);
+    }
+    return;
+  }
+
+  if (segments[0] !== 'api') {
+    sendError(req, res, 404, 'not_found', 'Not found');
+    return;
+  }
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+    sendError(req, res, 405, 'method_not_allowed', 'Only GET and POST are supported');
+    return;
+  }
+
+  try {
+    // ---- Public auth endpoints (no bearer token) ---------------------------
+    if (segments.length === 3 && segments[1] === 'auth' && segments[2] !== 'me') {
+      await handlePublicAuth(req, res, method, segments[2]);
+      return;
+    }
+
+    // ---- Admin API: loopback admin page, master token, or a device with "admin"
+    if (segments.length >= 3 && segments[1] === 'admin') {
+      const adminPrincipal = authenticateReq(req);
+      if (!isAdminAllowed(req, adminPrincipal)) {
+        if (!adminPrincipal) sendError(req, res, 401, 'unauthorized', 'Missing or invalid bearer token (the device may have been revoked)');
+        else sendError(req, res, 403, 'forbidden', 'Admin access is required');
+        return;
+      }
+      await handleAdmin(req, res, method, segments);
+      return;
+    }
+
+    // ---- Everything below needs a bearer token -----------------------------
+    const principal = authenticateReq(req);
+    if (!principal) {
+      sendError(req, res, 401, 'unauthorized', 'Missing or invalid bearer token (the device may have been revoked)');
+      return;
+    }
+    const adapter = state.adapter;
+
+    // /api/auth/me — who is calling and what this device is allowed to do
+    if (segments.length === 3 && segments[1] === 'auth' && segments[2] === 'me') {
+      if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      sendJson(req, res, 200, { ok: true, ...principalPayload(principal) });
+      return;
+    }
+
+    // /api/harness — which adapter is behind this gateway
+    if (segments.length === 2 && segments[1] === 'harness') {
+      if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      sendJson(req, res, 200, {
+        ok: true,
+        id: adapter.id,
+        name: adapter.name,
+        description: adapter.description || '',
+        capabilities: adapter.capabilities,
+        offlineHint: adapter.offlineHint || '',
+      });
+      return;
+    }
+
+    // ---- Remote control -----------------------------------------------------
+    if (segments.length === 3 && segments[1] === 'control') {
+      const action = segments[2];
+
+      // GET /api/control/status — control interface reachability + composer state
+      if (action === 'status') {
+        if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+        if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+        try {
+          sendJson(req, res, 200, await adapter.controlStatus());
+        } catch (e) { sendAdapterError(req, res, e); }
+        return;
+      }
+
+      // GET /api/control/models — model list + reasoning levels
+      if (action === 'models') {
+        if (!hasScope(principal, 'models')) { denyScope(req, res, 'models'); return; }
+        if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+        if (!adapter.capabilities.includes('models')) { sendJson(req, res, 200, { ok: false, error: 'not_supported' }); return; }
+        try {
+          const sid = url.searchParams.get('sessionId') || '';
+          const pid = url.searchParams.get('projectId') || '';
+          sendJson(req, res, 200, await adapter.controlModels({ pid, sid }));
+        } catch (e) {
+          if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
+          else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
+        }
+        return;
+      }
+
+      // POST /api/control/eval — run JS in the harness renderer (Bionic debug helper)
+      if (action === 'eval') {
+        if (!hasScope(principal, 'admin')) { denyScope(req, res, 'admin'); return; }
+        if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+        if (!adapter.capabilities.includes('eval')) { sendJson(req, res, 200, { ok: false, error: 'not_supported' }); return; }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (e) {
+          sendError(req, res, 400, 'bad_request', e.message);
+          return;
+        }
+        if (!body || typeof body.expression !== 'string' || !body.expression.trim()) {
+          sendError(req, res, 400, 'bad_request', 'Expected JSON body {"expression": "..."}');
+          return;
+        }
+        try {
+          const value = await adapter.evaluate(body.expression);
+          sendJson(req, res, 200, { ok: true, value: value === undefined ? null : value });
+        } catch (e) {
+          if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
+          else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
+        }
+        return;
+      }
+
+      // POST /api/control/{open,prompt,interrupt,model,reasoning,new_chat,answer}
+      const POST_ACTIONS = new Set(Object.keys(ACTION_CAPABILITY));
+      if (POST_ACTIONS.has(action)) {
+        const need = action === 'model' || action === 'reasoning' ? 'models' : 'send';
+        if (!hasScope(principal, need)) { denyScope(req, res, need); return; }
+        if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+        const cap = ACTION_CAPABILITY[action];
+        if (cap && !adapter.capabilities.includes(cap)) { sendJson(req, res, 200, { ok: false, error: 'not_supported' }); return; }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (e) {
+          sendError(req, res, 400, 'bad_request', e.message);
+          return;
+        }
+        try {
+          sendJson(req, res, 200, await adapter.controlAction(action, body || {}));
+        } catch (e) {
+          if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
+          else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
+        }
+        return;
+      }
+
+      sendError(req, res, 404, 'not_found', 'Unknown control action');
+      return;
+    }
+
+    if (method === 'POST') {
+      sendError(req, res, 405, 'method_not_allowed', 'Use GET');
+      return;
+    }
+
+    if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+
+    // GET /api/health
+    if (segments.length === 2 && segments[1] === 'health') {
+      let extra = {};
+      try { extra = (await adapter.healthExtra()) || {}; } catch (e) { extra = {}; }
+      sendJson(req, res, 200, {
+        ok: true,
+        app: APP_NAME,
+        version: VERSION,
+        hostname: os.hostname(),
+        platform: process.platform,
+        serverTime: Date.now(),
+        ...extra,
+        harness: {
+          id: adapter.id,
+          name: adapter.name,
+          capabilities: adapter.capabilities,
+          offlineHint: adapter.offlineHint || '',
+        },
+        adapters: listAdapters(),
+      });
+      return;
+    }
+
+    // GET /api/projects
+    if (segments.length === 2 && segments[1] === 'projects') {
+      try { sendJson(req, res, 200, await adapter.projects()); } catch (e) { sendAdapterError(req, res, e); }
+      return;
+    }
+
+    // GET /api/projects/:pid/sessions
+    if (segments.length === 4 && segments[1] === 'projects' && segments[3] === 'sessions') {
+      const includeTransient = ['1', 'true', 'yes'].includes(String(url.searchParams.get('includeTransient') || '').toLowerCase());
+      try {
+        sendJson(req, res, 200, await adapter.sessions(segments[2], { includeTransient }));
+      } catch (e) { sendAdapterError(req, res, e); }
+      return;
+    }
+
+    // GET /api/projects/:pid/sessions/:sid/blocks
+    if (segments.length === 6 && segments[1] === 'projects' && segments[3] === 'sessions' && segments[5] === 'blocks') {
+      try {
+        sendJson(req, res, 200, await adapter.blocks(segments[2], segments[4], {
+          head: url.searchParams.get('head'),
+          before: url.searchParams.get('before'),
+          limit: url.searchParams.get('limit'),
+        }));
+      } catch (e) { sendAdapterError(req, res, e); }
+      return;
+    }
+
+    // GET /api/projects/:pid/sessions/:sid  (metadata only)
+    if (segments.length === 5 && segments[1] === 'projects' && segments[3] === 'sessions') {
+      try {
+        sendJson(req, res, 200, await adapter.session(segments[2], segments[4]));
+      } catch (e) { sendAdapterError(req, res, e); }
+      return;
+    }
+
+    // GET /api/projects/:pid/files/:storeKey
+    if (segments.length === 5 && segments[1] === 'projects' && segments[3] === 'files') {
+      if (!adapter.capabilities.includes('files')) { sendError(req, res, 404, 'not_found', 'This harness has no files'); return; }
+      let f;
+      try {
+        f = await adapter.file(segments[2], segments[4]);
+      } catch (e) { sendAdapterError(req, res, e); return; }
+      res.writeHead(200, {
+        'Content-Type': f.mime,
+        'Content-Length': f.size,
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(f.path).on('error', () => { try { res.destroy(); } catch {} }).pipe(res);
+      return;
+    }
+
+    sendError(req, res, 404, 'not_found', 'Not found');
+  } catch (e) {
+    console.error('handler error:', e);
+    if (!res.headersSent) sendError(req, res, 500, 'internal_error', e.message || 'Internal error');
+    else { try { res.destroy(); } catch {} }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Startup
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+
+function sendJson(req, res, status, obj) {
+  const body = Buffer.from(JSON.stringify(obj));
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const ae = String(req.headers['accept-encoding'] || '');
+  if (body.length > 1024 && ae.includes('gzip')) {
+    const gz = zlib.gzipSync(body, { level: 5 });
+    headers['Content-Encoding'] = 'gzip';
+    headers['Vary'] = 'Accept-Encoding';
+    res.writeHead(status, headers);
+    res.end(gz);
+  } else {
+    res.writeHead(status, headers);
+    res.end(body);
+  }
+}
+
+function sendError(req, res, status, code, message) {
+  sendJson(req, res, status, { error: { code, message } });
+}
+
+function bearerFromReq(req) {
+  const h = req.headers['authorization'];
+  if (typeof h !== 'string') return null;
+  const m = /^Bearer\s+(.+)$/i.exec(h.trim());
+  return m ? m[1].trim() : null;
+}
+
+function noteRemoteActivity(p) {
+  if (!p || !p.id) return;
+  const prev = state.remoteActivity.get(p.id);
+  const t = Date.now();
+  state.remoteActivity.set(p.id, {
+    id: p.id,
+    name: p.name,
+    scopes: p.scopes,
+    firstAt: prev ? prev.firstAt : t,
+    lastAt: t,
+  });
+}
+
+// Devices that talked to the bridge during the last REMOTE_ACTIVE_MS — they
+// drive the "Remote control" overlay in the Bionic window.
+function getActiveRemoteDevices() {
+  const t = Date.now();
+  const out = [];
+  for (const [id, a] of state.remoteActivity) {
+    if (t - a.lastAt <= REMOTE_ACTIVE_MS) out.push({ name: a.name, scopes: a.scopes });
+    else state.remoteActivity.delete(id);
+  }
+  return out;
+}
+
+function authenticateReq(req) {
+  const bearer = bearerFromReq(req);
+  if (!bearer || !state.auth) return null;
+  const p = state.auth.authenticate(bearer);
+  if (p && !p.isMaster) noteRemoteActivity(p);
+  return p;
+}
+
+// Called when the PC user presses Stop (■) in the overlay inside Bionic: the
+// tokens of all currently active remote devices are revoked (remembered ones
+// included), so the phone has to request access again.
+function stopActiveRemoteDevices() {
+  const t = Date.now();
+  const ids = [];
+  for (const [id, a] of state.remoteActivity) {
+    if (t - a.lastAt <= REMOTE_ACTIVE_MS) ids.push(id);
+  }
+  const revoked = [];
+  for (const id of ids) {
+    if (state.auth && state.auth.revokeDevice(id)) revoked.push(id);
+  }
+  state.remoteActivity.clear();
+  console.log(`[auth] Stop pressed in the harness overlay — disconnected: ${revoked.length ? revoked.join(', ') : 'none'}`);
+  return revoked.length;
+}
+
+function isLoopback(req) {
+  return LOOPBACK_ADDRS.has(req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : '');
+}
+
+function clientIp(req) {
+  const a = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : '';
+  return a.replace(/^::ffff:/, '');
+}
+
+// Admin API: master token, a device with the "admin" scope, or the local admin
+// page (loopback + a custom header that cross-origin pages cannot send).
+function isAdminAllowed(req, principal) {
+  if (principal && (principal.isMaster || (principal.scopes || []).includes('admin'))) return true;
+  const h = req.headers[ADMIN_HEADER];
+  return isLoopback(req) && (h === '1' || (Array.isArray(h) && h.includes('1')));
+}
+
+function hasScope(principal, scope) {
+  return !!(principal && (principal.isMaster || (principal.scopes || []).includes(scope)));
+}
+
+function denyScope(req, res, scope) {
+  sendError(req, res, 403, 'insufficient_scope', `This device is not allowed to do that (needs the "${scope}" permission)`);
+  return true;
+}
+
+function principalPayload(p) {
+  return {
+    deviceId: p.id || null,
+    name: p.name,
+    platform: p.platform || null,
+    scopes: p.scopes,
+    isMaster: !!p.isMaster,
+    remembered: !!p.remembered,
+    expiresAt: p.expiresAt || null,
+  };
+}
+
+function sendPlain(req, res, status, text) {
+  const body = Buffer.from(String(text), 'utf8');
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function serveAdminPage(req, res) {
+  if (!state.adminHtml) state.adminHtml = fs.readFileSync(ADMIN_HTML_FILE, 'utf8');
+  const body = Buffer.from(state.adminHtml, 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+// ---------------------------------------------------------------------------
+// Request handler
+// ---------------------------------------------------------------------------
+
+function readJsonBody(req, limit = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text.trim() ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Access management: public auth endpoints + admin API
+// ---------------------------------------------------------------------------
+
+function authInfoPayload() {
+  return {
+    ok: true,
+    app: APP_NAME,
+    version: VERSION,
+    hostname: os.hostname(),
+    passwordSet: state.auth ? state.auth.passwordSet() : false,
+    passwordUpdatedAt: state.auth ? state.auth.passwordUpdatedAt() : null,
+  };
+}
+
+// /api/auth/info, /api/auth/request, /api/auth/poll — no bearer token needed.
+async function handlePublicAuth(req, res, method, action) {
+  if (action === 'info') {
+    if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+    sendJson(req, res, 200, authInfoPayload());
+    return;
+  }
+  if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (e) {
+    sendError(req, res, 400, 'bad_request', e.message);
+    return;
+  }
+  if (action === 'request') {
+    const ip = clientIp(req);
+    const v = state.auth.attemptPassword(ip, body.password);
+    if (!v.ok) {
+      if (v.reason === 'password_not_set') {
+        sendError(req, res, 409, 'password_not_set', 'No remote-control password is set on the PC yet');
+        return;
+      }
+      if (v.reason === 'too_many_attempts') {
+        res.setHeader('Retry-After', String(v.retryAfter || 300));
+        sendError(req, res, 429, 'too_many_attempts', 'Too many wrong password attempts. Try again later.');
+        return;
+      }
+      console.log(`[auth] wrong password from ${ip}`);
+      sendError(req, res, 401, 'bad_password', 'Wrong password');
+      return;
+    }
+    const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip });
+    console.log(`[auth] approve the request from "${body.deviceName || 'Remote device'}" at http://127.0.0.1:${state.port}/admin`);
+    sendJson(req, res, 200, { ok: true, ...out });
+    return;
+  }
+  if (action === 'poll') {
+    sendJson(req, res, 200, state.auth.pollRequest(body.requestId, body.pollToken));
+    return;
+  }
+  sendError(req, res, 404, 'not_found', 'Unknown auth action');
+}
+
+// /api/admin/* — master token, a device with the "admin" scope, or the local admin page.
+async function handleAdmin(req, res, method, segments) {
+  const action = segments[2];
+  if (action === 'overview') {
+    if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+    sendJson(req, res, 200, { ok: true, version: VERSION, hostname: os.hostname(), ...state.auth.overview() });
+    return;
+  }
+  if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (e) {
+    sendError(req, res, 400, 'bad_request', e.message);
+    return;
+  }
+
+  if (action === 'password') {
+    if (segments[3] === 'clear') {
+      state.auth.clearPassword();
+      sendJson(req, res, 200, { ok: true, passwordSet: false });
+      return;
+    }
+    const r = state.auth.setPassword(body.password);
+    if (!r.ok) {
+      const msg = r.error === 'password_too_short'
+        ? `Password must be at least ${r.min} characters`
+        : r.error === 'password_too_long' ? `Password must be at most ${r.max} characters` : 'Password is required';
+      sendError(req, res, 400, r.error, msg);
+      return;
+    }
+    sendJson(req, res, 200, { ok: true, passwordSet: true });
+    return;
+  }
+
+  if (action === 'approve') {
+    const r = state.auth.approveRequest(body.id, { scopes: body.scopes, remember: body.remember !== false });
+    if (!r.ok) {
+      const status = r.error === 'unknown_request' ? 404 : 400;
+      sendError(req, res, status, r.error, r.error === 'scopes_required' ? 'Pick at least one permission' : 'Request is no longer pending');
+      return;
+    }
+    sendJson(req, res, 200, r);
+    return;
+  }
+
+  if (action === 'deny') {
+    const r = state.auth.denyRequest(body.id);
+    if (!r.ok) { sendError(req, res, r.error === 'unknown_request' ? 404 : 400, r.error, 'Request is no longer pending'); return; }
+    sendJson(req, res, 200, { ok: true });
+    return;
+  }
+
+  if (action === 'revoke') {
+    const id = String(body.id || '');
+    const ok = state.auth.revokeDevice(id);
+    if (!ok) { sendError(req, res, 404, 'unknown_device', 'Device not found'); return; }
+    state.remoteActivity.delete(id); // drop it from the Bionic overlay right away
+    sendJson(req, res, 200, { ok: true });
+    return;
+  }
+
+  if (action === 'scopes') {
+    const id = String(body.id || '');
+    const r = state.auth.setDeviceScopes(id, body.scopes);
+    if (!r.ok) {
+      sendError(req, res, r.error === 'unknown_device' ? 404 : 400, r.error, r.error === 'scopes_required' ? 'Pick at least one permission' : 'Device not found');
+      return;
+    }
+    const act = state.remoteActivity.get(id);
+    if (act) act.scopes = r.scopes;
+    sendJson(req, res, 200, r);
+    return;
+  }
+
+  sendError(req, res, 404, 'not_found', 'Unknown admin action');
+}
+
+function interfaceUrls(port, host) {
+  const out = [];
+  if (host !== '0.0.0.0' && host !== '::') {
+    out.push({ label: 'bind', url: `http://${host}:${port}` });
+    return out;
+  }
+  const ifaces = os.networkInterfaces();
+  for (const name of Object.keys(ifaces)) {
+    for (const addr of ifaces[name] || []) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      let label = 'LAN';
+      if (addr.address.startsWith('100.')) label = 'Tailscale';
+      else if (addr.address.startsWith('192.168.') || addr.address.startsWith('10.') || /^172\.(1[6-9]|2\d|3[01])\./.test(addr.address)) label = 'LAN';
+      else label = `net ${name}`;
+      out.push({ label, url: `http://${addr.address}:${port}` });
+    }
+  }
+  return out;
+}
+
+function askLine(question) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(question, (answer) => { rl.close(); resolve(answer); });
+  });
+}
+
+function formatDeviceLine(d) {
+  const scopes = (d.scopes || []).join(', ');
+  const seen = d.lastSeenAt ? new Date(d.lastSeenAt).toISOString().replace('T', ' ').slice(0, 19) : 'never';
+  const kind = d.remembered ? 'remembered' : 'session';
+  return `${d.id}  ${d.name} (${d.platform})  [${scopes}]  ${kind}  last seen: ${seen}`;
+}
+
+function printHarnesses() {
+  const lines = [`PocketHarness gateway v${VERSION} — harness adapters:`, ''];
+  for (const a of listAdapters()) {
+    lines.push(`  ${a.id.padEnd(7)} ${a.name}`);
+    lines.push(`          ${a.description}`);
+    lines.push(`          capabilities: ${a.capabilities.join(', ')}`);
+    lines.push(`          how to use: ${a.install}`);
+    lines.push('');
+  }
+  lines.push('Pick one with: node bridge.mjs --harness <id> [adapter options]');
+  return lines.join('\n');
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) { console.log(usage()); return; }
+  if (args.listHarnesses) { console.log(printHarnesses()); return; }
+
+  const cfg = loadOrCreateConfig(args.token);
+  if (args.printToken) { console.log(cfg.token); return; }
+
+  state.token = cfg.token;
+  state.auth = createAuth({
+    file: configPaths().accessFile,
+    getMasterToken: () => state.token,
+    log: (m) => console.log(m),
+  });
+
+  // ---- CLI: access management ------------------------------------------------
+  if (args.setPassword !== undefined) {
+    let pw = args.setPassword;
+    if (!pw) pw = await askLine('New remote-control password: ');
+    const r = state.auth.setPassword(pw);
+    if (!r.ok) {
+      console.error(r.error === 'password_too_short'
+        ? `Password must be at least ${r.min} characters`
+        : r.error === 'password_too_long' ? `Password must be at most ${r.max} characters` : 'Password is required');
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Remote-control password saved to ${configPaths().accessFile}`);
+    console.log('Start the gateway, open http://127.0.0.1:<port>/admin on this PC and approve the request from your phone.');
+    return;
+  }
+  if (args.clearPassword) {
+    state.auth.clearPassword();
+    console.log('Remote-control password removed.');
+    return;
+  }
+  if (args.listDevices) {
+    const devices = state.auth.listDevices();
+    if (devices.length === 0) { console.log('No approved remote devices.'); return; }
+    for (const d of devices) console.log(formatDeviceLine(d));
+    return;
+  }
+  if (args.revokeDevice !== null) {
+    if (!args.revokeDevice) { console.error('Usage: node bridge.mjs --revoke-device <device-id>'); process.exitCode = 1; return; }
+    const ok = state.auth.revokeDevice(args.revokeDevice);
+    if (!ok) { console.error(`Device not found: ${args.revokeDevice}`); process.exitCode = 1; return; }
+    console.log(`Revoked ${args.revokeDevice}`);
+    return;
+  }
+
+  // ---- Harness adapter ---------------------------------------------------------
+  const harnessId = args.harness || process.env.POCKETHARNESS_HARNESS || 'bionic';
+  let adapter;
+  try {
+    adapter = await createAdapter({
+      id: harnessId,
+      bionicHome: args.bionicHome || process.env.BIONIC_HOME || path.join(os.homedir(), '.lmstudio'),
+      cdpPort: args.cdpPort || Number(process.env.BIONIC_CDP_PORT) || 9222,
+      openaiBase: args.openaiBase || process.env.OPENAI_BASE_URL || 'http://127.0.0.1:1234/v1',
+      openaiKey: args.openaiKey || process.env.OPENAI_API_KEY || '',
+      cliCommand: args.cliCommand || process.env.POCKETHARNESS_CLI_COMMAND || '',
+      cliCwd: args.cliCwd || process.env.POCKETHARNESS_CLI_CWD || '',
+      cliTimeoutMs: (args.cliTimeout || Number(process.env.POCKETHARNESS_CLI_TIMEOUT) || 600) * 1000,
+      dataDir: path.join(configPaths().dir, 'adapters'),
+      log: (m) => console.log(m),
+    });
+  } catch (e) {
+    console.error(`harness adapter error: ${e.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  state.adapter = adapter;
+
+  // ---- Server ------------------------------------------------------------------
+  const port = args.port || Number(process.env.BRIDGE_PORT) || DEFAULT_PORT;
+  const host = args.host || process.env.BRIDGE_HOST || '0.0.0.0';
+  state.port = port;
+
+  if (adapter.cdp) {
+    state.indicator = createRemoteIndicator({
+      cdp: adapter.cdp,
+      getActiveDevices: getActiveRemoteDevices,
+      onStop: stopActiveRemoteDevices,
+      log: (m) => console.log(m),
+    });
+  }
+
+  const server = http.createServer(handle);
+  server.on('error', (e) => {
+    console.error(`server error: ${e.message}`);
+    process.exitCode = 1;
+  });
+  server.listen(port, host, async () => {
+    const urls = interfaceUrls(port, host);
+    let extra = {};
+    try { extra = (await adapter.healthExtra()) || {}; } catch {}
+    console.log(`PocketHarness gateway v${VERSION}`);
+    console.log(`Harness:     ${adapter.name} [${adapter.id}] — ${adapter.capabilities.join(', ')}`);
+    if (adapter.dataInfo) console.log(adapter.dataInfo);
+    if (Number.isFinite(extra.projects)) console.log(`Collections: ${extra.projects}`);
+    console.log('');
+    console.log(`Master token: ${cfg.token}`);
+    console.log(`Remote-control password: ${state.auth.passwordSet() ? 'set' : 'not set (node bridge.mjs --set-password)'}`);
+    console.log(`Access admin page: http://127.0.0.1:${port}/admin`);
+    console.log(`Listening on http://${host}:${port}`);
+    for (const u of urls) console.log(`  ${u.label}: ${u.url}`);
+    console.log('');
+    console.log('Phone: enter the PC address (IP:port) + the remote-control password and request access, then approve it in the admin page.');
+    console.log('Or enter the address + the master token (full access).');
+    if (state.indicator) state.indicator.start();
+  });
+
+  const shutdown = () => {
+    try { if (state.indicator) state.indicator.stop(); } catch {}
+    try { if (adapter && adapter.close) adapter.close(); } catch {}
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 600).unref();
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });

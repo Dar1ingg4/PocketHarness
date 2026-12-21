@@ -1,0 +1,483 @@
+// Lightweight models for the PocketHarness gateway JSON API.
+
+int _asInt(dynamic v) => v is num ? v.toInt() : 0;
+int? _asIntOrNull(dynamic v) => v is num ? v.toInt() : null;
+String _asString(dynamic v, [String fallback = '']) => v == null ? fallback : v.toString();
+String? _asStringOrNull(dynamic v) => v?.toString();
+bool _asBool(dynamic v) => v == true;
+
+class HealthInfo {
+  const HealthInfo({
+    required this.hostname,
+    required this.version,
+    required this.projects,
+    this.platform,
+    this.harnessId = '',
+    this.harnessName = '',
+    this.harnessHint = '',
+    this.capabilities = const {},
+    this.adapters = const [],
+  });
+
+  final String hostname;
+  final String version;
+  final int projects;
+  final String? platform;
+
+  /// Harness adapter behind the gateway (empty for older gateways).
+  final String harnessId;
+  final String harnessName;
+  final String harnessHint;
+  final Set<String> capabilities;
+  final List<Map<String, dynamic>> adapters;
+
+  factory HealthInfo.fromJson(Map<String, dynamic> j) {
+    final h = j['harness'] is Map ? Map<String, dynamic>.from(j['harness'] as Map) : const <String, dynamic>{};
+    final caps = ((h['capabilities'] as List?) ?? const []).map((e) => e.toString()).toSet();
+    final ads = ((j['adapters'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    return HealthInfo(
+      hostname: _asString(j['hostname'], 'PC'),
+      version: _asString(j['version'], '?'),
+      projects: _asInt(j['projects']),
+      platform: _asStringOrNull(j['platform']),
+      harnessId: _asString(h['id']),
+      harnessName: _asString(h['name']),
+      harnessHint: _asString(h['offlineHint']),
+      capabilities: caps,
+      adapters: ads,
+    );
+  }
+}
+
+class ProjectInfo {
+  const ProjectInfo({
+    required this.id,
+    required this.name,
+    required this.projectType,
+    required this.sessionCount,
+    required this.subSessionCount,
+    required this.totalSessions,
+    this.lastActivity,
+  });
+
+  final String id;
+  final String name;
+  final String projectType;
+  final int sessionCount;
+  final int subSessionCount;
+  final int totalSessions;
+  final int? lastActivity;
+
+  factory ProjectInfo.fromJson(Map<String, dynamic> j) => ProjectInfo(
+        id: _asString(j['id']),
+        name: _asString(j['name'], 'Project'),
+        projectType: _asString(j['projectType'], 'regular'),
+        sessionCount: _asInt(j['sessionCount']),
+        subSessionCount: _asInt(j['subSessionCount']),
+        totalSessions: _asInt(j['totalSessions']),
+        lastActivity: _asIntOrNull(j['lastActivity']),
+      );
+}
+
+class SessionMeta {
+  const SessionMeta({
+    required this.id,
+    required this.title,
+    required this.explicitName,
+    required this.updatedAt,
+    required this.isTransient,
+    required this.isTemporary,
+    required this.hasUnread,
+    required this.queuedCount,
+    required this.status,
+    required this.childrenCount,
+    this.parentSessionId,
+    this.companionSessionAs,
+    this.model,
+    this.modelDisplay,
+    this.reasoning,
+    this.contextTokens,
+    this.workingDirectory,
+    this.preview,
+    this.headType,
+  });
+
+  final String id;
+  final String title;
+  final bool explicitName;
+  final int updatedAt;
+  final bool isTransient;
+  final bool isTemporary;
+  final String? parentSessionId;
+  final String? companionSessionAs;
+  final bool hasUnread;
+  final int queuedCount;
+  final String status;
+  final int childrenCount;
+  final String? model;
+  final String? modelDisplay;
+  final String? reasoning;
+  final int? contextTokens;
+  final String? workingDirectory;
+  final String? preview;
+  final String? headType;
+
+  bool get isWorking => status == 'working' || status == 'awaiting_approval';
+  bool get isAwaitingApproval => status == 'awaiting_approval';
+
+  factory SessionMeta.fromJson(Map<String, dynamic> j) => SessionMeta(
+        id: _asString(j['id']),
+        title: _asString(j['title'], 'New chat'),
+        explicitName: _asBool(j['explicitName']),
+        updatedAt: _asInt(j['updatedAt']),
+        isTransient: _asBool(j['isTransient']),
+        isTemporary: _asBool(j['isTemporary']),
+        parentSessionId: _asStringOrNull(j['parentSessionId']),
+        companionSessionAs: _asStringOrNull(j['companionSessionAs']),
+        hasUnread: _asBool(j['hasUnread']),
+        queuedCount: _asInt(j['queuedCount']),
+        status: _asString(j['status'], 'idle'),
+        childrenCount: _asInt(j['childrenCount']),
+        model: _asStringOrNull(j['model']),
+        modelDisplay: _asStringOrNull(j['modelDisplay']),
+        reasoning: _asStringOrNull(j['reasoning']),
+        contextTokens: _asIntOrNull(j['contextTokens']),
+        workingDirectory: _asStringOrNull(j['workingDirectory']),
+        preview: _asStringOrNull(j['preview']),
+        headType: _asStringOrNull(j['headType']),
+      );
+}
+
+class SessionsPayload {
+  const SessionsPayload({
+    required this.projectId,
+    required this.projectName,
+    required this.sessions,
+    required this.mainCount,
+    required this.transientCount,
+  });
+
+  final String projectId;
+  final String projectName;
+  final List<SessionMeta> sessions;
+  final int mainCount;
+  final int transientCount;
+
+  factory SessionsPayload.fromJson(Map<String, dynamic> j) {
+    final project = Map<String, dynamic>.from((j['project'] as Map?) ?? const {});
+    final counts = Map<String, dynamic>.from((j['counts'] as Map?) ?? const {});
+    final list = ((j['sessions'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => SessionMeta.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return SessionsPayload(
+      projectId: _asString(project['id']),
+      projectName: _asString(project['name']),
+      sessions: list,
+      mainCount: _asInt(counts['main']),
+      transientCount: _asInt(counts['transient']),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Remote control (CDP bridge)
+// ---------------------------------------------------------------------------
+
+class ControlComposerInfo {
+  const ControlComposerInfo({
+    required this.sessionId,
+    required this.primaryLabel,
+    required this.editorText,
+    required this.model,
+    required this.reasoning,
+  });
+
+  final String sessionId;
+  final String primaryLabel; // Send | Interrupt | Add to send queue
+  final String editorText;
+  final String model;
+  final String reasoning;
+
+  bool get isInterrupt => primaryLabel == 'Interrupt';
+  bool get isQueue => primaryLabel.toLowerCase().contains('queue');
+
+  factory ControlComposerInfo.fromJson(Map<String, dynamic> j) => ControlComposerInfo(
+        sessionId: _asString(j['sessionId']),
+        primaryLabel: _asString(j['primaryLabel']),
+        editorText: _asString(j['editorText']),
+        model: _asString(j['model']),
+        reasoning: _asString(j['reasoning']),
+      );
+}
+
+class PendingApproval {
+  const PendingApproval({
+    required this.title,
+    required this.description,
+    required this.question,
+    required this.choices,
+  });
+
+  final String title;
+  final String description;
+  final String question;
+  final List<String> choices;
+
+  String get signature => '$title|$question|${choices.join('~')}';
+
+  factory PendingApproval.fromJson(Map<String, dynamic> j) => PendingApproval(
+        title: _asString(j['title']),
+        description: _asString(j['description']),
+        question: _asString(j['question']),
+        choices: ((j['choices'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      );
+}
+
+class ControlStatus {
+  const ControlStatus({
+    required this.ok,
+    required this.available,
+    required this.connected,
+    this.error,
+    this.active = false,
+    this.composer,
+    this.pending,
+    this.tabs = const [],
+  });
+
+  final bool ok;
+  final bool available; // CDP port reachable
+  final bool connected;
+  final String? error;
+  final bool active;
+  final ControlComposerInfo? composer;
+  final PendingApproval? pending;
+  final List<String> tabs;
+
+  bool get usable => ok && available && active;
+  String get activeSessionId => composer?.sessionId ?? '';
+  String get activeTitle => tabs.isEmpty ? '' : tabs.first;
+
+  static const offline = ControlStatus(ok: false, available: false, connected: false);
+
+  factory ControlStatus.fromJson(Map<String, dynamic> j) {
+    final ui = j['ui'] is Map ? Map<String, dynamic>.from(j['ui'] as Map) : const <String, dynamic>{};
+    return ControlStatus(
+      ok: _asBool(j['ok']),
+      available: _asBool(j['available']),
+      connected: _asBool(j['connected']),
+      error: _asStringOrNull(j['error']) ?? _asStringOrNull(ui['error']),
+      active: _asBool(ui['active']),
+      composer: ui['composer'] is Map ? ControlComposerInfo.fromJson(Map<String, dynamic>.from(ui['composer'] as Map)) : null,
+      pending: ui['pending'] is Map ? PendingApproval.fromJson(Map<String, dynamic>.from(ui['pending'] as Map)) : null,
+      tabs: ((ui['tabs'] as List?) ?? const []).map((e) => e.toString()).toList(),
+    );
+  }
+}
+
+class ModelOption {
+  const ModelOption({required this.name, required this.selected});
+
+  final String name;
+  final bool selected;
+
+  factory ModelOption.fromJson(Map<String, dynamic> j) => ModelOption(
+        name: _asString(j['name']),
+        selected: _asBool(j['selected']),
+      );
+}
+
+class ModelsResult {
+  const ModelsResult({
+    required this.ok,
+    this.error,
+    this.models = const [],
+    this.reasoningCurrent = '',
+    this.reasoningLevels = const [],
+    this.composerModel = '',
+    this.composerReasoning = '',
+    this.composerSessionId = '',
+  });
+
+  final bool ok;
+  final String? error;
+  final List<ModelOption> models;
+  final String reasoningCurrent;
+  final List<String> reasoningLevels;
+  final String composerModel;
+  final String composerReasoning;
+  final String composerSessionId;
+
+  factory ModelsResult.fromJson(Map<String, dynamic> j) {
+    final r = j['reasoning'] is Map ? Map<String, dynamic>.from(j['reasoning'] as Map) : const <String, dynamic>{};
+    final c = j['composer'] is Map ? Map<String, dynamic>.from(j['composer'] as Map) : const <String, dynamic>{};
+    return ModelsResult(
+      ok: _asBool(j['ok']),
+      error: _asStringOrNull(j['error']),
+      models: ((j['models'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => ModelOption.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      reasoningCurrent: _asString(r['current']),
+      reasoningLevels: ((r['levels'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      composerModel: _asString(c['model']),
+      composerReasoning: _asString(c['reasoning']),
+      composerSessionId: _asString(c['sessionId']),
+    );
+  }
+}
+
+class ControlResult {
+  const ControlResult({
+    required this.ok,
+    this.error,
+    this.action = '',
+    this.queued = false,
+    this.cleared = false,
+    this.choice = '',
+    this.choices = const [],
+    this.sessionId = '',
+    this.model = '',
+    this.reasoning = '',
+    this.verified = false,
+    this.active = '',
+  });
+
+  final bool ok;
+  final String? error;
+  final String action; // "Send" | "Add to send queue" (prompt)
+  final bool queued;
+  final bool cleared;
+  final String choice;
+  final List<String> choices;
+  final String sessionId; // new_chat
+  final String model;
+  final String reasoning;
+  final bool verified;
+  final String active;
+
+  bool get freeFormRequired => !ok && error == 'free_form_required';
+
+  factory ControlResult.fromJson(Map<String, dynamic> j) => ControlResult(
+        ok: _asBool(j['ok']),
+        error: _asStringOrNull(j['error']),
+        action: _asString(j['action']),
+        queued: _asBool(j['queued']),
+        cleared: _asBool(j['cleared']),
+        choice: _asString(j['choice']),
+        choices: ((j['choices'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        sessionId: _asString(j['sessionId']),
+        model: _asString(j['model']),
+        reasoning: _asString(j['reasoning']),
+        verified: _asBool(j['verified']),
+        active: _asString(j['active']),
+      );
+}
+
+class BlocksPage {
+  const BlocksPage({
+    required this.unchanged,
+    required this.session,
+    required this.headEntryId,
+    required this.totalEntries,
+    required this.blocks,
+    required this.nextOlder,
+  });
+
+  final bool unchanged;
+  final SessionMeta? session;
+  final String? headEntryId;
+  final int totalEntries;
+  final List<Map<String, dynamic>> blocks;
+  final String? nextOlder;
+
+  factory BlocksPage.fromJson(Map<String, dynamic> j) {
+    final session = j['session'] is Map ? SessionMeta.fromJson(Map<String, dynamic>.from(j['session'] as Map)) : null;
+    final blocks = ((j['blocks'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    return BlocksPage(
+      unchanged: _asBool(j['unchanged']),
+      session: session,
+      headEntryId: _asStringOrNull(j['headEntryId']),
+      totalEntries: _asInt(j['totalEntries']),
+      blocks: blocks,
+      nextOlder: _asStringOrNull(j['nextOlder']),
+    );
+  }
+}
+
+/// Permission scopes understood by the bridge (`/api/auth/me`).
+const List<String> kAllScopes = ['view', 'send', 'models', 'admin'];
+
+/// Who this app is talking as: a paired device with scopes, or the PC master token.
+class AccessInfo {
+  const AccessInfo({
+    required this.scopes,
+    this.deviceId,
+    this.name = '',
+    this.platform,
+    this.isMaster = false,
+    this.remembered = true,
+    this.expiresAt,
+  });
+
+  final List<String> scopes;
+  final String? deviceId;
+  final String name;
+  final String? platform;
+  final bool isMaster;
+  final bool remembered;
+  final int? expiresAt;
+
+  factory AccessInfo.full() => const AccessInfo(scopes: kAllScopes, isMaster: true, name: 'PC admin');
+
+  factory AccessInfo.fromJson(Map<String, dynamic> j) => AccessInfo(
+        scopes: ((j['scopes'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        deviceId: _asStringOrNull(j['deviceId']),
+        name: _asString(j['name']),
+        platform: _asStringOrNull(j['platform']),
+        isMaster: _asBool(j['isMaster']),
+        remembered: j['remembered'] == null ? true : _asBool(j['remembered']),
+        expiresAt: j['expiresAt'] is int ? j['expiresAt'] as int : null,
+      );
+}
+
+/// Result of `POST /api/auth/request`: a pending pairing request on the PC.
+class AccessRequestInfo {
+  const AccessRequestInfo({required this.requestId, required this.pollToken, required this.expiresAt});
+
+  final String requestId;
+  final String pollToken;
+  final int expiresAt;
+}
+
+/// Result of `POST /api/auth/poll`.
+class AccessPollResult {
+  const AccessPollResult({
+    required this.status,
+    this.token,
+    this.scopes = const [],
+    this.deviceId,
+    this.remembered = false,
+  });
+
+  final String status; // pending | approved | denied | expired | unknown
+  final String? token;
+  final List<String> scopes;
+  final String? deviceId;
+  final bool remembered;
+
+  factory AccessPollResult.fromJson(Map<String, dynamic> j) => AccessPollResult(
+        status: _asString(j['status']).isEmpty ? 'unknown' : _asString(j['status']),
+        token: _asStringOrNull(j['token']),
+        scopes: ((j['scopes'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        deviceId: _asStringOrNull(j['deviceId']),
+        remembered: _asBool(j['remembered']),
+      );
+}
