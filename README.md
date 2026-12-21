@@ -191,8 +191,8 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
 
 ### 3. Phone — install the app
 
-- Build it yourself (below) or download the APK from the GitHub **Releases**
-  page.
+- Build it yourself (below) or download the APK from GitHub
+  [Releases](https://github.com/Dar1ingg4/PocketHarness/releases).
 - On the connect screen enter `IP:port` of the PC, for example
   `100.64.0.10:8787` (Tailscale) or `192.168.1.50:8787` (home Wi-Fi).
   Save it with **+ Add host** to reconnect with one tap later.
