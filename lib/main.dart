@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,11 +9,16 @@ import 'device_identity.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
 import 'theme.dart';
+import 'update_center.dart';
 import 'widgets/brand_logo.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  // Automatic update check on every app start. It runs in the background,
+  // never blocks the UI, and feeds the "Update available" indicator in the
+  // menus and the banner on Home.
+  unawaited(UpdateCenter.instance.checkAtStartup(prefs));
   runApp(PocketHarnessApp(prefs: prefs));
 }
 

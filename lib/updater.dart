@@ -108,6 +108,37 @@ class UpdateException implements Exception {
   String toString() => message;
 }
 
+/// Result of one update check.
+class UpdateCheckResult {
+  const UpdateCheckResult({this.release, this.currentVersion = '', this.error});
+
+  final ReleaseInfo? release;
+  final String currentVersion;
+  final String? error;
+
+  bool get hasUpdate => release != null;
+}
+
+/// Asks GitHub Releases for the latest version and compares it with the
+/// installed app. Never throws: failures come back in [UpdateCheckResult.error].
+Future<UpdateCheckResult> checkForUpdates({String? currentVersion}) async {
+  final ver = currentVersion ?? await UpdateService.currentVersion();
+  final service = UpdateService();
+  try {
+    final rel = await service.latestRelease();
+    if (rel != null && isNewerVersion(rel.version, ver)) {
+      return UpdateCheckResult(release: rel, currentVersion: ver);
+    }
+    return UpdateCheckResult(currentVersion: ver);
+  } on UpdateException catch (e) {
+    return UpdateCheckResult(currentVersion: ver, error: e.message);
+  } catch (_) {
+    return UpdateCheckResult(currentVersion: ver, error: 'Update check failed. Check the internet connection.');
+  } finally {
+    service.close();
+  }
+}
+
 /// Makes a safe file name for a downloaded APK.
 String sanitizeApkName(String raw) {
   var base = raw.split(RegExp(r'[\\/]')).last;

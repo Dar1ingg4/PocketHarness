@@ -10,6 +10,7 @@ import '../events.dart';
 import '../models.dart';
 import '../reconnect_flow.dart';
 import '../theme.dart';
+import '../update_center.dart';
 import '../updater.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/limits_sheet.dart';
@@ -54,9 +55,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _sessionsDebounce;
   bool _reloadingList = false;
 
-  // In-app updates: newer release found by the silent check + app version.
-  ReleaseInfo? _update;
-  bool _updateDismissed = false;
+  // In-app updates: app-wide startup check state + installed app version.
+  final UpdateCenter _updates = UpdateCenter.instance;
+  String _dismissedUpdateVersion = '';
   String _appVersion = '';
 
   // "Disconnected on the PC" after Stop in the overlay: no traffic to the PC
@@ -76,7 +77,16 @@ class _HomeScreenState extends State<HomeScreen> {
     _bindEvents();
     _pollControl();
     _onEventsState();
+    _updates.addListener(_onUpdateState);
     _initUpdates();
+  }
+
+  void _onUpdateState() {
+    if (!mounted) return;
+    final ver = _updates.currentVersion;
+    setState(() {
+      if (ver.isNotEmpty) _appVersion = ver;
+    });
   }
 
   void _bindEvents() {
@@ -189,21 +199,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _initUpdates() async {
+    if (_updates.currentVersion.isNotEmpty) {
+      if (mounted) setState(() => _appVersion = _updates.currentVersion);
+      return;
+    }
     final ver = await UpdateService.currentVersion();
     if (!mounted) return;
-    setState(() => _appVersion = ver);
-    final rel = await silentUpdateCheck(widget.prefs, currentVersion: ver);
-    if (!mounted || rel == null) return;
-    setState(() {
-      _update = rel;
-      _updateDismissed = false;
-    });
+    setState(() => _appVersion = _updates.currentVersion.isNotEmpty ? _updates.currentVersion : ver);
   }
 
   Future<void> _openUpdateFlow() async {
-    final rel = _update;
+    final ver = _updates.currentVersion.isNotEmpty ? _updates.currentVersion : _appVersion;
+    final rel = _updates.available;
     if (rel != null) {
-      await showUpdateAvailable(context, release: rel, currentVersion: _appVersion);
+      await showUpdateAvailable(context, release: rel, currentVersion: ver);
     } else {
       await runUpdateCheck(context, widget.prefs);
     }
@@ -214,6 +223,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _controlTimer?.cancel();
     _sessionsDebounce?.cancel();
     _autoReconnectTimer?.cancel();
+    _updates.removeListener(_onUpdateState);
     _events.state.removeListener(_onEventsState);
     for (final s in _eventSubs) {
       s.cancel();
@@ -681,9 +691,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final children = <Widget>[];
 
-    // Update banner (shown when the silent check found a newer release)
-    final update = _update;
-    if (update != null && !_updateDismissed) {
+    // Update banner (shown when the startup/manual check found a newer release)
+    final update = _updates.available;
+    final appVer = _updates.currentVersion.isNotEmpty ? _updates.currentVersion : _appVersion;
+    if (update != null && _dismissedUpdateVersion != update.version) {
       children.add(Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
         child: Container(
@@ -700,7 +711,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: Text(
                   'Update available: v${update.version}'
-                  '${_appVersion.isNotEmpty ? ' (you have $_appVersion)' : ''}',
+                  '${appVer.isNotEmpty ? ' (you have $appVer)' : ''}',
                   style: const TextStyle(fontSize: 13, color: BColor.text),
                 ),
               ),
@@ -714,7 +725,7 @@ class _HomeScreenState extends State<HomeScreen> {
               IconButton(
                 tooltip: 'Dismiss',
                 icon: const Icon(Icons.close_rounded, size: 18, color: BColor.dim),
-                onPressed: () => setState(() => _updateDismissed = true),
+                onPressed: () => setState(() => _dismissedUpdateVersion = update.version),
               ),
             ],
           ),

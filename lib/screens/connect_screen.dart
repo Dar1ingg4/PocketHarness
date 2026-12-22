@@ -12,6 +12,7 @@ import '../models.dart';
 import '../qr_payload.dart';
 import '../saved_hosts.dart';
 import '../theme.dart';
+import '../update_center.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/update_dialog.dart';
 import 'access_pending_screen.dart';
@@ -888,16 +889,54 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     label: const Text('Add host'),
                   ),
                   const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    key: const Key('connect-check-updates'),
-                    onPressed: _busy
-                        ? null
-                        : () {
-                            _closeDrawer();
-                            runUpdateCheck(context, widget.prefs);
-                          },
-                    icon: const Icon(Icons.system_update_outlined, size: 18),
-                    label: const Text('Check for updates'),
+                  ListenableBuilder(
+                    listenable: UpdateCenter.instance,
+                    builder: (context, _) {
+                      final hasUpdate = UpdateCenter.instance.hasUpdate;
+                      return OutlinedButton.icon(
+                        key: const Key('connect-check-updates'),
+                        onPressed: _busy
+                            ? null
+                            : () {
+                                _closeDrawer();
+                                runUpdateCheck(context, widget.prefs);
+                              },
+                        style: hasUpdate
+                            ? OutlinedButton.styleFrom(
+                                foregroundColor: BColor.accent,
+                                side: BorderSide(color: BColor.accent.withValues(alpha: 0.7)),
+                              )
+                            : null,
+                        icon: Icon(
+                          hasUpdate ? Icons.system_update_rounded : Icons.system_update_outlined,
+                          size: 18,
+                        ),
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                hasUpdate ? 'Update available' : 'Check for updates',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (hasUpdate) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                key: const Key('connect-update-dot'),
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: BColor.accent,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

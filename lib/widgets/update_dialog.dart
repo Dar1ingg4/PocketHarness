@@ -4,10 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../theme.dart';
+import '../update_center.dart';
 import '../updater.dart';
-
-const String kUpdateLastCheckKey = 'update_checked_at';
-const Duration kUpdateCheckInterval = Duration(hours: 6);
 
 void _toast(BuildContext context, String text) {
   final m = ScaffoldMessenger.maybeOf(context);
@@ -16,53 +14,11 @@ void _toast(BuildContext context, String text) {
   m.showSnackBar(SnackBar(content: Text(text)));
 }
 
-/// Result of one update check.
-class UpdateCheckResult {
-  const UpdateCheckResult({this.release, this.currentVersion = '', this.error});
-
-  final ReleaseInfo? release;
-  final String currentVersion;
-  final String? error;
-
-  bool get hasUpdate => release != null;
-}
-
-/// Asks GitHub Releases for the latest version and compares it with the
-/// installed app. Never throws: failures come back in [UpdateCheckResult.error].
-Future<UpdateCheckResult> checkForUpdates({String? currentVersion}) async {
-  final ver = currentVersion ?? await UpdateService.currentVersion();
-  final service = UpdateService();
-  try {
-    final rel = await service.latestRelease();
-    if (rel != null && isNewerVersion(rel.version, ver)) {
-      return UpdateCheckResult(release: rel, currentVersion: ver);
-    }
-    return UpdateCheckResult(currentVersion: ver);
-  } on UpdateException catch (e) {
-    return UpdateCheckResult(currentVersion: ver, error: e.message);
-  } catch (_) {
-    return UpdateCheckResult(currentVersion: ver, error: 'Update check failed. Check the internet connection.');
-  } finally {
-    service.close();
-  }
-}
-
-/// Silent check used on the Home screen: at most once per [kUpdateCheckInterval].
-/// Returns the newer release (if any); errors are ignored.
-Future<ReleaseInfo?> silentUpdateCheck(SharedPreferences prefs, {String? currentVersion}) async {
-  final last = prefs.getInt(kUpdateLastCheckKey) ?? 0;
-  final now = DateTime.now().millisecondsSinceEpoch;
-  if (last > 0 && now - last < kUpdateCheckInterval.inMilliseconds) return null;
-  await prefs.setInt(kUpdateLastCheckKey, now);
-  final r = await checkForUpdates(currentVersion: currentVersion);
-  return r.release;
-}
-
 /// "Check for updates" from the menu: toasts when up to date, otherwise opens
-/// the update dialog.
+/// the update dialog. The result also refreshes the app-wide update indicator.
 Future<void> runUpdateCheck(BuildContext context, SharedPreferences prefs) async {
   _toast(context, 'Checking for updates…');
-  final r = await checkForUpdates();
+  final r = await UpdateCenter.instance.checkNow(prefs);
   if (!context.mounted) return;
   if (r.error != null) {
     _toast(context, r.error!);

@@ -4,6 +4,17 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## Unreleased
+
+- **Update indicator and automatic startup check**: the app now checks GitHub
+  Releases once on every launch (in the background, not skipped because of the
+  previous check timestamp). When a newer release exists, **Check for updates**
+  in the Home/Session sidebar and in the connect screen hosts drawer under
+  **Add host** turns into **Update available** (accent icon, text and dot; the
+  new and installed versions are shown in the subtitle). Home also shows the
+  **Update available** banner. Manual checks refresh the same shared state; a
+  network error keeps an already found update visible.
+
 ## 2.0.0
 
 ### Security
@@ -72,6 +83,16 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 - `CONTRIBUTING.md`, issue templates, pull-request template and a manual /
   tag-driven release workflow (`.github/workflows/release.yml`).
 - Updated `README.md`, `README.ru.md`, `SECURITY.md`.
+
+### Upgrade note
+
+- **Coming from 1.9.0 or older, install 2.0.0 fresh.** Android refuses to
+  install 2.0.0 on top of 1.9.0 through the in-app updater or the package
+  installer: the update fails with the “conflicts with another package” error
+  (the new APK conflicts with the older copy of itself). Uninstall the old
+  PocketHarness first, then install the 2.0.0 APK. Uninstalling clears local
+  app data, so the phone will have to request access on the PC again
+  (remote-control password + approval).
 
 ## 1.9.0
 

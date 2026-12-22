@@ -231,11 +231,14 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 **In-app updates**
 
-- The app checks GitHub Releases on startup (silently, at most once every 6
-  hours) and shows an **Update available** banner above the chats; **✕**
-  dismisses it until the next launch. **Check for updates** (with the installed
-  version) is in the Home sidebar and in the connect screen hosts drawer under
-  **Add host**.
+- On every app launch the app quietly checks GitHub Releases once in the
+  background for a newer release. If one exists, **Check for updates** in the
+  Home sidebar and in the connect screen hosts drawer under **Add host** changes
+  to **Update available** (accent icon, title and dot; the installed and new
+  versions are shown in the subtitle), and Home also shows an **Update
+  available** banner above the chats. **✕** dismisses the banner until the next
+  launch. Tapping either entry always runs a fresh check; a network error
+  never hides an update that was already found.
 - Tapping **Update** downloads the release APK inside the app with a progress
   bar and byte counter (Cancel works), stores it in
   `Android/data/dev.pocketharness.app/files/Download/` and hands it to the
@@ -424,6 +427,10 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   [Releases](https://github.com/Dar1ingg4/PocketHarness/releases). After the
   first install the app keeps itself up to date: it checks for new releases
   and installs the APK in-app (see *In-app updates* above).
+- **Already have 1.9.0 or older?** Uninstall it before installing 2.0.0:
+  installing 2.0.0 over 1.9.0 fails with Android's “conflicts with another
+  package” error (the new APK conflicts with the older copy of itself).
+  Uninstalling clears app data, so the phone will need access approval again.
 - Easiest: on the PC open `http://127.0.0.1:8787/pair` and tap **Scan QR
   code** on the phone — the address and the one-time pairing code are filled in
   automatically. Or tap **Find hosts on Wi-Fi** to pick the PC from the list.
@@ -746,6 +753,12 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 - **In-app updates** are Android-only and follow the release GitHub marks as
   *Latest* that carries an `.apk` asset; a release without an APK shows a note
   to download it manually. Pre-releases are not offered.
+- **Coming from 1.9.0 or older to 2.0.0: install the app fresh.** Android
+  rejects installing 2.0.0 over 1.9.0 with the “conflicts with another
+  package” error (the new APK conflicts with the older copy of itself).
+  Uninstall PocketHarness first, then install the 2.0.0 APK. Uninstalling
+  clears local app data — the phone will have to request access on the PC
+  again (remote-control password + approval).
 - One harness per gateway process: restart the gateway with another `--harness`
   to switch (the phone just reconnects to the same address — or run several
   gateways on different ports and save each as a quick-connect host).

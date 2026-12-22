@@ -7,6 +7,7 @@ import '../device_identity.dart';
 import '../saved_hosts.dart';
 import '../screens/connect_screen.dart';
 import '../theme.dart';
+import '../update_center.dart';
 import 'brand_logo.dart';
 
 /// Opens the connect screen with a fresh navigation stack, so switching the
@@ -354,17 +355,52 @@ class AppMenuDrawer extends StatelessWidget {
                 },
               ),
             if (onCheckUpdates != null)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.system_update_outlined, size: 20, color: BColor.dim),
-                title: const Text('Check for updates', style: TextStyle(fontSize: 14, color: BColor.text)),
-                subtitle: Text(
-                  (appVersion ?? '').isNotEmpty ? 'PocketHarness $appVersion' : 'PocketHarness',
-                  style: const TextStyle(fontSize: 11.5, color: BColor.dim),
-                ),
-                onTap: () {
-                  onClose();
-                  onCheckUpdates!();
+              ListenableBuilder(
+                listenable: UpdateCenter.instance,
+                builder: (context, _) {
+                  final up = UpdateCenter.instance;
+                  final update = up.available;
+                  final hasUpdate = update != null;
+                  final ver = up.currentVersion.isNotEmpty ? up.currentVersion : (appVersion ?? '');
+                  final subtitle = hasUpdate
+                      ? 'PocketHarness ${update.version} is available${ver.isNotEmpty ? ' · you have $ver' : ''}'
+                      : (ver.isNotEmpty ? 'PocketHarness $ver' : 'PocketHarness');
+                  return ListTile(
+                    key: const ValueKey('menu-check-updates'),
+                    dense: true,
+                    leading: Icon(
+                      hasUpdate ? Icons.system_update_rounded : Icons.system_update_outlined,
+                      size: 20,
+                      color: hasUpdate ? BColor.accent : BColor.dim,
+                    ),
+                    title: Text(
+                      hasUpdate ? 'Update available' : 'Check for updates',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: hasUpdate ? BColor.accent : BColor.text,
+                        fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.normal,
+                      ),
+                    ),
+                    subtitle: Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: hasUpdate ? BColor.accent : BColor.dim,
+                      ),
+                    ),
+                    trailing: hasUpdate
+                        ? Container(
+                            key: const ValueKey('menu-update-dot'),
+                            width: 9,
+                            height: 9,
+                            decoration: const BoxDecoration(color: BColor.accent, shape: BoxShape.circle),
+                          )
+                        : null,
+                    onTap: () {
+                      onClose();
+                      onCheckUpdates!();
+                    },
+                  );
                 },
               ),
             ListTile(
