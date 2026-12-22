@@ -56,6 +56,11 @@
   .check input { accent-color: var(--accent); width: 15px; height: 15px; }
   .empty { color: var(--muted); font-size: 13px; padding: 10px 6px; }
   footer { margin-top: 30px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .audit-row { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .audit-row:last-child { border-bottom: 0; }
+  .audit-time { color: var(--muted); font-family: ui-monospace, Consolas, monospace; flex: none; }
+  .audit-type { color: var(--text); font-weight: 600; flex: none; min-width: 150px; }
+  .audit-detail { color: var(--dim); word-break: break-word; }
   #toast { position: fixed; right: 18px; bottom: 18px; background: var(--panel-hi); border: 1px solid var(--border-hi); color: var(--text); padding: 10px 14px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.4); opacity: 0; transform: translateY(8px); transition: .18s; pointer-events: none; max-width: 360px; }
   #toast.show { opacity: 1; transform: none; }
   #toast.err { border-color: rgba(229,72,77,.6); color: #FFB3B5; }
@@ -71,6 +76,7 @@
       <div class="sub" id="host">Connecting to the bridge…</div>
     </div>
     <div class="spacer"></div>
+    <a class="btn ghost" href="/pair" style="text-decoration:none" title="QR code and one-time code to pair a phone">Pair…</a>
     <a class="btn ghost" href="/connections" style="text-decoration:none" title="Switch the Tailscale and Wi-Fi listeners">Connections…</a>
   </header>
 
@@ -84,6 +90,11 @@
   <section>
     <div class="sec-title">Approved devices</div>
     <div id="devices"></div>
+  </section>
+
+  <section>
+    <div class="sec-title">Security log <span class="tag">last 30 events</span></div>
+    <div id="audit" class="card" style="max-height:280px;overflow:auto"></div>
   </section>
 
   <footer>
@@ -300,6 +311,39 @@
     $('devices').innerHTML = html;
   }
 
+  // ---- security log ------------------------------------------------------------
+
+  var auditSig = '';
+  var lastAuditAt = 0;
+  function auditDetail(e) {
+    var parts = [];
+    Object.keys(e).forEach(function (k) {
+      if (k === 't' || k === 'type' || e[k] == null || e[k] === '') return;
+      var v = e[k];
+      parts.push(k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : String(v)));
+    });
+    return parts.join(' · ');
+  }
+  function renderAudit(events) {
+    var sig = JSON.stringify(events.map(function (e) { return [e.t, e.type]; }));
+    if (sig === auditSig) return;
+    auditSig = sig;
+    var html = events.length ? '' : '<div class="empty" style="color:var(--muted)">No security events yet.</div>';
+    events.forEach(function (e) {
+      var tm = new Date(e.t || 0).toTimeString().slice(0, 8);
+      html += '<div class="audit-row"><span class="audit-time">' + esc(tm) + '</span><span class="audit-type">' + esc(e.type) + '</span><span class="audit-detail">' + esc(auditDetail(e)) + '</span></div>';
+    });
+    $('audit').innerHTML = html;
+  }
+  async function refreshAudit(force) {
+    if (!force && Date.now() - lastAuditAt < 4000) return;
+    lastAuditAt = Date.now();
+    try {
+      var a = await api('/api/admin/audit?limit=30');
+      renderAudit(a.events || []);
+    } catch (e) { /* the next tick retries */ }
+  }
+
   // ---- refresh loop -----------------------------------------------------------
 
   async function refresh() {
@@ -310,6 +354,7 @@
       renderPassword(j);
       renderPending(j);
       renderDevices(j);
+      refreshAudit(false);
     } catch (e) {
       $('host').textContent = 'Cannot reach the bridge: ' + e.message;
     }

@@ -295,18 +295,22 @@ class ApiClient {
     throw ApiException(message.isNotEmpty ? message : 'Could not reach the PC (${res.statusCode})', res.statusCode, res.code);
   }
 
-  /// Ask the PC for access using the remote-control password set on the PC.
+  /// Ask the PC for access using the remote-control password set on the PC
+  /// or, when [pairCode] is given (scanned from the PC's pairing QR code),
+  /// the one-time pairing code instead of the password.
   /// The PC user approves or denies the request in the admin page.
   static Future<AccessRequestInfo> requestAccess({
     required String baseUrl,
-    required String password,
+    String password = '',
+    String? pairCode,
     required String deviceName,
     required String platform,
     required String clientId,
   }) async {
     final url = '${normalizeBaseUrl(baseUrl)}/api/auth/request';
+    final pair = pairCode?.trim() ?? '';
     final res = await _publicPost(url, {
-      'password': password,
+      if (pair.isNotEmpty) 'pairCode': pair else 'password': password,
       'deviceName': deviceName,
       'platform': platform,
       'clientId': clientId,
@@ -324,6 +328,7 @@ class ApiClient {
         'No remote-control password is set on the PC yet. On the PC open http://127.0.0.1:8787/admin '
             '(or run: node bridge/bridge.mjs --set-password).',
       'bad_password' => 'Wrong password',
+      'bad_pair_code' => 'The pairing code is wrong or expired. Show a fresh QR code on the PC.',
       'too_many_attempts' => 'Too many wrong attempts. Try again in a few minutes.',
       _ => _errorMessage(res.json).isNotEmpty ? _errorMessage(res.json) : 'Could not request access (${res.statusCode})',
     };
@@ -342,6 +347,14 @@ class ApiClient {
       throw ApiException('Bridge error ${res.statusCode}', res.statusCode, res.code);
     }
     return AccessPollResult.fromJson(res.json);
+  }
+
+  /// `POST /api/auth/disconnect` — tell the PC this device is going offline
+  /// (plain "Disconnect": the device stays remembered). The PC stops showing
+  /// the "Remote control active" overlay right away. Best-effort: older
+  /// gateways answer 404.
+  Future<void> disconnectSelf() async {
+    await _post('/api/auth/disconnect', body: const <String, dynamic>{});
   }
 
   /// `POST /api/auth/revoke-self` — revoke this device on the PC

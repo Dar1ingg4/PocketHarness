@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build and publish (e.g. v2.0.0). Empty = the pushed tag.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  gateway:
+    name: Gateway tests (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run node --test
+        run: node --test bridge/test/*.test.mjs
+
+  release:
+    name: Flutter checks, APK, GitHub Release
+    needs: gateway
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Build release APK
+        run: flutter build apk --release
+      - name: Name the APK after the tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "PocketHarness-${TAG}.apk"
+          sha256sum "PocketHarness-${TAG}.apk" > "PocketHarness-${TAG}.apk.sha256"
+          ls -lh "PocketHarness-${TAG}.apk"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: PocketHarness ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            PocketHarness-*.apk
+            PocketHarness-*.apk.sha256

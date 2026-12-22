@@ -7,13 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../app_settings.dart';
 import '../device_identity.dart';
+import '../discovery.dart';
 import '../models.dart';
+import '../qr_payload.dart';
 import '../saved_hosts.dart';
 import '../theme.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/update_dialog.dart';
 import 'access_pending_screen.dart';
 import 'home_screen.dart';
+import 'qr_scan_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({
@@ -55,6 +58,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String? _error;
   String? _notice;
   List<SavedHost> _hosts = [];
+
+  /// Payload of the pairing QR code (address + optional one-time code). The
+  /// code replaces the remote-control password for a single access request.
+  PairPayload? _pair;
+
+  /// LAN discovery ("Find hosts on Wi-Fi").
+  bool _discovering = false;
+  List<DiscoveredHost> _found = const [];
 
   @override
   void initState() {
@@ -133,7 +144,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
         _busy = false;
         _needsPassword = true;
       });
-      _passwordFocus.requestFocus();
+      // A QR pairing code replaces the password: go straight to the request.
+      if (_pair?.hasCode ?? false) {
+        await _requestAccess();
+      } else {
+        _passwordFocus.requestFocus();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -192,7 +208,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
     if (url.isEmpty) return;
     final pw = _passwordCtrl.text;
     final name = _nameCtrl.text.trim().isEmpty ? 'Android phone' : _nameCtrl.text.trim();
-    if (pw.isEmpty) {
+    final pairCode = _pair?.hasCode == true ? _pair!.code : null;
+    if (pairCode == null && pw.isEmpty) {
       setState(() => _error = 'Enter the remote-control password');
       return;
     }
@@ -206,13 +223,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
       final req = await ApiClient.requestAccess(
         baseUrl: url,
         password: pw,
+        pairCode: pairCode,
         deviceName: name,
         platform: Platform.isAndroid ? 'android' : Platform.operatingSystem,
         clientId: clientId,
       );
       await widget.prefs.setString('device_name', name);
       if (!mounted) return;
-      setState(() => _busy = false);
+      setState(() {
+        _busy = false;
+        // The pairing code is single-use: it was consumed by the PC.
+        if (pairCode != null) _pair = null;
+      });
       final result = await Navigator.of(context).push<String>(
         MaterialPageRoute(
           builder: (_) => AccessPendingScreen(
@@ -227,11 +249,84 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (result != null && result.isNotEmpty) setState(() => _error = result);
     } catch (e) {
       if (!mounted) return;
+      final expired = e is ApiException && e.code == 'bad_pair_code';
       setState(() {
         _busy = false;
+        // Wrong/expired QR code: drop it so the password field appears.
+        if (expired) _pair = null;
         _error = e.toString();
       });
     }
+  }
+
+  // ---- QR pairing + LAN discovery -------------------------------------------
+
+  Future<void> _scanQr() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    final res = await Navigator.of(context).push<PairPayload>(
+      MaterialPageRoute(builder: (_) => const QrScanScreen()),
+    );
+    if (res == null || !mounted) return;
+    setState(() {
+      _urlCtrl.text = res.address;
+      _pair = res;
+      _needsPassword = false;
+      _error = null;
+      _notice = null;
+      _found = const [];
+    });
+    await _connect();
+  }
+
+  Future<void> _findHosts() async {
+    if (_busy || _discovering) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _discovering = true;
+      _found = const [];
+      _error = null;
+    });
+    final hosts = await discoverPocketHarnessHosts();
+    if (!mounted) return;
+    setState(() {
+      _discovering = false;
+      _found = hosts;
+    });
+    if (hosts.isEmpty) {
+      setState(() => _notice =
+          'No PocketHarness PCs found on this Wi-Fi. Check that the phone and the PC are on the same network and the gateway is running.');
+    }
+  }
+
+  void _connectFound(DiscoveredHost h) {
+    setState(() {
+      _urlCtrl.text = prettyBridgeAddress(h.appAddress);
+      _pair = null;
+      _needsPassword = false;
+      _error = null;
+      _notice = null;
+      _found = const [];
+    });
+    _connect();
+  }
+
+  Future<void> _saveFound(DiscoveredHost h) async {
+    final list = await HostStore.add(
+      widget.prefs,
+      SavedHost(name: h.name, address: prettyBridgeAddress(h.appAddress)),
+    );
+    if (!mounted) return;
+    setState(() => _hosts = list);
+    _toast('Saved “${h.name.isNotEmpty ? h.name : h.address}” to Quick connect');
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    final m = ScaffoldMessenger.maybeOf(context);
+    if (m == null) return;
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(content: Text(text)));
   }
 
   // ---- Quick connect hosts --------------------------------------------------
@@ -265,6 +360,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() {
       _error = null;
       _needsPassword = false;
+      _pair = null;
+      _found = const [];
     });
     _connect();
   }
@@ -322,11 +419,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     enableSuggestions: false,
                     textInputAction: TextInputAction.next,
                     onChanged: (_) {
-                      if (_needsPassword || _error != null || _notice != null) {
+                      if (_needsPassword || _error != null || _notice != null || _pair != null) {
                         setState(() {
                           _needsPassword = false;
                           _error = null;
                           _notice = null;
+                          _pair = null;
                         });
                       }
                     },
@@ -340,9 +438,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  _buildScanRow(context),
+                  if (_pair != null) _buildPairBanner(),
+                  if (_found.isNotEmpty) _buildFoundHosts(),
+                  const SizedBox(height: 6),
                   _buildQuickConnect(context),
                   const SizedBox(height: 14),
-                  if (_needsPassword) ...[
+                  if (_needsPassword && !(_pair?.hasCode ?? false)) ...[
                     Container(
                       padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
@@ -486,13 +588,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         ),
                         SizedBox(height: 6),
                         Text(
-                          '1. Enter the PC address and tap Connect.\n'
+                          '1. Enter the PC address and tap Connect — or tap Scan QR code and scan the pairing QR shown on the PC (http://127.0.0.1:8787/pair). The QR carries a one-time code that works instead of the password.\n'
                           '2. If the PC remembers this device, you are in — no password needed.\n'
                           '3. Otherwise enter the remote-control password (set on the PC: '
                           'node bridge/bridge.mjs --set-password).\n'
                           '4. On the PC open http://127.0.0.1:8787/admin, choose permissions and press Approve. '
                           'With “Remember this device” ticked the phone connects without a password next time.\n'
-                          '5. For access outside home Wi-Fi install Tailscale on the PC and phone (free).',
+                          '5. Find hosts on Wi-Fi discovers PocketHarness PCs in your local network. For access outside home Wi-Fi install Tailscale on the PC and phone (free).',
                           style: TextStyle(fontSize: 12.5, height: 1.5, color: BColor.muted),
                         ),
                       ],
@@ -502,6 +604,145 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScanRow(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const Key('connect-scan-qr'),
+              onPressed: _busy ? null : _scanQr,
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+              label: const Text('Scan QR code'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const Key('connect-find-hosts'),
+              onPressed: _busy || _discovering ? null : _findHosts,
+              icon: _discovering
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: BColor.dim),
+                    )
+                  : const Icon(Icons.wifi_find_rounded, size: 18),
+              label: Text(_discovering ? 'Searching…' : 'Find hosts on Wi-Fi'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPairBanner() {
+    final pair = _pair!;
+    final text = pair.hasCode
+        ? 'Pairing code ${pair.code} from the QR will be used instead of the password'
+        : 'Address from the QR code${pair.name.isNotEmpty ? ' (${pair.name})' : ''}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(11, 6, 4, 6),
+        decoration: BoxDecoration(
+          color: BColor.green.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: BColor.green.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.qr_code_2_rounded, size: 16, color: BColor.green),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Forget the QR code',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              icon: const Icon(Icons.close_rounded, size: 16, color: BColor.muted),
+              onPressed: _busy ? null : () => setState(() => _pair = null),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFoundHosts() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        decoration: BoxDecoration(
+          color: BColor.panel,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: BColor.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 9, 8, 4),
+              child: Row(
+                children: [
+                  const Icon(Icons.wifi_rounded, size: 15, color: BColor.green),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Found on this network (${_found.length})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BColor.dim),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    icon: const Icon(Icons.close_rounded, size: 16, color: BColor.muted),
+                    onPressed: () => setState(() => _found = const []),
+                  ),
+                ],
+              ),
+            ),
+            for (final h in _found)
+              ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                leading: const Icon(Icons.dns_outlined, size: 20, color: BColor.dim),
+                title: Text(h.label, style: const TextStyle(fontSize: 14, color: BColor.text)),
+                subtitle: Text(
+                  h.detail,
+                  style: const TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
+                ),
+                trailing: IconButton(
+                  tooltip: 'Save to Quick connect',
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 20, color: BColor.dim),
+                  onPressed: _busy ? null : () => _saveFound(h),
+                ),
+                onTap: _busy ? null : () => _connectFound(h),
+              ),
+          ],
         ),
       ),
     );

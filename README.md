@@ -18,7 +18,9 @@ cloud, no accounts, no telemetry.
 ```
 Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, no deps)  ──▶  Harness adapter
    LAN / Tailscale                     access control, API, remote-control        ├─ bionic  (LM Studio Bionic)
-                                       indicator, admin page                      ├─ openai  (any /v1/chat/completions)
+                                       indicator, admin page, pairing QR          ├─ claude  (Claude Code CLI)
+                                                                                  ├─ codex   (OpenAI Codex CLI)
+                                                                                  ├─ openai  (any /v1/chat/completions)
                                                                                   └─ cli     (any command-line agent)
 ```
 
@@ -49,6 +51,10 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   paging for huge sessions, images shown inline (loaded from the gateway with
   the device token) and file chips.
 - Any existing session can be opened.
+- **Phone-friendly transcript UX:** the composer keeps a **draft per session**
+  (survives switching chats and app restarts), a **N new messages / Jump to
+  latest** pill appears when you scroll up while the agent keeps writing, and a
+  **long press** on a user bubble or an assistant answer copies its text.
 
 **Control** (depends on the harness adapter, see [Harnesses](#harnesses))
 
@@ -112,6 +118,15 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   PC whether it remembers this device.
 - **Remembered device** → it just signs in: no password, no approval on the PC.
   The phone sends its client id and its own device key, the PC verifies them.
+- **QR pairing:** on the PC open `http://127.0.0.1:8787/pair` — it shows a QR
+  code with the address and a **one-time pairing code** (valid 5 minutes,
+  single use; *New code* refreshes it). On the phone tap **Scan QR code**: the
+  address and code are filled in, and the code is sent instead of the password.
+  The QR never contains the password or the master key.
+- **Find hosts on Wi-Fi:** the phone broadcasts a small UDP probe on the gateway
+  port and lists the PocketHarness PCs that answer (name, address, harness,
+  version) — tap one to connect or **+** to save it to Quick connect. Disable
+  with `--no-discovery` (or `"discovery": false` in `config.json`).
 - **New device** → the app shows the remote-control password field (the
   password is set on the PC). Enter it with a device name → a pending request
   appears on the PC.
@@ -146,6 +161,27 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   released and the phone can sign in silently again); an unanswered question
   times out after 60 seconds and also keeps it remembered. A session device
   (not remembered) is revoked right away and no question is shown.
+
+**Security (2.0)**
+
+- **Security audit log:** logins, password and pairing-code failures, access
+  requests, approvals, revocations, Stop/keep decisions and master-key
+  rotations are appended to `~/.pocketharness/audit.jsonl` (never a secret).
+  Read the last 30 events on the admin page (**Security log**) or run
+  `node bridge/bridge.mjs --list-audit [n]`.
+- **Rate limits:** 8 wrong passwords in 10 minutes or 10 wrong pairing codes
+  lock the endpoint for 5 minutes; 120 failed sign-ins per IP in 5 minutes are
+  blocked (`429 too_many_attempts`).
+- **Master key rotation:** `node bridge/bridge.mjs --rotate-master-key` replaces
+  the root key (takes effect after a gateway restart); every remembered device
+  must be approved again.
+- **Optional HTTPS:** `--tls-cert cert.pem --tls-key key.pem` makes the gateway
+  serve HTTPS; use a certificate the phone trusts (for example a Tailscale or
+  Let's Encrypt certificate) and enter `https://host:port`.
+- **Hardening headers** on every response: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`
+  and a Content-Security-Policy on the local pages.
+
 - **After Stop the app stays quiet:** once the PC stops remote control, the
   app makes no requests to the PC at all — no polling, no silent sign-in, no
   SSE reconnect — and shows *Disconnected on the PC* with a **Reconnect**
@@ -182,6 +218,11 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - **Connect**: if the PC remembers this phone, one tap signs in without a
   password; otherwise the remote-control password field appears and the
   request goes to the PC for approval.
+- **Scan QR code**: scans the pairing QR from the PC (`/pair`) and connects
+  with the one-time code instead of the password.
+- **Find hosts on Wi-Fi**: discovers PocketHarness gateways in the local
+  network; tap a found PC to connect or **+** to save it to Quick connect. See
+  the short [connection guide](docs/GUIDE.md) / [на русском](docs/GUIDE.ru.md).
 - **Quick connect**: saved hosts as chips, plus **+ Add host** (IP/host, port,
   optional name). Tapping a saved host connects right away. A left-edge swipe
   (or the ☰ button) opens the hosts drawer, and the Home screen has the same
@@ -209,11 +250,13 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 **Harness adapters**
 
 The gateway is harness-agnostic; the harness-specific part lives in an adapter.
-Three adapters ship in the box:
+Five adapters ship in the box:
 
 | Adapter | What it talks to | Capabilities |
 | --- | --- | --- |
 | `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands` |
+| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): reasoning, text, tool calls, model choice, conversation resume | `view, send, interrupt, models, newChat` |
+| `codex` | OpenAI Codex CLI (`codex exec --json`): reasoning, messages, shell commands, file changes, conversation resume | `view, send, interrupt, newChat` |
 | `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
 | `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat` |
 
@@ -261,13 +304,22 @@ Options:
 ```
 --port <n>             Port to listen on (default 8787, env BRIDGE_PORT)
 --host <addr>          Fixed single bind (default: 127.0.0.1 + managed Tailscale and Wi-Fi listeners), env BRIDGE_HOST
---harness <id>         Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
+--harness <id>         Harness adapter: bionic | claude | codex | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
 --list-harnesses       Print the available harness adapters and exit
 --set-password [pw]    Set the remote-control password (asked on stdin when omitted)
 --clear-password       Remove the remote-control password
 --list-devices         Print approved remote devices and exit
 --revoke-device <id>   Revoke a remote device and exit
+--list-audit [n]       Print the last n security audit events (default 20) and exit
+--rotate-master-key    Replace the master key (every remembered device must be approved again; restart the gateway)
+--no-discovery         Do not answer LAN host-discovery probes (UDP <port>)
+--tls-cert <file>      Serve HTTPS with this certificate (PEM; use with --tls-key)
+--tls-key <file>       Private key (PEM) for --tls-cert
 ```
+
+Open `http://127.0.0.1:8787/pair` for the pairing QR code and one-time code,
+and `http://127.0.0.1:8787/connections` for the Tailscale / Wi-Fi switches and
+live addresses.
 
 ### 2. Choose a harness
 
@@ -309,6 +361,43 @@ node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:11434/v1 
 </details>
 
 <details>
+<summary><b>Claude Code CLI</b> (<code>--harness claude</code>)</summary>
+
+Runs `claude -p --output-format stream-json --verbose` for every prompt and
+parses its NDJSON stream: reasoning, answers, tool calls with results, model
+choice (`sonnet`, `opus`, `haiku`), and conversation resume (`--resume`).
+
+```sh
+node bridge/bridge.mjs --harness claude --claude-cwd D:\repo
+node bridge/bridge.mjs --harness claude --claude-model sonnet --claude-permission-mode plan
+```
+
+- Options: `--claude-command <cmd>` (default `claude`), `--claude-cwd <dir>`,
+  `--claude-model <name>`, `--claude-permission-mode default|acceptEdits|plan|bypassPermissions`
+  (default `acceptEdits`), `--claude-timeout <sec>`.
+- The CLI must be installed and logged in on the PC; chats are stored in
+  `~/.pocketharness/adapters/claude.json`.
+</details>
+
+<details>
+<summary><b>OpenAI Codex CLI</b> (<code>--harness codex</code>)</summary>
+
+Runs `codex exec --json` (and `codex exec resume <thread-id>`) and parses the
+JSON event stream: reasoning, messages, shell commands with output, file
+changes. The thread id is kept so follow-up prompts continue the conversation.
+
+```sh
+node bridge/bridge.mjs --harness codex --codex-cwd D:\repo
+node bridge/bridge.mjs --harness codex --codex-model gpt-5-codex
+```
+
+- Options: `--codex-command <cmd>` (default `codex`), `--codex-cwd <dir>`,
+  `--codex-model <name>`, `--codex-timeout <sec>`.
+- The CLI must be installed and logged in on the PC; chats are stored in
+  `~/.pocketharness/adapters/codex.json`.
+</details>
+
+<details>
 <summary><b>Generic CLI command</b> (<code>--harness cli</code>)</summary>
 
 Runs a command for every prompt: the prompt is written to **stdin** (and passed
@@ -335,11 +424,15 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   [Releases](https://github.com/Dar1ingg4/PocketHarness/releases). After the
   first install the app keeps itself up to date: it checks for new releases
   and installs the APK in-app (see *In-app updates* above).
-- On the connect screen enter `IP:port` of the PC, for example
-  `100.64.0.10:8787` (Tailscale) or `192.168.1.50:8787` (home Wi-Fi).
-  Save it with **+ Add host** to reconnect with one tap later.
+- Easiest: on the PC open `http://127.0.0.1:8787/pair` and tap **Scan QR
+  code** on the phone — the address and the one-time pairing code are filled in
+  automatically. Or tap **Find hosts on Wi-Fi** to pick the PC from the list.
+- Or type `IP:port` of the PC, for example `100.64.0.10:8787` (Tailscale) or
+  `192.168.1.50:8787` (home Wi-Fi). Save it with **+ Add host** to reconnect
+  with one tap later.
 - Tap **Connect**: a remembered device signs in at once; a new device asks for
-  the remote-control password and waits for approval on the PC.
+  the remote-control password (or uses the code from the QR) and waits for
+  approval on the PC.
 
 ### 4. Remote access (recommended for phones)
 
@@ -365,7 +458,9 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
    press **Approve**. The phone connects automatically and gets its own device
    key derived from the PC's master key — the next time it signs in without a
    password. **Disconnect** on the phone asks whether to keep that trust or
-   revoke the device.
+   revoke the device; a plain *Disconnect* also tells the PC right away, so the
+   *Remote control* overlay disappears within a moment while the device stays
+   remembered.
 
 In the same admin page you can change a device's permissions or **Revoke** it;
 CLI equivalents:
@@ -463,6 +558,7 @@ other `/api/*` route; `403 insufficient_scope` without `view`.
 | `POST /api/auth/request` `{password, deviceName, platform, clientId}` | Public: create an access request (401 `bad_password`, 409 `password_not_set`, 429 `too_many_attempts`) |
 | `POST /api/auth/poll` `{requestId, pollToken}` | Public: poll a request; after approval returns the device `token` |
 | `GET /api/auth/me` | Who am I: `{deviceId, isMaster: false, scopes, name, platform, remembered, expiresAt}` |
+| `POST /api/auth/disconnect` | Phone went offline (plain *Disconnect*): the PC stops showing it as active at once and ends its SSE streams quietly; a remembered device stays remembered, a session-only device is removed |
 | `POST /api/auth/revoke-self` | Revoke this device ("Disconnect & revoke access" on the phone); its key stops working at once |
 | `GET /admin` (and `/`) | Local admin page (loopback only) |
 | `GET /api/admin/overview` | Password state, pending requests, devices |
@@ -509,7 +605,33 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 - The only public endpoints are `/api/auth/info`, `/api/auth/login`,
   `/api/auth/request` and `/api/auth/poll`. Passwords are checked against a
   scrypt hash; 8 failures in 10 minutes lock the endpoint for 5 minutes
-  (`429 too_many_attempts`).
+  (`429 too_many_attempts`). Silent sign-in attempts are limited separately
+  (120 failures per IP in 5 minutes), so a stolen token cannot be brute-forced.
+- **Pairing QR codes** (`/pair`, shown on loopback only) contain the address
+  and a random one-time code (unambiguous alphabet, 8 characters, 5 minutes,
+  single use). The code only authorises *creating an access request* — the PC
+  owner still approves it and picks permissions; 10 wrong codes in 5 minutes
+  block the endpoint. The QR never contains the password, a device key or the
+  master key.
+- **LAN discovery** answers a UDP probe on the gateway port with hostname,
+  harness id, version and local addresses only — the same data the phone gets
+  from `/api/auth/info`. Turn it off with `--no-discovery` or
+  `"discovery": false` in `config.json`.
+- **Audit log:** security events (login approved/rate-limited, password and
+  pairing-code rejections, access request created/approved/denied, device
+  revoked, overlay Stop / Revoke access decisions, master-key rotation) are
+  written to `~/.pocketharness/audit.jsonl`; secrets never are. The admin page
+  shows the latest events under **Security log**; `--list-audit [n]` prints
+  them on the console.
+- **Master key rotation:** `node bridge/bridge.mjs --rotate-master-key` writes a
+  new root key to `config.json`; after a gateway restart every remembered
+  device key stops working and those devices must request access again.
+- **TLS:** `--tls-cert/--tls-key` switches every listener to HTTPS (TLS 1.2+).
+  Use a certificate the phone trusts; the app accepts `https://host:port`
+  anywhere an address is entered (the QR carries `tls=1`).
+- **Response hardening:** `X-Content-Type-Options: nosniff`, `X-Frame-Options:
+  DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` on API responses
+  and a CSP with `frame-ancestors 'none'` on the local pages.
 - Scopes are checked on every route; missing scope → `403 insufficient_scope`.
   A device can always revoke itself (`/api/auth/revoke-self`).
 - Pending requests expire after 5 minutes; session devices after 24 hours or a
@@ -531,9 +653,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   with that attachment is sent.
 - The gateway is not meant for the public internet: use home Wi-Fi or
   Tailscale. Do not port-forward 8787 on your router.
-- The gateway speaks plain HTTP. Over Tailscale traffic is encrypted by the
-  tunnel; on untrusted Wi-Fi put a reverse proxy with TLS in front or use
-  Tailscale.
+- Without `--tls-cert/--tls-key` the gateway speaks plain HTTP. Over Tailscale
+  traffic is encrypted by the tunnel; on untrusted Wi-Fi use TLS (the gateway's
+  own `--tls-cert/--tls-key` or a reverse proxy) or Tailscale. A self-signed
+  certificate is rejected by Android unless you install its CA on the phone.
 - In-app updates come from the GitHub Releases feed over HTTPS and are handed
   to Android's package installer, which refuses an APK signed with a different
   key — an update installs only over a build signed with the same key.
@@ -587,7 +710,9 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   from the remembered devices for good, **✕** keeps it remembered and releases
   the hold; an unanswered question times out after 60 seconds and keeps the
   device remembered too. Session devices (not remembered) are revoked at once
-  with no question. After Stop the app sends no requests to the PC and waits
+  with no question. A plain **Disconnect** on the phone (or losing its last
+  SSE stream) clears the active device at once, so the overlay disappears
+  promptly; the device stays remembered. After Stop the app sends no requests to the PC and waits
   for **Reconnect** (or for the *Auto-reconnect after Stop on the PC* setting);
   a cold start then shows the connect screen with a notice instead of signing
   in silently. The Stop square in the app's composer is different: it
@@ -605,6 +730,19 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   reasoning-effort parameter are not sent.
 - **CLI adapter:** one process per prompt; conversation memory depends on the
   command you run. No approvals or model list.
+- **Claude / Codex adapters:** one CLI process per prompt (queued one after
+  another while a turn is running; Stop kills the process tree). Conversation
+  state is resumed through the CLI's session id (`--resume` / `codex exec
+  resume`). Claude offers the three model aliases `sonnet`, `opus`, `haiku`;
+  Codex uses the CLI default model unless `--codex-model` is set. No projects,
+  approvals cards or attachments; chats live in
+  `~/.pocketharness/adapters/<id>.json`. Both CLIs run with the permissions of
+  the PC user — `--claude-permission-mode acceptEdits` (default) lets Claude
+  edit files in the working directory.
+- **LAN discovery** needs UDP on the same port number as HTTP and works within
+  one broadcast domain; routers or phones that block broadcast may hide the
+  PC — type the address instead. One-time pairing codes are single-use; the
+  `/pair` page refreshes them automatically when they expire.
 - **In-app updates** are Android-only and follow the release GitHub marks as
   *Latest* that carries an `.apk` asset; a release without an APK shows a note
   to download it manually. Pre-releases are not offered.
@@ -623,8 +761,11 @@ bridge/
   adapters/
     index.mjs             adapter registry + contract; --list-harnesses
     bionic.mjs            LM Studio Bionic (SQLite read-only + CDP control)
+    claude.mjs            Claude Code CLI adapter (stream-json, resume, model aliases)
+    codex.mjs             OpenAI Codex CLI adapter (codex exec --json, resume)
     openai.mjs            OpenAI-compatible /v1/chat/completions adapter
     cli.mjs               generic command-line adapter
+    agentcli.mjs          shared runner for CLI harnesses (process per prompt, JSONL events, blocks, interrupt)
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
   auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
@@ -635,9 +776,13 @@ bridge/
   net.mjs                 PC listeners: interface detection, Windows firewall probe (netsh/PowerShell), status conditions, listener manager
   connections.html        Connections window: Tailscale / Wi-Fi switches, live IP:port, numbered conditions (✓/✗)
   connections.cmd         Windows launcher: opens the Connections window as a small Edge app window
-  admin.html              local admin page http://127.0.0.1:8787/admin
+  pair.html               pairing page http://127.0.0.1:8787/pair: QR code, one-time code, addresses (loopback only)
+  qr.mjs                  pairing URI, QR module matrix and SVG (vendored MIT qrcode-generator, vendor/)
+  discovery.mjs           UDP LAN discovery responder (probe → hostname/addresses/harness)
+  audit.mjs               JSONL security audit log (~/.pocketharness/audit.jsonl, ring buffer, formatting)
+  admin.html              local admin page http://127.0.0.1:8787/admin (devices, requests, security log)
   start-bridge.cmd        Windows launcher
-  test/                   node --test suites + mock OpenAI / CLI harnesses (net.test.mjs: listeners, netsh rules, conditions)
+  test/                   node --test suites + mock OpenAI / CLI / Claude / Codex harnesses (net.test.mjs: listeners, netsh rules, conditions)
 scripts/
   start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
 lib/
@@ -647,6 +792,9 @@ lib/
   transcript.dart         transcript items: user/text blocks, collapsible work groups (counts, durations)
   device_identity.dart    persistent clientId + per-host device keys (passwordless login)
   saved_hosts.dart        quick-connect hosts (SharedPreferences)
+  qr_payload.dart         pairing QR parsing (pocketharness://pair?…, http(s) links, host:port)
+  discovery.dart          LAN discovery: UDP probe, answer parsing, broadcast targets
+  drafts.dart             per-session composer drafts (SharedPreferences)
   control_text.dart       reasoning/model labels and error texts
   slash_commands.dart     "/" command parsing, filtering and send planning
   platform_native.dart    Android platform channel: speech diagnosis (mic permission, AppOps, recognizer), settings shortcuts
@@ -654,11 +802,13 @@ lib/
   widgets/attachments_sheet.dart  Attach files sheet: user storage (upload/list/delete) + host storage (folder browser)
   widgets/limits_sheet.dart       Billing-style sheet: plan and weekly / 5-hour usage limits
   theme.dart              palette
-  screens/                connect / access_pending / home (sidebar) / session (transcript + composer)
+  screens/                connect / qr_scan (camera QR scanner) / access_pending / home (sidebar) / session (transcript + composer)
   widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets,
                           voice problem dialog (fix for error_permission), brand_logo.dart (emblem + wide lockup)
-test/                     Flutter widget tests (auth flow, update service, features, slash commands, storage, limits,
-                          Stop auto-reconnect, branding)
+test/                     Flutter widget tests (auth flow, QR/discovery, drafts, session UX, update service, features,
+                          slash commands, storage, limits, Stop auto-reconnect, branding)
+docs/GUIDE.md, GUIDE.ru.md  short "connect any harness in 3 steps" guide (EN / RU)
+CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  release notes, contributor guide, security policy, CI + release workflow
 assets/branding/          logo.png (app emblem), logo_wide.png (README banner), logo_wide_blend.png (in-app wide lockup),
                           logo.svg (monochrome vector trace of the emblem)
 android/, pubspec.yaml    Flutter Android project (adaptive launcher icon: mipmap-anydpi-v26/ic_launcher.xml)
@@ -710,7 +860,9 @@ flutter build apk --release --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/la
 ```
 
 CI runs the gateway tests and `flutter analyze` / `flutter test` on every push
-(`.github/workflows/ci.yml`).
+(`.github/workflows/ci.yml`). Pushing a `v*` tag runs the same checks and
+publishes a GitHub Release with the built APK (`release.yml`); the release
+workflow can also be started by hand from the Actions tab.
 
 ## License
 

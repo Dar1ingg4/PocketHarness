@@ -378,6 +378,7 @@ export function buildNetStatus({
  */
 export function createNetManager({
   port, handler, enabled = {}, detect = detectInterfaces, log = () => {}, intervalMs = 4000, loopback = true,
+  createServer = (h) => http.createServer(h), scheme = 'http',
 }) {
   const stateEnabled = { tailscale: enabled.tailscale !== false, wifi: enabled.wifi !== false };
   const servers = { tailscale: null, wifi: null };
@@ -432,7 +433,7 @@ export function createNetManager({
         log(`[net] ${VARIANT_LABELS[v]} listener stopped (${curAddr}:${port})`);
       }
       if (want) {
-        const srv = http.createServer(handler);
+        const srv = createServer(handler);
         srv.__phAddr = want;
         const err = await listenOne(srv, want);
         if (stopped) { await closeServer(srv); return; }
@@ -443,7 +444,7 @@ export function createNetManager({
         } else {
           servers[v] = srv;
           runtime[v] = { address: want, bound: true, error: null };
-          log(`[net] ${VARIANT_LABELS[v]} listener on http://${want}:${port}`);
+          log(`[net] ${VARIANT_LABELS[v]} listener on ${scheme}://${want}:${port}`);
         }
       } else {
         runtime[v] = { address: iface ? iface.address : null, bound: false, error: null };
@@ -459,14 +460,14 @@ export function createNetManager({
   async function start() {
     stopped = false;
     if (loopback) {
-      const srv = http.createServer(handler);
+      const srv = createServer(handler);
       const err = await listenOne(srv, '127.0.0.1');
       if (err) {
         log(`[net] cannot listen on 127.0.0.1:${port}: ${err.message}`);
         return false;
       }
       loopbackServer = srv;
-      log(`[net] Local listener on http://127.0.0.1:${port}`);
+      log(`[net] Local listener on ${scheme}://127.0.0.1:${port}`);
     }
     await tick();
     timer = setInterval(() => { tick(); }, Math.max(500, intervalMs));

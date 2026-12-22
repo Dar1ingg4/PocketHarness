@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { PAIR_CODE_ALPHABET, formatPairCode } from './qr.mjs';
 
 export const ALL_SCOPES = Object.freeze(['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
 export const SCOPE_INFO = Object.freeze({
@@ -32,9 +33,15 @@ export const SCOPE_INFO = Object.freeze({
 
 export const REQUEST_TTL_MS = 5 * 60 * 1000;
 export const SESSION_DEVICE_TTL_MS = 24 * 60 * 60 * 1000;
+export const PAIR_CODE_TTL_MS = 5 * 60 * 1000;
 const FAIL_WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILS = 8;
 const BLOCK_MS = 5 * 60 * 1000;
+// Silent device-key logins (/api/auth/login): plenty for the app (it retries
+// once per 2 s while the auto-reconnect setting is on), hostile to floods.
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const MAX_LOGIN_FAILS = 120;
+const MAX_PAIR_FAILS = 10;
 const MIN_PASSWORD_LEN = 6;
 const MAX_PASSWORD_LEN = 200;
 const LAST_SEEN_SAVE_INTERVAL_MS = 60 * 1000;
@@ -84,7 +91,10 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
   const pending = new Map(); // requestId -> request record
   const sessionDevices = []; // remembered=false devices, in memory only
   const kicks = new Map(); // deviceId -> untilMs: a temporary hold after "Stop" in the overlay
-  const fails = new Map(); // ip -> { times: [ms], blockedUntil: ms }
+  const fails = new Map(); // ip -> { times: [ms], blockedUntil: ms } (remote-control password)
+  const pairFails = new Map(); // ip -> { times: [ms], blockedUntil: ms } (pairing codes)
+  const loginFails = new Map(); // ip -> { times: [ms], blockedUntil: ms } (silent device-key login)
+  let pairCode = null; // { code, createdAt, expiresAt } - one active one-time pairing code
   let mtimeMs = null;
   let lastSeenSavedAt = 0;
 
@@ -231,6 +241,83 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       emit(`[auth] too many password attempts from ${key}, blocked for ${Math.round(BLOCK_MS / 1000)}s`);
     }
     return v;
+  }
+
+  // ---- one-time pairing codes (shown as a QR code on the PC) -----------------
+
+  function pairCodeStatus() {
+    if (pairCode && now() > pairCode.expiresAt) pairCode = null;
+    if (!pairCode) return null;
+    return { code: formatPairCode(pairCode.code), expiresAt: pairCode.expiresAt, createdAt: pairCode.createdAt };
+  }
+
+  // Creates a fresh one-time code (the previous one stops working right away).
+  function createPairCode(ttlMs = PAIR_CODE_TTL_MS) {
+    let code = '';
+    for (let i = 0; i < 8; i++) code += PAIR_CODE_ALPHABET[crypto.randomInt(PAIR_CODE_ALPHABET.length)];
+    const t = now();
+    pairCode = { code, createdAt: t, expiresAt: t + Math.max(30 * 1000, Number(ttlMs) || PAIR_CODE_TTL_MS) };
+    return pairCodeStatus();
+  }
+
+  function clearPairCode() {
+    pairCode = null;
+  }
+
+  // Checks a pairing code typed or scanned on the phone. A valid code is
+  // consumed on the spot (single use); wrong guesses are limited per IP.
+  function usePairCode(ip, rawCode) {
+    const t = now();
+    const key = String(ip || 'unknown');
+    const st = pairFails.get(key);
+    if (st && st.blockedUntil > t) {
+      return { ok: false, reason: 'too_many_attempts', retryAfter: Math.ceil((st.blockedUntil - t) / 1000) };
+    }
+    const status = pairCodeStatus();
+    const given = String(rawCode == null ? '' : rawCode).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const want = status ? status.code.replace('-', '') : '';
+    if (!status || given.length !== want.length || !tokenEquals(given, want)) {
+      let rec = pairFails.get(key);
+      if (!rec) { rec = { times: [], blockedUntil: 0 }; pairFails.set(key, rec); }
+      rec.times = rec.times.filter((x) => t - x < FAIL_WINDOW_MS);
+      rec.times.push(t);
+      if (rec.times.length >= MAX_PAIR_FAILS) {
+        rec.blockedUntil = t + BLOCK_MS;
+        emit(`[auth] too many wrong pairing codes from ${key}, blocked for ${Math.round(BLOCK_MS / 1000)}s`);
+      }
+      return { ok: false, reason: 'bad_pair_code' };
+    }
+    pairCode = null; // single use
+    pairFails.delete(key);
+    return { ok: true };
+  }
+
+  // ---- silent login limiter -------------------------------------------------
+
+  function loginAllowed(ip) {
+    const t = now();
+    const st = loginFails.get(String(ip || 'unknown'));
+    if (st && st.blockedUntil > t) return { ok: false, retryAfter: Math.ceil((st.blockedUntil - t) / 1000) };
+    return { ok: true };
+  }
+
+  function noteLoginFailure(ip) {
+    const t = now();
+    const key = String(ip || 'unknown');
+    let st = loginFails.get(key);
+    if (!st) { st = { times: [], blockedUntil: 0 }; loginFails.set(key, st); }
+    st.times = st.times.filter((x) => t - x < LOGIN_WINDOW_MS);
+    st.times.push(t);
+    if (st.times.length >= MAX_LOGIN_FAILS) {
+      st.blockedUntil = t + BLOCK_MS;
+      emit(`[auth] too many silent login attempts from ${key}, blocked for ${Math.round(BLOCK_MS / 1000)}s`);
+      return true;
+    }
+    return false;
+  }
+
+  function noteLoginSuccess(ip) {
+    loginFails.delete(String(ip || 'unknown'));
   }
 
   // ---- pending requests ---------------------------------------------------
@@ -588,5 +675,12 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     isKicked,
     setDeviceScopes,
     overview,
+    createPairCode,
+    pairCodeStatus,
+    clearPairCode,
+    usePairCode,
+    loginAllowed,
+    noteLoginFailure,
+    noteLoginSuccess,
   };
 }

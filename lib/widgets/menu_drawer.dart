@@ -11,13 +11,17 @@ import 'brand_logo.dart';
 
 /// Opens the connect screen with a fresh navigation stack, so switching the
 /// host from a nested chat does not leave stale Home/Session routes behind.
+/// The old [client] is closed for good: its live-events stream and polling
+/// stop, so the PC stops showing this device as active right away.
 void openConnectScreen(BuildContext context, SharedPreferences prefs, ApiClient client, {String? url}) {
   final saved = ConnectionStore.load(prefs);
+  final target = url ?? saved?.baseUrl ?? client.baseUrl;
+  client.close();
   Navigator.of(context).pushAndRemoveUntil(
     MaterialPageRoute(
       builder: (_) => ConnectScreen(
         prefs: prefs,
-        initialUrl: url ?? saved?.baseUrl ?? client.baseUrl,
+        initialUrl: target,
       ),
     ),
     (_) => false,
@@ -74,7 +78,17 @@ Future<void> handleDisconnect(
       return;
     }
     await DeviceIdentityStore.remove(prefs, client.baseUrl);
+  } else {
+    // Plain disconnect: tell the PC right away so the "Remote control active"
+    // overlay disappears promptly. Best-effort — older gateways answer 404,
+    // and the local disconnect must still go through.
+    try {
+      await client.disconnectSelf();
+    } catch (_) {}
   }
+  // Stop SSE + polling before the screen changes, so nothing on this device
+  // can keep the PC thinking it is still in use.
+  client.close();
   await StopHoldStore.clear(prefs, client.baseUrl);
   await ConnectionStore.clear(prefs);
   if (!context.mounted) return;

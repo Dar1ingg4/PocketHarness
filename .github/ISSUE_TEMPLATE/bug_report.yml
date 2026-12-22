@@ -1,0 +1,70 @@
+name: Bug report
+description: Something does not work as expected
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do **not** include your password, device
+        keys, master key or private IPs you do not want to share. For security
+        problems use GitHub Security Advisories instead (see SECURITY.md).
+  - type: input
+    id: app-version
+    attributes:
+      label: PocketHarness app version
+      description: Shown in the left menu next to "Check for updates".
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: input
+    id: gateway-version
+    attributes:
+      label: Gateway version
+      description: The `version` line printed at startup or `GET /api/health`.
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: harness
+    attributes:
+      label: Harness adapter
+      options:
+        - bionic (LM Studio Bionic)
+        - claude (Claude Code CLI)
+        - codex (OpenAI Codex CLI)
+        - openai (OpenAI-compatible API)
+        - cli (generic command)
+        - other / not sure
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Phone / PC
+      placeholder: "Android 14 (Xiaomi) · Windows 11 · Node 22"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the connect screen
+        2. Tap ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Screenshots, error text or gateway console output (remove secrets).
+    validations:
+      required: true

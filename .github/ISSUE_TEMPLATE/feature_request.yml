@@ -1,0 +1,46 @@
+name: Feature request
+description: Suggest an idea, a harness adapter or a UI improvement
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: What are you trying to do and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work? Mock-ups or examples are welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Android app (UI / UX)
+        - Connection / auth / security
+        - Harness adapter
+        - Gateway API
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional — workarounds you tried or other ideas.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I looked through existing issues and pull requests for a duplicate
+          required: true
+        - label: This stays free and local (home Wi-Fi / Tailscale, no cloud account required)
+          required: false

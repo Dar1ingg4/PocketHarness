@@ -21,17 +21,26 @@ const _monoStyle = TextStyle(
 /// bridge: user messages, approval cards, errors, slash commands.
 /// Reasoning, tool calls and sub-session cards live inside [WorkGroupView].
 class BlockView extends StatelessWidget {
-  const BlockView({super.key, required this.block, required this.client, this.onOpenSession});
+  const BlockView({
+    super.key,
+    required this.block,
+    required this.client,
+    this.onOpenSession,
+    this.onCopyText,
+  });
 
   final Map<String, dynamic> block;
   final ApiClient client;
   final void Function(String sessionId)? onOpenSession;
 
+  /// Long-press on a user message copies its text (session screen).
+  final void Function(String text)? onCopyText;
+
   @override
   Widget build(BuildContext context) {
     switch (_str(block['kind'])) {
       case 'user':
-        return UserBlockView(block: block, client: client);
+        return UserBlockView(block: block, client: client, onCopyText: onCopyText);
       case 'elicitation':
         return ElicitationCard(block: block);
       case 'error':
@@ -51,10 +60,11 @@ class BlockView extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class UserBlockView extends StatelessWidget {
-  const UserBlockView({super.key, required this.block, required this.client});
+  const UserBlockView({super.key, required this.block, required this.client, this.onCopyText});
 
   final Map<String, dynamic> block;
   final ApiClient client;
+  final void Function(String text)? onCopyText;
 
   @override
   Widget build(BuildContext context) {
@@ -63,49 +73,56 @@ class UserBlockView extends StatelessWidget {
     final images = _maps(block['images']);
     if (text.isEmpty && chips.isEmpty && images.isEmpty) return const SizedBox.shrink();
     final maxW = MediaQuery.sizeOf(context).width * 0.86;
+    final bubble = Container(
+      decoration: const BoxDecoration(
+        color: BColor.bubble,
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(18),
+          topRight: Radius.circular(18),
+          bottomLeft: Radius.circular(18),
+          bottomRight: Radius.circular(6),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(13, 9, 13, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (chips.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [for (final c in chips) _AttachmentChip(chip: c)],
+              ),
+            ),
+          for (final img in images)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: RemoteImage(
+                url: _str(img['url']),
+                client: client,
+                maxHeight: 230,
+              ),
+            ),
+          if (text.isNotEmpty) AppMarkdown(text),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(48, 8, 12, 4),
       child: Align(
         alignment: Alignment.centerRight,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxW),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: BColor.bubble,
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(18),
-                topRight: Radius.circular(18),
-                bottomLeft: Radius.circular(18),
-                bottomRight: Radius.circular(6),
-              ),
-            ),
-            padding: const EdgeInsets.fromLTRB(13, 9, 13, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (chips.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 7),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [for (final c in chips) _AttachmentChip(chip: c)],
-                    ),
-                  ),
-                for (final img in images)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 7),
-                    child: RemoteImage(
-                      url: _str(img['url']),
-                      client: client,
-                      maxHeight: 230,
-                    ),
-                  ),
-                if (text.isNotEmpty) AppMarkdown(text),
-              ],
-            ),
-          ),
+          child: onCopyText != null && text.isNotEmpty
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onLongPress: () => onCopyText!(text),
+                  child: bubble,
+                )
+              : bubble,
         ),
       ),
     );

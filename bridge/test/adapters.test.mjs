@@ -126,7 +126,7 @@ test('OpenAI-compatible adapter: chat round-trip, models, model switch, interrup
     assert.ok(h.data.harness.capabilities.includes('send'));
     assert.ok(!h.data.harness.capabilities.includes('approvals'));
     assert.equal(h.data.server.reachable, true);
-    assert.deepEqual(h.data.adapters.map((a) => a.id).sort(), ['bionic', 'cli', 'openai']);
+    assert.deepEqual(h.data.adapters.map((a) => a.id).sort(), ['bionic', 'claude', 'cli', 'codex', 'openai']);
 
     const hs = await api(g.base, 'GET', '/api/harness');
     assert.equal(hs.data.id, 'openai');

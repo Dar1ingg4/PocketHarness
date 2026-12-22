@@ -64,17 +64,26 @@ MarkdownStyleSheet appMarkdownStyle(BuildContext context) {
 }
 
 class AppMarkdown extends StatelessWidget {
-  const AppMarkdown(this.data, {super.key});
+  const AppMarkdown(this.data, {super.key, this.onLongPress});
 
   final String data;
+
+  /// Long-press handler (the session screen copies the message text).
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     if (data.trim().isEmpty) return const SizedBox.shrink();
-    return MarkdownBody(
+    final body = MarkdownBody(
       data: data,
       selectable: false,
       styleSheet: appMarkdownStyle(context),
+    );
+    if (onLongPress == null) return body;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: onLongPress,
+      child: body,
     );
   }
 }

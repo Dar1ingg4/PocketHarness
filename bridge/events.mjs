@@ -40,7 +40,7 @@ const MAX_STREAMS_PER_DEVICE = 4;
 const WATCH_DEBOUNCE_MS = 80;
 const SESSIONS_CHANGED_DEBOUNCE_MS = 250;
 
-export function createEventHub({ getAdapter, getAuth, version = '', log = () => {}, touch = null }) {
+export function createEventHub({ getAdapter, getAuth, version = '', log = () => {}, touch = null, onDeviceIdle = null }) {
   const streams = new Map(); // streamId -> stream record
   let closed = false;
   let tickTimeout = null; // one-shot tick (watch-driven / pulse)
@@ -69,12 +69,28 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
     for (const s of streams.values()) write(s, event, data);
   }
 
+  function hasStreamFor(deviceId) {
+    if (!deviceId) return false;
+    for (const s of streams.values()) if (s.deviceId === deviceId) return true;
+    return false;
+  }
+
+  // Called when the last SSE stream of a device is gone: the device is no
+  // longer connected, so it must stop keeping the "remote control" overlay on.
+  function noteDeviceIdle(deviceId) {
+    if (!deviceId || hasStreamFor(deviceId)) return;
+    if (onDeviceIdle) {
+      try { onDeviceIdle(deviceId); } catch {}
+    }
+  }
+
   function endStream(s) {
     if (s.dead) return;
     s.dead = true;
     streams.delete(s.id);
     try { s.res.end(); } catch {}
     if (streams.size === 0) stopLoops();
+    noteDeviceIdle(s.deviceId);
   }
 
   // ---- Ticks ---------------------------------------------------------------
@@ -299,6 +315,7 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
       streams.delete(streamId);
       log(`[events] stream ${streamId} closed (${s.deviceName || s.deviceId}); streams: ${streams.size}`);
       if (streams.size === 0) stopLoops();
+      noteDeviceIdle(s.deviceId);
     };
     req.on('close', cleanup);
     res.on('close', cleanup);
@@ -345,6 +362,20 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
     }
   }
 
+  // The phone tapped "Disconnect" (keeps the device remembered): close its
+  // streams quietly — no device.revoked event — so the app knows this was a
+  // normal goodbye rather than a revocation. Returns how many streams ended.
+  function disconnectDevice(deviceId) {
+    if (!deviceId) return 0;
+    let n = 0;
+    for (const s of [...streams.values()]) {
+      if (s.deviceId !== deviceId) continue;
+      n++;
+      endStream(s);
+    }
+    return n;
+  }
+
   // Called after control actions: refresh the focused sessions + status now,
   // and for adapters without a watcher also announce a session-list change.
   function pulse() {
@@ -369,5 +400,5 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
     streams.clear();
   }
 
-  return { handleStream, handleFocus, revokeDevice, pulse, sessionsChanged, stats, close };
+  return { handleStream, handleFocus, revokeDevice, disconnectDevice, pulse, sessionsChanged, stats, close };
 }

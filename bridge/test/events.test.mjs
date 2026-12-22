@@ -284,7 +284,7 @@ test('Gateway: SSE endpoint auth, focus and live events with the OpenAI-compatib
     const h = await api(g.base, 'GET', '/api/health', { token: g.token });
     assert.equal(h.data.events.protocol, 1);
     assert.equal(h.data.events.heartbeatMs, HEARTBEAT_MS);
-    assert.equal(h.data.version, '1.9.2');
+    assert.equal(h.data.version, '2.0.0');
 
     // Auth is required; wrong methods are rejected.
     const noAuth = await fetch(g.base + '/api/events');
@@ -310,7 +310,7 @@ test('Gateway: SSE endpoint auth, focus and live events with the OpenAI-compatib
     assert.equal(conn.res.status, 200);
     const hello = await waitForEvent(conn, (e) => e.event === 'hello');
     assert.equal(hello.data.protocol, 1);
-    assert.equal(hello.data.version, '1.9.2');
+    assert.equal(hello.data.version, '2.0.0');
     const streamId = hello.data.streamId;
 
     // New chat -> the pulse broadcasts sessions.changed and the new composer status.
@@ -347,6 +347,129 @@ test('Gateway: SSE endpoint auth, focus and live events with the OpenAI-compatib
     assert.equal(conn.isEnded(), true);
   } finally {
     if (conn) conn.close();
+    await stopGateway(g);
+    mock.server.close();
+  }
+});
+
+test('SSE hub: disconnectDevice ends the streams quietly and onDeviceIdle fires once', async () => {
+  const idle = [];
+  const fake = {
+    id: 'fake',
+    capabilities: ['view'],
+    async controlStatus() {
+      return { ok: true, available: true, connected: true, ui: { active: true, composer: { sessionId: 's1', primaryLabel: 'Send' }, pending: null, tabs: [] } };
+    },
+  };
+  const auth = { authenticate: (t) => (t === 'tok' ? { id: 'dev_9', name: 'Phone', scopes: ['view'] } : null) };
+  const hub = createEventHub({
+    getAdapter: () => fake,
+    getAuth: () => auth,
+    version: 'test',
+    onDeviceIdle: (id) => idle.push(id),
+  });
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/api/events') {
+      hub.handleStream(req, res, { id: 'dev_9', name: 'Phone', scopes: ['view'] }, 'tok');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const conn = await openEvents(base, 'tok');
+  try {
+    await waitForEvent(conn, (e) => e.event === 'hello');
+    assert.equal(hub.stats().streams, 1);
+    assert.equal(hub.disconnectDevice('dev_9'), 1);
+    const deadline = Date.now() + 3000;
+    while (!conn.isEnded() && Date.now() < deadline) await sleep(30);
+    assert.equal(conn.isEnded(), true, 'the stream ends on a normal disconnect');
+    assert.ok(!conn.events.some((e) => e.event === 'device.revoked'), 'no revoke event on disconnect');
+    assert.deepEqual(idle, ['dev_9'], 'the device goes idle once its last stream is gone');
+    assert.equal(hub.stats().streams, 0);
+    assert.equal(hub.disconnectDevice('dev_9'), 0, 'nothing left to end');
+    assert.deepEqual(idle, ['dev_9'], 'idle is not reported twice');
+
+    // If the app is killed or loses the network, the closed SSE also makes the
+    // device idle without waiting for the 60 s activity timeout.
+    const conn2 = await openEvents(base, 'tok');
+    await waitForEvent(conn2, (e) => e.event === 'hello');
+    conn2.close();
+    const idleDeadline = Date.now() + 3000;
+    while (idle.length < 2 && Date.now() < idleDeadline) await sleep(30);
+    assert.deepEqual(idle, ['dev_9', 'dev_9'], 'a dropped SSE stream reports the device idle');
+  } finally {
+    conn.close();
+    hub.close();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('Gateway: phone Disconnect ends SSE quietly, keeps a remembered device and drops a session-only one', async () => {
+  const mock = await startMockOpenAi();
+  const g = await startGateway({ harness: 'openai', extraArgs: ['--openai-base', `http://127.0.0.1:${mock.port}/v1`] });
+  const hdr = { 'X-PocketHarness-Admin': '1' };
+  let conn = null;
+  let conn2 = null;
+  try {
+    // Only POST is accepted.
+    assert.equal((await api(g.base, 'GET', '/api/auth/disconnect', { token: g.token })).status, 405);
+    assert.equal((await api(g.base, 'POST', '/api/auth/disconnect', { token: null })).status, 401);
+
+    // Remembered device: open SSE, then tap Disconnect on the phone.
+    conn = await openEvents(g.base, g.token);
+    await waitForEvent(conn, (e) => e.event === 'hello');
+    const off = await api(g.base, 'POST', '/api/auth/disconnect', { token: g.token });
+    assert.equal(off.status, 200);
+    assert.equal(off.data.ok, true);
+    let deadline = Date.now() + 3000;
+    while (!conn.isEnded() && Date.now() < deadline) await sleep(30);
+    assert.equal(conn.isEnded(), true, 'SSE closes on a normal Disconnect');
+    assert.ok(!conn.events.some((e) => e.event === 'device.revoked'), 'Disconnect is not a revocation');
+
+    // Still remembered: the device key keeps working and silent login approves.
+    assert.equal((await api(g.base, 'GET', '/api/auth/me', { token: g.token })).status, 200);
+    const relogin = await api(g.base, 'POST', '/api/auth/login', { token: null, body: { clientId: TEST_CLIENT_ID, token: g.token } });
+    assert.equal(relogin.data.status, 'approved');
+
+    // The security log records the voluntary disconnect.
+    const audit = await api(g.base, 'GET', '/api/admin/audit?limit=20', { token: null, headers: hdr });
+    const disc = audit.data.events.find((e) => e.type === 'device.disconnected');
+    assert.ok(disc, 'disconnect is recorded in the security log');
+    assert.equal(disc.remembered, true);
+
+    // Session-only device: Disconnect removes it for good (the phone forgets its key).
+    const cid = 'f'.repeat(32);
+    let r = await api(g.base, 'POST', '/api/auth/request', {
+      token: null, body: { password: 'secret-1214', deviceName: 'Temporary phone', platform: 'test', clientId: cid },
+    });
+    assert.equal(r.status, 200);
+    const reqData = r.data;
+    r = await api(g.base, 'POST', '/api/admin/approve', { token: null, headers: hdr, body: { id: reqData.requestId, scopes: ['view', 'send'], remember: false } });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.remembered, false);
+    r = await api(g.base, 'POST', '/api/auth/poll', { token: null, body: { requestId: reqData.requestId, pollToken: reqData.pollToken } });
+    assert.equal(r.status, 200);
+    const tempToken = r.data.token;
+    assert.ok(tempToken);
+
+    conn2 = await openEvents(g.base, tempToken);
+    await waitForEvent(conn2, (e) => e.event === 'hello');
+    const off2 = await api(g.base, 'POST', '/api/auth/disconnect', { token: tempToken });
+    assert.equal(off2.status, 200);
+    deadline = Date.now() + 3000;
+    while (!conn2.isEnded() && Date.now() < deadline) await sleep(30);
+    assert.equal(conn2.isEnded(), true, 'session-only SSE closes on Disconnect');
+    assert.equal((await api(g.base, 'GET', '/api/auth/me', { token: tempToken })).status, 401, 'session-only key is dropped');
+    const audit2 = await api(g.base, 'GET', '/api/admin/audit?limit=20', { token: null, headers: hdr });
+    const disc2 = audit2.data.events.find((e) => e.type === 'device.disconnected');
+    assert.ok(disc2, 'second disconnect is recorded');
+    assert.equal(disc2.remembered, false);
+  } finally {
+    if (conn) conn.close();
+    if (conn2) conn2.close();
     await stopGateway(g);
     mock.server.close();
   }

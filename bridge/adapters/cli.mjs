@@ -14,6 +14,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { killProcessTree } from './agentcli.mjs';
 import { adapterError } from './errors.mjs';
 import { JsonStore, newId, sessionMeta, titleFromText, sliceBlocks } from './store.mjs';
 
@@ -45,20 +46,13 @@ export function createCliAdapter({ command = '', cwd = '', timeoutMs = 10 * 60 *
   }
 
   function killTree(entry) {
-    const child = entry.child;
-    if (!child || child.exitCode !== null) return;
-    try {
-      if (process.platform === 'win32') {
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-      } else {
-        child.kill('SIGTERM');
-      }
-    } catch {}
+    killProcessTree(entry.child);
   }
 
   function runCommand(sid, prompt, entry) {
     const child = spawn(command, {
       shell: true,
+      detached: process.platform !== 'win32',
       cwd: baseCwd,
       windowsHide: true,
       env: {

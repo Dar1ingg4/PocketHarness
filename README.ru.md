@@ -17,7 +17,9 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 ```
 Телефон (приложение PocketHarness)  ──HTTP──▶  Шлюз (bridge.mjs, Node 22+, без зависимостей)  ──▶  Адаптер харнесса
-   LAN / Tailscale                            доступ, API, оверлей, админка                         ├─ bionic  (LM Studio Bionic)
+   LAN / Tailscale                            доступ, API, оверлей, админка, QR-привязка           ├─ bionic  (LM Studio Bionic)
+                                                                                                  ├─ claude  (Claude Code CLI)
+                                                                                                  ├─ codex   (OpenAI Codex CLI)
                                                                                                   ├─ openai  (любой /v1/chat/completions)
                                                                                                   └─ cli     (любая консольная команда)
 ```
@@ -50,6 +52,10 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 - Статус-бар с числом записей и токенами контекста, **Load older messages**
   для огромных сессий, картинки и вложения.
 - Можно открыть любую существующую сессию.
+- **Удобства для телефона:** композер хранит **черновик для каждой сессии**
+  (переживает переключение чатов и перезапуск приложения), при прокрутке вверх,
+  пока агент пишет, появляется кнопка **«N new messages / Jump to latest»**, а
+  **долгое нажатие** на сообщение копирует его текст.
 
 **Управление** (зависит от адаптера харнесса, см. [Харнессы](#харнессы))
 
@@ -114,6 +120,15 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 - **Запомненное устройство** → просто входит: без пароля и без подтверждения на
   ПК. Телефон присылает свой client id и собственный ключ устройства, ПК их
   сверяет.
+- **QR-привязка:** на ПК откройте `http://127.0.0.1:8787/pair` — там QR-код с
+  адресом и **одноразовым кодом привязки** (живёт 5 минут, срабатывает один
+  раз; кнопка *New code* обновляет). На телефоне нажмите **Scan QR code**:
+  адрес и код подставятся сами, код уходит вместо пароля. В QR нет пароля и
+  мастер-ключа.
+- **Поиск хостов в Wi-Fi:** телефон рассылает маленький UDP-запрос на порт
+  шлюза и показывает все ответившие ПК PocketHarness (имя, адрес, харнесс,
+  версия) — тап подключает, **+** сохраняет в Quick connect. Отключается
+  ключом `--no-discovery` (или `"discovery": false` в `config.json`).
 - **Новое устройство** → приложение показывает поле remote-control пароля
   (задаётся на ПК). Введите его и имя устройства → на ПК появляется запрос.
 - Владелец ПК подтверждает его в локальной админ-странице
@@ -147,7 +162,31 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   **✓** навсегда убирает его из запомненных, **✕** оставляет запомненным
   (удержание снимается, телефон снова входит без пароля); если вопрос остался
   без ответа 60 секунд, устройство тоже остаётся запомненным. Session-устройство
-  (не запомненное) отзывается сразу, вопрос не показывается.
+  (не запомненное) отзывается сразу, вопрос не показывается. Обычный
+  **Disconnect** на телефоне (или потеря его последнего SSE-потока) сразу
+  убирает устройство из активных — оверлей пропадает своевременно, устройство
+  при этом остаётся запомненным.
+
+**Безопасность (2.0)**
+
+- **Журнал аудита:** входы, ошибки пароля и кодов привязки, запросы доступа,
+  одобрения, отзывы, решения Stop/Keep и ротация мастер-ключа пишутся в
+  `~/.pocketharness/audit.jsonl` (секреты — никогда). Последние 30 событий —
+  на админ-странице (**Security log**), в консоли — `node bridge/bridge.mjs
+  --list-audit [n]`.
+- **Лимиты попыток:** 8 неверных паролей за 10 минут или 10 неверных кодов
+  привязки за 5 минут блокируют эндпоинт на 5 минут; 120 неудачных тихих
+  входов с одного IP за 5 минут блокируются (`429 too_many_attempts`).
+- **Ротация мастер-ключа:** `node bridge/bridge.mjs --rotate-master-key`
+  заменяет корневой ключ (действует после перезапуска шлюза); каждое
+  запомненное устройство надо подтвердить заново.
+- **Опциональный HTTPS:** `--tls-cert cert.pem --tls-key key.pem` включает HTTPS;
+  нужен сертификат, которому доверяет телефон (например, Tailscale или
+  Let's Encrypt), адрес — `https://host:port`.
+- **Заголовки защиты** на всех ответах: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`
+  и CSP на локальных страницах.
+
 - **После Stop приложение молчит:** как только ПК остановил удалённое
   управление, приложение не делает к ПК ни одного запроса — ни опроса, ни
   тихого входа, ни переподключения SSE — и показывает *Disconnected on the PC*
@@ -184,6 +223,11 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   (`http://` и `https://` тоже принимаются; порт по умолчанию `8787`).
 - **Connect**: если ПК помнит этот телефон, вход в один тап и без пароля; иначе
   появляется поле remote-control пароля и запрос уходит на ПК на подтверждение.
+- **Scan QR code**: сканирует QR-код привязки с ПК (`/pair`) и подключается по
+  одноразовому коду вместо пароля.
+- **Find hosts on Wi-Fi**: ищет шлюзы PocketHarness в локальной сети; тап по
+  найденному ПК подключает, **+** сохраняет в Quick connect. Короткий гайд:
+  [docs/GUIDE.ru.md](docs/GUIDE.ru.md) · [in English](docs/GUIDE.md).
 - **Quick connect**: сохранённые хосты чипами и кнопка **+ Add host**
   (IP/хост, порт, необязательное имя). Тап по сохранённому хосту сразу
   подключается. Свайп от левого края (или ☰) открывает шторку со списком хостов;
@@ -210,11 +254,13 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 **Адаптеры харнессов**
 
 Шлюз не знает, с каким харнессом работает: всё специфичное — в адаптере. В
-комплекте три адаптера:
+комплекте пять адаптеров:
 
 | Адаптер | С чем работает | Возможности |
 | --- | --- | --- |
 | `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands` |
+| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): размышления, текст, tool calls, выбор модели, продолжение диалога | `view, send, interrupt, models, newChat` |
+| `codex` | OpenAI Codex CLI (`codex exec --json`): размышления, сообщения, shell-команды, изменения файлов, продолжение диалога | `view, send, interrupt, newChat` |
 | `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
 | `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat` |
 
@@ -260,13 +306,22 @@ Local: http://127.0.0.1:8787
 ```
 --port <n>             порт (по умолчанию 8787, env BRIDGE_PORT)
 --host <addr>          фиксированная одна привязка (по умолчанию: 127.0.0.1 + управляемые слушатели Tailscale и Wi-Fi), env BRIDGE_HOST
---harness <id>         адаптер: bionic | openai | cli (по умолчанию bionic, env POCKETHARNESS_HARNESS)
+--harness <id>         адаптер: bionic | claude | codex | openai | cli (по умолчанию bionic, env POCKETHARNESS_HARNESS)
 --list-harnesses       показать доступные адаптеры и выйти
 --set-password [pw]    задать remote-control пароль (без аргумента — спросит в консоли)
 --clear-password       снять пароль
 --list-devices         список одобренных устройств
 --revoke-device <id>   отозвать устройство
+--list-audit [n]       последние n событий аудита безопасности (по умолчанию 20) и выход
+--rotate-master-key    заменить мастер-ключ (все запомненные устройства придётся одобрить заново; перезапустить шлюз)
+--no-discovery         не отвечать на UDP-поиск хостов в локальной сети
+--tls-cert <file>      отдавать HTTPS с этим сертификатом (PEM; вместе с --tls-key)
+--tls-key <file>       приватный ключ (PEM) для --tls-cert
 ```
+
+`http://127.0.0.1:8787/pair` — QR-код привязки и одноразовый код,
+`http://127.0.0.1:8787/connections` — переключатели Tailscale / Wi-Fi и живые
+адреса.
 
 ### 2. Выбрать харнесс
 
@@ -309,6 +364,43 @@ node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:11434/v1 
 </details>
 
 <details>
+<summary><b>Claude Code CLI</b> (<code>--harness claude</code>)</summary>
+
+Запускает `claude -p --output-format stream-json --verbose` на каждую задачу и
+разбирает NDJSON-поток: размышления, ответы, tool calls с результатами, выбор
+модели (`sonnet`, `opus`, `haiku`) и продолжение диалога (`--resume`).
+
+```sh
+node bridge/bridge.mjs --harness claude --claude-cwd D:\repo
+node bridge/bridge.mjs --harness claude --claude-model sonnet --claude-permission-mode plan
+```
+
+- Ключи: `--claude-command <cmd>` (по умолчанию `claude`), `--claude-cwd <dir>`,
+  `--claude-model <name>`, `--claude-permission-mode default|acceptEdits|plan|bypassPermissions`
+  (по умолчанию `acceptEdits`), `--claude-timeout <сек>`.
+- CLI должен быть установлен и залогинен на ПК; чаты — в
+  `~/.pocketharness/adapters/claude.json`.
+</details>
+
+<details>
+<summary><b>OpenAI Codex CLI</b> (<code>--harness codex</code>)</summary>
+
+Запускает `codex exec --json` (и `codex exec resume <thread-id>`) и разбирает
+поток JSON-событий: размышления, сообщения, shell-команды с выводом, изменения
+файлов. Id треда сохраняется, поэтому следующие задачи продолжают диалог.
+
+```sh
+node bridge/bridge.mjs --harness codex --codex-cwd D:\repo
+node bridge/bridge.mjs --harness codex --codex-model gpt-5-codex
+```
+
+- Ключи: `--codex-command <cmd>` (по умолчанию `codex`), `--codex-cwd <dir>`,
+  `--codex-model <name>`, `--codex-timeout <сек>`.
+- CLI должен быть установлен и залогинен на ПК; чаты — в
+  `~/.pocketharness/adapters/codex.json`.
+</details>
+
+<details>
 <summary><b>Консольная команда</b> (<code>--harness cli</code>)</summary>
 
 Запускает команду на каждую задачу: задача пишется в **stdin** (и в переменную
@@ -333,11 +425,15 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
 - Собрать самому (см. ниже) или скачать APK из [Releases](https://github.com/Dar1ingg4/PocketHarness/releases) на GitHub.
   После первой установки приложение обновляется само: проверяет новые релизы и
   ставит APK внутри приложения (см. «Обновление внутри приложения» выше).
-- На экране подключения введите `IP:порт` ПК, например `100.64.0.10:8787`
-  (Tailscale) или `192.168.1.50:8787` (домашний Wi-Fi). Сохраните кнопкой
-  **+ Add host**, чтобы потом подключаться одним тапом.
+- Проще всего: на ПК откройте `http://127.0.0.1:8787/pair` и нажмите на
+  телефоне **Scan QR code** — адрес и одноразовый код привязки подставятся
+  сами. Или **Find hosts on Wi-Fi** — выбрать ПК из списка.
+- Либо введите `IP:порт` ПК, например `100.64.0.10:8787` (Tailscale) или
+  `192.168.1.50:8787` (домашний Wi-Fi). Сохраните кнопкой **+ Add host**,
+  чтобы потом подключаться одним тапом.
 - Нажмите **Connect**: запомненное устройство войдёт сразу; новое спросит
-  remote-control пароль и будет ждать подтверждения на ПК.
+  remote-control пароль (или возьмёт код из QR) и будет ждать подтверждения
+  на ПК.
 
 ### 4. Удалённый доступ (рекомендуется для телефона)
 
@@ -362,7 +458,9 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
    **Approve**. Телефон подключится сам и получит собственный ключ устройства,
    выведенный из мастер-ключа ПК, — в следующий раз он войдёт без пароля.
    **Disconnect** на телефоне спрашивает, сохранить ли это доверие или отозвать
-   устройство.
+   устройство; обычный *Disconnect* ещё и сразу сообщает ПК об уходе, поэтому
+   оверлей *Remote control* пропадает через мгновение, а устройство остаётся
+   запомненным.
 
 Там же можно менять права устройств и отзывать их; из консоли:
 
@@ -458,6 +556,7 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | `POST /api/auth/request` `{password, deviceName, platform, clientId}` | Публично: создать запрос доступа (401 `bad_password`, 409 `password_not_set`, 429 `too_many_attempts`) |
 | `POST /api/auth/poll` `{requestId, pollToken}` | Публично: статус запроса; после Approve вернёт ключ устройства |
 | `GET /api/auth/me` | Кто я: `{deviceId, isMaster: false, scopes, name, platform, remembered, expiresAt}` |
+| `POST /api/auth/disconnect` | Телефон ушёл (обычный *Disconnect*): ПК сразу перестаёт считать его активным и тихо закрывает его SSE-потоки; запомненное устройство остаётся запомненным, session-устройство удаляется |
 | `POST /api/auth/revoke-self` | Отозвать это устройство («Disconnect & revoke access» на телефоне); его ключ сразу перестаёт работать |
 | `GET /admin` (и `/`) | Локальная админ-страница (только loopback) |
 | `GET /api/admin/overview` | Пароль, ожидающие запросы, устройства |
@@ -504,7 +603,31 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   существует ли устройство.
 - Публичные эндпоинты: `/api/auth/info`, `/api/auth/login`, `/api/auth/request`,
   `/api/auth/poll`. Пароль проверяется по scrypt-хэшу; 8 ошибок за 10 минут →
-  блокировка на 5 минут (`429 too_many_attempts`).
+  блокировка на 5 минут (`429 too_many_attempts`). Тихие входы ограничиваются
+  отдельно (120 неудач с IP за 5 минут), так что украденный токен не перебрать.
+- **Коды привязки из QR** (страница `/pair`, только loopback): адрес и
+  случайный одноразовый код (однозначный алфавит, 8 символов, 5 минут, один
+  раз). Код даёт право только *создать запрос доступа* — владелец ПК всё равно
+  одобряет его и выбирает права; 10 неверных кодов за 5 минут блокируют
+  эндпоинт. В QR нет пароля, ключа устройства или мастер-ключа.
+- **Поиск в локальной сети** отвечает на UDP-запрос на порту шлюза только
+  именем хоста, id харнесса, версией и локальными адресами — те же данные, что
+  телефон получает от `/api/auth/info`. Отключается: `--no-discovery` или
+  `"discovery": false` в `config.json`.
+- **Журнал аудита:** события безопасности (вход одобрен/ограничен, отказ
+  пароля или кода привязки, запрос создан/одобрен/отклонён, устройство отозвано,
+  решения Stop / Revoke access, ротация мастер-ключа) пишутся в
+  `~/.pocketharness/audit.jsonl`; секреты — никогда. Последние события видны на
+  админ-странице в **Security log**, в консоли — `--list-audit [n]`.
+- **Ротация мастер-ключа:** `node bridge/bridge.mjs --rotate-master-key` пишет
+  новый корневой ключ в `config.json`; после перезапуска шлюза ключи всех
+  запомненных устройств перестают работать, и они запрашивают доступ заново.
+- **TLS:** `--tls-cert/--tls-key` переводит все слушатели на HTTPS (TLS 1.2+).
+  Нужен сертификат, которому доверяет телефон; приложение принимает
+  `https://host:port` в любом поле адреса (в QR есть `tls=1`).
+- **Заголовки защиты:** `X-Content-Type-Options: nosniff`, `X-Frame-Options:
+  DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` на ответах API и
+  CSP с `frame-ancestors 'none'` на локальных страницах.
 - Права проверяются на каждом роуте; нехватка права → `403 insufficient_scope`.
   Устройство всегда может отозвать само себя (`/api/auth/revoke-self`).
 - Запросы доступа живут 5 минут; session-устройства — 24 часа или до
@@ -527,8 +650,10 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   таким вложением.
 - Шлюз не рассчитан на публичный интернет: домашний Wi-Fi или Tailscale. Не
   пробрасывайте порт 8787 на роутере.
-- Шлюз говорит по обычному HTTP. В Tailscale трафик шифрует туннель; в чужом
-  Wi-Fi поставьте перед шлюзом reverse proxy с TLS или используйте Tailscale.
+- Без `--tls-cert/--tls-key` шлюз говорит по обычному HTTP. В Tailscale трафик
+  шифрует туннель; в чужом Wi-Fi используйте TLS (собственный
+  `--tls-cert/--tls-key` шлюза или reverse proxy) либо Tailscale. Самоподписанный
+  сертификат Android не примет, пока его CA не установлен на телефоне.
 - Обновления внутри приложения берутся из ленты GitHub Releases по HTTPS и
   передаются системному установщику Android, который не примет APK,
   подписанный другим ключом: обновление ставится только поверх сборки с тем же
@@ -601,6 +726,18 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   передаётся.
 - **Адаптер CLI:** один процесс на задачу; память диалога зависит от команды.
   Нет подтверждений и списка моделей.
+- **Адаптеры Claude / Codex:** один процесс CLI на задачу (пока ход идёт, задачи
+  встают в очередь; Stop убивает дерево процессов). Диалог продолжается через
+  id сессии CLI (`--resume` / `codex exec resume`). У Claude три алиаса модели
+  `sonnet`, `opus`, `haiku`; Codex использует модель CLI по умолчанию, если не
+  задан `--codex-model`. Нет проектов, карточек подтверждений и вложений; чаты
+  лежат в `~/.pocketharness/adapters/<id>.json`. Оба CLI работают с правами
+  пользователя ПК — `--claude-permission-mode acceptEdits` (по умолчанию)
+  разрешает Claude править файлы в рабочей папке.
+- **Поиск в локальной сети** требует UDP на том же номере порта, что и HTTP, и
+  работает в одном broadcast-домене; роутеры и телефоны, режущие broadcast,
+  могут скрыть ПК — введите адрес вручную. Одноразовые коды привязки
+  одноразовые; страница `/pair` сама обновляет код по истечении срока.
 - **Обновление внутри приложения** — только Android и только по релизу,
   который GitHub помечает как *Latest* и к которому приложен `.apk`; если APK
   в релизе нет, приложение предложит скачать его вручную. Pre-release не
@@ -620,8 +757,11 @@ bridge/
   adapters/
     index.mjs             реестр адаптеров и контракт; --list-harnesses
     bionic.mjs            LM Studio Bionic (SQLite read-only + управление по CDP)
+    claude.mjs            адаптер Claude Code CLI (stream-json, resume, алиасы моделей)
+    codex.mjs             адаптер OpenAI Codex CLI (codex exec --json, resume)
     openai.mjs            OpenAI-совместимый /v1/chat/completions
     cli.mjs               универсальная консольная команда
+    agentcli.mjs          общий раннер CLI-харнессов (процесс на задачу, JSONL-события, блоки, interrupt)
     store.mjs, errors.mjs общие помощники (JSON-хранилище чатов, ошибки)
   auth.mjs                пароль (scrypt), запросы доступа, устройства, ключи устройств из мастер-ключа, scopes, rate limit
   control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode, меню команд «/»)
@@ -632,9 +772,13 @@ bridge/
   net.mjs                 слушатели ПК: определение интерфейсов, проверка брандмауэра Windows (netsh/PowerShell), условия статуса, менеджер слушателей
   connections.html        окно Connections: переключатели Tailscale / Wi-Fi, живой IP:port, нумерованные условия (✓/✗)
   connections.cmd         запуск окна Connections как небольшого app-окна Edge
-  admin.html              локальная админ-страница http://127.0.0.1:8787/admin
+  pair.html               страница привязки http://127.0.0.1:8787/pair: QR-код, одноразовый код, адреса (только loopback)
+  qr.mjs                  URI привязки, матрица и SVG QR-кода (вендоренный MIT qrcode-generator, vendor/)
+  discovery.mjs           UDP-ответчик поиска в локальной сети (probe → hostname/адреса/харнесс)
+  audit.mjs               JSONL-журнал аудита безопасности (~/.pocketharness/audit.jsonl, кольцо в памяти, форматирование)
+  admin.html              локальная админ-страница http://127.0.0.1:8787/admin (устройства, запросы, журнал безопасности)
   start-bridge.cmd        запуск в Windows
-  test/                   тесты node --test + mock OpenAI / CLI (net.test.mjs: слушатели, правила netsh, условия)
+  test/                   тесты node --test + mock OpenAI / CLI / Claude / Codex (net.test.mjs: слушатели, правила netsh, условия)
 scripts/
   start-bionic-debug.cmd  запуск Bionic с --remote-debugging-port=9222
 lib/
@@ -644,6 +788,9 @@ lib/
   transcript.dart         элементы транскрипта: реплики/текст и сворачиваемые группы работы (счётчики, длительность)
   device_identity.dart    постоянный clientId + ключи устройств по хостам (вход без пароля)
   saved_hosts.dart        хосты Quick connect (SharedPreferences)
+  qr_payload.dart         разбор QR привязки (pocketharness://pair?…, http(s)-ссылки, host:port)
+  discovery.dart          поиск в локальной сети: UDP-запрос, разбор ответа, broadcast-адреса
+  drafts.dart             черновики композера по сессиям (SharedPreferences)
   control_text.dart       подписи reasoning/моделей и тексты ошибок
   slash_commands.dart     разбор, фильтрация и план отправки слэш-команд «/»
   platform_native.dart    платформенный канал Android: диагностика распознавания речи (микрофон, AppOps, распознаватель), переходы в настройки
@@ -651,11 +798,13 @@ lib/
   widgets/attachments_sheet.dart  шторка Attach files: хранилище пользователя + браузер хранилища хоста
   widgets/limits_sheet.dart       шторка в стиле Billing: план и недельные / 5-часовые лимиты
   theme.dart              палитра
-  screens/                connect / access_pending / home (сайдбар) / session (лента + композер)
+  screens/                connect / qr_scan (камера, QR-сканер) / access_pending / home (сайдбар) / session (лента + композер)
   widgets/                блоки транскрипта, Markdown, composer, model sheet, диалоги обновления, шторки вложений и лимитов,
                           диалог проблемы голосового ввода (error_permission), brand_logo.dart (эмблема + широкий логотип)
-test/                     Flutter-тесты (вход, сервис обновлений, фичи, слэш-команды, хранилища, лимиты,
-                          авто-реконнект после Stop, брендинг)
+test/                     Flutter-тесты (вход, QR/поиск хостов, черновики, UX сессии, сервис обновлений, фичи,
+                          слэш-команды, хранилища, лимиты, авто-реконнект после Stop, брендинг)
+docs/GUIDE.md, GUIDE.ru.md  краткий гайд «подключить любой харнесс за 3 шага» (EN / RU)
+CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  релиз-ноты, гайд контрибьютора, политика безопасности, CI + релизный workflow
 assets/branding/          logo.png (эмблема), logo_wide.png (баннер для README), logo_wide_blend.png (широкий логотип для приложения),
                           logo.svg (монохромный векторный контур эмблемы)
 android/, pubspec.yaml    Flutter-проект (адаптивная иконка: mipmap-anydpi-v26/ic_launcher.xml)
@@ -707,7 +856,9 @@ flutter build apk --release --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/la
 ```
 
 CI гоняет тесты шлюза и `flutter analyze` / `flutter test` на каждый push
-(`.github/workflows/ci.yml`).
+(`.github/workflows/ci.yml`). Пуш тега `v*` запускает те же проверки и
+публикует GitHub Release с собранным APK (`release.yml`); workflow можно
+запустить и вручную из вкладки Actions.
 
 ## Лицензия
 

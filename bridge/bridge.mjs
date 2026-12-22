@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v1.9.2
+ * PocketHarness gateway v2.0.0
  *
- * A tiny zero-dependency HTTP gateway between the PocketHarness Android app
+ * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
  *
  * It handles everything that does not depend on the harness:
@@ -17,16 +17,20 @@
  *
  * The harness itself lives behind a pluggable adapter (see adapters/):
  *   bionic  - LM Studio Bionic (SQLite + CDP; projects, approvals, models)
+ *   claude  - Claude Code CLI (stream-json; tools, model choice, resume)
+ *   codex   - OpenAI Codex CLI (codex exec --json; tools, resume)
  *   openai  - any OpenAI-compatible /v1/chat/completions server
  *   cli     - a generic command-line harness (prompt on stdin, stdout is the answer)
  *
  * Usage:
- *   node bridge.mjs [--port 8787] [--host 0.0.0.0] [--harness bionic|openai|cli]
+ *   node bridge.mjs [--port 8787] [--host 0.0.0.0] [--harness bionic|claude|codex|openai|cli]
  *   node bridge.mjs --list-harnesses
  *   node bridge.mjs --set-password [password]
  *   node bridge.mjs --clear-password
  *   node bridge.mjs --list-devices
  *   node bridge.mjs --revoke-device <id>
+ *   node bridge.mjs --list-audit [n]
+ *   node bridge.mjs --rotate-master-key
  *
  * Access:
  *   - remote devices: the app asks the gateway to sign in using the device key
@@ -41,6 +45,7 @@
  */
 
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,16 +54,26 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createAuth, ALL_SCOPES } from './auth.mjs';
+import { createAuth, ALL_SCOPES, PAIR_CODE_TTL_MS } from './auth.mjs';
 import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createKickController } from './kick.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
 import { listHostDir } from './hostfiles.mjs';
 import { createEventHub, EVENTS_PROTOCOL, HEARTBEAT_MS } from './events.mjs';
-import { createNetManager, buildNetStatus, probeSystem, detectInterfaces, invalidateProbe } from './net.mjs';
+import { createNetManager, buildNetStatus, probeSystem, detectInterfaces, invalidateProbe, isTailscaleAddress } from './net.mjs';
+import { createAuditLog, formatAuditEvent } from './audit.mjs';
+import { createDiscoveryResponder, buildDiscoveryAnswer } from './discovery.mjs';
+import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
 
-const VERSION = '1.9.2';
+const VERSION = '2.0.0';
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+const PAGE_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -73,6 +88,9 @@ function parseArgs(argv) {
     port: null, host: null, bionicHome: null, cdpPort: null,
     harness: null, openaiBase: null, openaiKey: null,
     cliCommand: null, cliCwd: null, cliTimeout: null,
+    claudeCommand: null, claudeCwd: null, claudeModel: null, claudePermissionMode: null, claudeTimeout: null,
+    codexCommand: null, codexCwd: null, codexModel: null, codexTimeout: null,
+    noDiscovery: false, tlsCert: null, tlsKey: null, rotateMasterKey: false, listAudit: null,
     help: false, listHarnesses: false, removedFlag: null,
     setPassword: undefined, clearPassword: false, listDevices: false, revokeDevice: null,
   };
@@ -88,6 +106,24 @@ function parseArgs(argv) {
     else if (a === '--cli-command') out.cliCommand = argv[++i];
     else if (a === '--cli-cwd') out.cliCwd = argv[++i];
     else if (a === '--cli-timeout') out.cliTimeout = Number(argv[++i]);
+    else if (a === '--claude-command') out.claudeCommand = argv[++i];
+    else if (a === '--claude-cwd') out.claudeCwd = argv[++i];
+    else if (a === '--claude-model') out.claudeModel = argv[++i];
+    else if (a === '--claude-permission-mode') out.claudePermissionMode = argv[++i];
+    else if (a === '--claude-timeout') out.claudeTimeout = Number(argv[++i]);
+    else if (a === '--codex-command') out.codexCommand = argv[++i];
+    else if (a === '--codex-cwd') out.codexCwd = argv[++i];
+    else if (a === '--codex-model') out.codexModel = argv[++i];
+    else if (a === '--codex-timeout') out.codexTimeout = Number(argv[++i]);
+    else if (a === '--no-discovery') out.noDiscovery = true;
+    else if (a === '--tls-cert') out.tlsCert = argv[++i];
+    else if (a === '--tls-key') out.tlsKey = argv[++i];
+    else if (a === '--rotate-master-key') out.rotateMasterKey = true;
+    else if (a === '--list-audit') {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) { out.listAudit = Number(next) || 20; i++; }
+      else out.listAudit = 20;
+    }
     else if (a === '--list-harnesses') out.listHarnesses = true;
     else if (a === '--token' || a === '--print-token') out.removedFlag = a;
     else if (a === '--set-password') {
@@ -113,12 +149,17 @@ Options:
   --port <n>           Port to listen on (default ${DEFAULT_PORT}, env BRIDGE_PORT)
   --host <addr>        Fixed single bind (default: 127.0.0.1 plus separate Tailscale and Wi-Fi
                        listeners switched in the Connections window), env BRIDGE_HOST
-  --harness <id>       Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
+  --harness <id>       Harness adapter: bionic | claude | codex | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
   --list-harnesses     Print the available harness adapters and exit
   --set-password [pw]  Set the remote-control password (asked on stdin when omitted)
   --clear-password     Remove the remote-control password
   --list-devices       Print approved remote devices and exit
   --revoke-device <id> Revoke a remote device and exit
+  --list-audit [n]     Print the last n security audit events (default 20) and exit
+  --rotate-master-key  Replace the master key (every remembered device must be approved again)
+  --no-discovery       Do not answer LAN host-discovery probes (UDP <port>)
+  --tls-cert <file>    Serve HTTPS with this certificate (PEM; use with --tls-key)
+  --tls-key <file>     Private key (PEM) for --tls-cert
   -h, --help           Show this help
 
 Bionic adapter options:
@@ -128,6 +169,19 @@ Bionic adapter options:
 OpenAI-compatible adapter options (LM Studio Server, Ollama, llama.cpp, OpenAI, ...):
   --openai-base <url>  Server base URL (default http://127.0.0.1:1234/v1, env OPENAI_BASE_URL)
   --openai-key <key>   API key (env OPENAI_API_KEY)
+
+Claude Code adapter options (--harness claude):
+  --claude-command <cmd>         Claude Code CLI command (default: claude, env POCKETHARNESS_CLAUDE_COMMAND)
+  --claude-cwd <dir>             Working directory (env POCKETHARNESS_CLAUDE_CWD)
+  --claude-model <name>          Default model: sonnet | opus | haiku | full name
+  --claude-permission-mode <m>   default | acceptEdits | plan | bypassPermissions (default: acceptEdits)
+  --claude-timeout <sec>         Timeout per prompt in seconds (default 600)
+
+Codex CLI adapter options (--harness codex):
+  --codex-command <cmd>          Codex CLI command (default: codex, env POCKETHARNESS_CODEX_COMMAND)
+  --codex-cwd <dir>              Working directory (env POCKETHARNESS_CODEX_CWD)
+  --codex-model <name>           Model passed as --model (default: the CLI default)
+  --codex-timeout <sec>          Timeout per prompt in seconds (default 600)
 
 Generic CLI adapter options:
   --cli-command <cmd>  Command to run per prompt (prompt on stdin, stdout = answer; env POCKETHARNESS_CLI_COMMAND)
@@ -141,6 +195,8 @@ devices. Remote devices, the password hash and their permission scopes live in
 http://127.0.0.1:8787/admin (local browser on this PC only). Tailscale and Wi-Fi
 listeners are switched in the Connections window: http://127.0.0.1:8787/connections
 (bridge/connections.cmd), their settings live in ~/.pocketharness/config.json.
+Phone pairing QR: http://127.0.0.1:8787/pair (one-time code, 5 minutes).
+Security events are appended to ~/.pocketharness/audit.jsonl (--list-audit).
 `;
 }
 
@@ -220,10 +276,16 @@ const state = {
   legacyHost: null, // set when the gateway was started with an explicit --host
   uploads: null,
   events: null,
+  audit: null, // security audit log (audit.mjs)
+  pairHtml: '',
+  discovery: null, // UDP LAN discovery responder (discovery.mjs)
+  discoveryEnabled: false,
+  tls: false, // listeners speak HTTPS
 };
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
 const CONNECTIONS_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'connections.html');
+const PAIR_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'pair.html');
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const ADMIN_HEADER = 'x-pocketharness-admin';
 
@@ -323,6 +385,21 @@ async function handle(req, res) {
     return;
   }
 
+  // ---- Pair page (local PC only): QR code + one-time code for the phone ----
+  if (segments.length === 1 && segments[0] === 'pair') {
+    if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+    if (!isLoopback(req)) {
+      sendPlain(req, res, 403, 'The pairing page is available only on the PC that runs the gateway.');
+      return;
+    }
+    try {
+      servePairPage(req, res);
+    } catch (e) {
+      sendPlain(req, res, 500, `Could not load pair.html: ${e.message}`);
+    }
+    return;
+  }
+
   if (segments[0] !== 'api') {
     sendError(req, res, 404, 'not_found', 'Not found');
     return;
@@ -375,9 +452,34 @@ async function handle(req, res) {
       if (principal.id) {
         state.remoteActivity.delete(principal.id);
         if (state.events) state.events.revokeDevice(principal.id);
+        refreshRemoteIndicator();
       }
-      if (ok) console.log(`[auth] device ${principal.id} ("${principal.name}") revoked its own access from the phone`);
+      if (ok) {
+        console.log(`[auth] device ${principal.id} ("${principal.name}") revoked its own access from the phone`);
+        if (state.audit) state.audit.add('device.revoked_self', { deviceId: principal.id, name: principal.name });
+      }
       sendJson(req, res, 200, { ok });
+      return;
+    }
+
+    // POST /api/auth/disconnect — the phone's own "Disconnect" (the device
+    // stays remembered, so it can sign in again without a password). The PC
+    // stops counting it as an active remote device right away, so the
+    // "Remote control" overlay disappears promptly. A session-only device is
+    // dropped for good because the phone forgets its key on disconnect.
+    if (segments.length === 3 && segments[1] === 'auth' && segments[2] === 'disconnect') {
+      if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+      const id = principal.id || '';
+      const sessionOnly = !!id && !principal.remembered;
+      if (id) {
+        state.remoteActivity.delete(id);
+        if (state.events) state.events.disconnectDevice(id);
+        if (sessionOnly) state.auth.revokeDevice(id);
+        refreshRemoteIndicator();
+        console.log(`[auth] device ${id} ("${principal.name}") disconnected from the phone${sessionOnly ? ' (session device removed)' : ' (still remembered)'}`);
+        if (state.audit) state.audit.add('device.disconnected', { deviceId: id, name: principal.name, remembered: !sessionOnly });
+      }
+      sendJson(req, res, 200, { ok: true });
       return;
     }
 
@@ -743,7 +845,7 @@ function sendJson(req, res, status, obj) {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
+    ...SECURITY_HEADERS,
   };
   const ae = String(req.headers['accept-encoding'] || '');
   if (body.length > 1024 && ae.includes('gzip')) {
@@ -781,6 +883,15 @@ function noteRemoteActivity(p) {
     firstAt: prev ? prev.firstAt : t,
     lastAt: t,
   });
+}
+
+// Repaint the "Remote control" overlay now instead of waiting for its next
+// 2 s tick (used when a phone disconnects or revokes itself).
+function refreshRemoteIndicator() {
+  if (!state.indicator) return;
+  try {
+    Promise.resolve(state.indicator.tick()).catch(() => {});
+  } catch {}
 }
 
 // Devices that talked to the bridge during the last REMOTE_ACTIVE_MS — they
@@ -859,34 +970,36 @@ function sendPlain(req, res, status, text) {
     'Content-Type': 'text/plain; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function sendPage(req, res, html) {
+  const body = Buffer.from(html, 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
+    'Content-Security-Policy': PAGE_CSP,
   });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function serveAdminPage(req, res) {
   if (!state.adminHtml) state.adminHtml = fs.readFileSync(ADMIN_HTML_FILE, 'utf8');
-  const body = Buffer.from(state.adminHtml, 'utf8');
-  res.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': body.length,
-    'Cache-Control': 'no-store',
-    'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
-  });
-  res.end(req.method === 'HEAD' ? undefined : body);
+  sendPage(req, res, state.adminHtml);
 }
 
 function serveConnectionsPage(req, res) {
   if (!state.connectionsHtml) state.connectionsHtml = fs.readFileSync(CONNECTIONS_HTML_FILE, 'utf8');
-  const body = Buffer.from(state.connectionsHtml, 'utf8');
-  res.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': body.length,
-    'Cache-Control': 'no-store',
-    'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
-  });
-  res.end(req.method === 'HEAD' ? undefined : body);
+  sendPage(req, res, state.connectionsHtml);
+}
+
+function servePairPage(req, res) {
+  if (!state.pairHtml) state.pairHtml = fs.readFileSync(PAIR_HTML_FILE, 'utf8');
+  sendPage(req, res, state.pairHtml);
 }
 
 // ---------------------------------------------------------------------------
@@ -977,31 +1090,66 @@ async function handlePublicAuth(req, res, method, action) {
     // Silent sign-in for a device the PC already remembers (or a live session
     // device): the phone sends its client id + device key and gets the token
     // back, or status "password_required" so the app asks for the password.
+    const ip = clientIp(req);
+    const allow = state.auth.loginAllowed(ip);
+    if (!allow.ok) {
+      res.setHeader('Retry-After', String(allow.retryAfter || 300));
+      if (state.audit) state.audit.add('login.rate_limited', { ip });
+      sendError(req, res, 429, 'too_many_attempts', 'Too many sign-in attempts. Try again later.');
+      return;
+    }
     const r = state.auth.login({ clientId: body.clientId, token: body.token });
     if (r.status === 'approved') {
+      state.auth.noteLoginSuccess(ip);
+      if (state.audit) state.audit.add('login.approved', { deviceId: r.deviceId, name: r.deviceName, ip });
       console.log(`[auth] ${r.deviceId} ("${r.deviceName}") signed in with its device key — no password needed`);
+    } else if (body.token) {
+      // A stale/unknown device key counts as a failed attempt (no token = a
+      // fresh phone just asking, that is not a failure).
+      if (state.auth.noteLoginFailure(ip) && state.audit) state.audit.add('login.rate_limited', { ip });
     }
     sendJson(req, res, 200, r);
     return;
   }
   if (action === 'request') {
     const ip = clientIp(req);
-    const v = state.auth.attemptPassword(ip, body.password);
-    if (!v.ok) {
-      if (v.reason === 'password_not_set') {
-        sendError(req, res, 409, 'password_not_set', 'No remote-control password is set on the PC yet');
+    const pairCode = typeof body.pairCode === 'string' ? body.pairCode.trim() : '';
+    let v;
+    if (pairCode) {
+      // Scanned from the QR code on the PC: one-time code instead of the password.
+      v = state.auth.usePairCode(ip, pairCode);
+      if (!v.ok) {
+        if (v.reason === 'too_many_attempts') {
+          res.setHeader('Retry-After', String(v.retryAfter || 300));
+          if (state.audit) state.audit.add('pair_code.rate_limited', { ip });
+          sendError(req, res, 429, 'too_many_attempts', 'Too many wrong pairing codes. Try again later.');
+          return;
+        }
+        if (state.audit) state.audit.add('pair_code.rejected', { ip });
+        sendError(req, res, 401, 'bad_pair_code', 'The pairing code is wrong or expired. Show a fresh QR code on the PC.');
         return;
       }
-      if (v.reason === 'too_many_attempts') {
-        res.setHeader('Retry-After', String(v.retryAfter || 300));
-        sendError(req, res, 429, 'too_many_attempts', 'Too many wrong password attempts. Try again later.');
+    } else {
+      v = state.auth.attemptPassword(ip, body.password);
+      if (!v.ok) {
+        if (v.reason === 'password_not_set') {
+          sendError(req, res, 409, 'password_not_set', 'No remote-control password is set on the PC yet');
+          return;
+        }
+        if (v.reason === 'too_many_attempts') {
+          res.setHeader('Retry-After', String(v.retryAfter || 300));
+          if (state.audit) state.audit.add('password.rate_limited', { ip });
+          sendError(req, res, 429, 'too_many_attempts', 'Too many wrong password attempts. Try again later.');
+          return;
+        }
+        if (state.audit) state.audit.add('password.rejected', { ip });
+        console.log(`[auth] wrong password from ${ip}`);
+        sendError(req, res, 401, 'bad_password', 'Wrong password');
         return;
       }
-      console.log(`[auth] wrong password from ${ip}`);
-      sendError(req, res, 401, 'bad_password', 'Wrong password');
-      return;
     }
     const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip, clientId: body.clientId });
+    if (state.audit) state.audit.add('request.created', { requestId: out.requestId, deviceName: body.deviceName || 'Remote device', platform: body.platform || '', ip, via: pairCode ? 'pair_code' : 'password' });
     console.log(`[auth] approve the request from "${body.deviceName || 'Remote device'}" at http://127.0.0.1:${state.port}/admin`);
     sendJson(req, res, 200, { ok: true, ...out });
     return;
@@ -1026,12 +1174,30 @@ async function handleAdmin(req, res, method, segments) {
     sendJson(req, res, 200, await netStatusPayload());
     return;
   }
+  // GET /api/admin/audit — security audit log, newest first
+  if (action === 'audit' && !segments[3] && (method === 'GET' || method === 'HEAD')) {
+    const q = new URL(req.url || '/', 'http://localhost').searchParams;
+    sendJson(req, res, 200, { ok: true, events: state.audit ? state.audit.list(Number(q.get('limit')) || 50) : [] });
+    return;
+  }
+  // GET /api/admin/pair — pairing QR codes + the one-time code for the phone
+  if (action === 'pair' && !segments[3] && (method === 'GET' || method === 'HEAD')) {
+    const q = new URL(req.url || '/', 'http://localhost').searchParams;
+    sendJson(req, res, 200, pairPayload(q.get('refresh') === '1'));
+    return;
+  }
   if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
   let body;
   try {
     body = await readJsonBody(req);
   } catch (e) {
     sendError(req, res, 400, 'bad_request', e.message);
+    return;
+  }
+
+  // POST /api/admin/pair-code — new one-time pairing code (the old one stops working)
+  if (action === 'pair-code') {
+    sendJson(req, res, 200, pairPayload(true));
     return;
   }
 
@@ -1069,6 +1235,7 @@ async function handleAdmin(req, res, method, segments) {
   if (action === 'password') {
     if (segments[3] === 'clear') {
       state.auth.clearPassword();
+      if (state.audit) state.audit.add('password.cleared', { via: 'admin' });
       sendJson(req, res, 200, { ok: true, passwordSet: false });
       return;
     }
@@ -1080,6 +1247,7 @@ async function handleAdmin(req, res, method, segments) {
       sendError(req, res, 400, r.error, msg);
       return;
     }
+    if (state.audit) state.audit.add('password.set', { via: 'admin' });
     sendJson(req, res, 200, { ok: true, passwordSet: true });
     return;
   }
@@ -1095,6 +1263,7 @@ async function handleAdmin(req, res, method, segments) {
       return;
     }
     if (r.replacedId) state.remoteActivity.delete(r.replacedId);
+    if (state.audit) state.audit.add('request.approved', { deviceId: r.deviceId, name: r.deviceName, scopes: r.scopes, remembered: r.remembered, replacedId: r.replacedId || null });
     sendJson(req, res, 200, r);
     return;
   }
@@ -1102,6 +1271,7 @@ async function handleAdmin(req, res, method, segments) {
   if (action === 'deny') {
     const r = state.auth.denyRequest(body.id);
     if (!r.ok) { sendError(req, res, r.error === 'unknown_request' ? 404 : 400, r.error, 'Request is no longer pending'); return; }
+    if (state.audit) state.audit.add('request.denied', { requestId: String(body.id || '') });
     sendJson(req, res, 200, { ok: true });
     return;
   }
@@ -1112,6 +1282,8 @@ async function handleAdmin(req, res, method, segments) {
     if (!ok) { sendError(req, res, 404, 'unknown_device', 'Device not found'); return; }
     state.remoteActivity.delete(id); // drop it from the Bionic overlay right away
     if (state.events) state.events.revokeDevice(id);
+    refreshRemoteIndicator();
+    if (state.audit) state.audit.add('device.revoked', { deviceId: id, via: 'admin' });
     sendJson(req, res, 200, { ok: true });
     return;
   }
@@ -1125,6 +1297,7 @@ async function handleAdmin(req, res, method, segments) {
     }
     const act = state.remoteActivity.get(id);
     if (act) act.scopes = r.scopes;
+    if (state.audit) state.audit.add('device.scopes', { deviceId: id, scopes: r.scopes });
     sendJson(req, res, 200, r);
     return;
   }
@@ -1150,6 +1323,65 @@ function interfaceUrls(port, host) {
     }
   }
   return out;
+}
+
+// Addresses a phone can reach right now (managed listeners or a fixed --host).
+function pairAddressOptions() {
+  const list = [];
+  if (state.legacyHost) {
+    if (state.legacyHost !== '0.0.0.0' && state.legacyHost !== '::') {
+      list.push({ kind: isTailscaleAddress(state.legacyHost) ? 'tailscale' : 'wifi', address: state.legacyHost });
+    } else {
+      for (const u of interfaceUrls(state.port, state.legacyHost)) {
+        try {
+          const h = new URL(u.url).hostname;
+          list.push({ kind: isTailscaleAddress(h) ? 'tailscale' : 'wifi', address: h });
+        } catch {}
+      }
+    }
+  } else if (state.net) {
+    const rt = state.net.runtime();
+    for (const v of ['wifi', 'tailscale']) {
+      const r = rt[v];
+      if (r && r.bound && r.address) list.push({ kind: v, address: r.address });
+    }
+  }
+  return list.map((a) => ({
+    ...a,
+    label: a.kind === 'tailscale' ? 'Tailscale' : 'Wi-Fi',
+    scheme: state.tls ? 'https' : 'http',
+  }));
+}
+
+// Payload for /api/admin/pair and pair.html: the one-time code and, for every
+// reachable address, the pairing URI + its QR code as SVG.
+function pairPayload(refresh = false) {
+  let code = state.auth ? state.auth.pairCodeStatus() : null;
+  if (!code || refresh) code = state.auth ? state.auth.createPairCode(PAIR_CODE_TTL_MS) : null;
+  const addresses = pairAddressOptions().map((a) => {
+    const uri = pairUri({ host: a.address, port: state.port, name: os.hostname(), code: code ? code.code : '', tls: state.tls });
+    return {
+      kind: a.kind,
+      label: a.label,
+      address: a.address,
+      port: state.port,
+      scheme: a.scheme,
+      hostPort: `${a.address}:${state.port}`,
+      appAddress: state.tls ? `${a.scheme}://${a.address}:${state.port}` : `${a.address}:${state.port}`,
+      uri,
+      qrSvg: qrSvg(uri, { size: 300, label: 'PocketHarness pairing QR' }),
+    };
+  });
+  return {
+    ok: true,
+    version: VERSION,
+    hostname: os.hostname(),
+    port: state.port,
+    tls: !!state.tls,
+    code: code ? { code: formatPairCode(code.code), expiresAt: code.expiresAt, ttlMs: PAIR_CODE_TTL_MS } : null,
+    addresses,
+    serverTime: Date.now(),
+  };
 }
 
 // Live status for the Connections window: Tailscale / Wi-Fi listeners, their
@@ -1247,6 +1479,9 @@ async function main() {
 
   state.token = cfg.token;
   state.configFile = cfg.file;
+  state.audit = createAuditLog({ file: path.join(configPaths().dir, 'audit.jsonl'), log: (m) => console.log(m) });
+  state.audit.loadRecent();
+  state.discoveryEnabled = !args.noDiscovery && cfg.data.discovery !== false;
   const cfgListen = cfg.data && cfg.data.listen && typeof cfg.data.listen === 'object' ? cfg.data.listen : {};
   state.netEnabled = { wifi: cfgListen.wifi !== false, tailscale: cfgListen.tailscale !== false };
   state.auth = createAuth({
@@ -1256,6 +1491,20 @@ async function main() {
   });
 
   // ---- CLI: access management ------------------------------------------------
+  if (args.listAudit !== null) {
+    const ev = state.audit.list(args.listAudit || 20);
+    if (ev.length === 0) { console.log('No security audit events yet.'); return; }
+    for (const e of ev) console.log(formatAuditEvent(e));
+    return;
+  }
+  if (args.rotateMasterKey) {
+    const newToken = crypto.randomBytes(24).toString('hex');
+    const ok = updateConfigData(cfg.file, (d) => { d.token = newToken; d.masterKeyRotatedAt = new Date().toISOString(); });
+    if (!ok) { console.error('Could not write config.json'); process.exitCode = 1; return; }
+    state.audit.add('master.rotated', { via: 'cli' });
+    console.log('Master key rotated. Restart the gateway if it is running: every remembered device must now enter the password and be approved again.');
+    return;
+  }
   if (args.setPassword !== undefined) {
     let pw = args.setPassword;
     if (!pw) pw = await askLine('New remote-control password: ');
@@ -1267,12 +1516,14 @@ async function main() {
       process.exitCode = 1;
       return;
     }
+    state.audit.add('password.set', { via: 'cli' });
     console.log(`Remote-control password saved to ${configPaths().accessFile}`);
     console.log('Start the gateway, open http://127.0.0.1:<port>/admin on this PC and approve the request from your phone.');
     return;
   }
   if (args.clearPassword) {
     state.auth.clearPassword();
+    state.audit.add('password.cleared', { via: 'cli' });
     console.log('Remote-control password removed.');
     return;
   }
@@ -1286,6 +1537,7 @@ async function main() {
     if (!args.revokeDevice) { console.error('Usage: node bridge.mjs --revoke-device <device-id>'); process.exitCode = 1; return; }
     const ok = state.auth.revokeDevice(args.revokeDevice);
     if (!ok) { console.error(`Device not found: ${args.revokeDevice}`); process.exitCode = 1; return; }
+    state.audit.add('device.revoked', { deviceId: args.revokeDevice, via: 'cli' });
     console.log(`Revoked ${args.revokeDevice}`);
     return;
   }
@@ -1307,6 +1559,15 @@ async function main() {
       cliCommand: args.cliCommand || process.env.POCKETHARNESS_CLI_COMMAND || '',
       cliCwd: args.cliCwd || process.env.POCKETHARNESS_CLI_CWD || '',
       cliTimeoutMs: (args.cliTimeout || Number(process.env.POCKETHARNESS_CLI_TIMEOUT) || 600) * 1000,
+      claudeCommand: args.claudeCommand || process.env.POCKETHARNESS_CLAUDE_COMMAND || '',
+      claudeCwd: args.claudeCwd || process.env.POCKETHARNESS_CLAUDE_CWD || '',
+      claudeModel: args.claudeModel || process.env.POCKETHARNESS_CLAUDE_MODEL || '',
+      claudePermissionMode: args.claudePermissionMode || process.env.POCKETHARNESS_CLAUDE_PERMISSION_MODE || '',
+      claudeTimeoutMs: (args.claudeTimeout || Number(process.env.POCKETHARNESS_CLAUDE_TIMEOUT) || 600) * 1000,
+      codexCommand: args.codexCommand || process.env.POCKETHARNESS_CODEX_COMMAND || '',
+      codexCwd: args.codexCwd || process.env.POCKETHARNESS_CODEX_CWD || '',
+      codexModel: args.codexModel || process.env.POCKETHARNESS_CODEX_MODEL || '',
+      codexTimeoutMs: (args.codexTimeout || Number(process.env.POCKETHARNESS_CODEX_TIMEOUT) || 600) * 1000,
       dataDir: path.join(configPaths().dir, 'adapters'),
       log: (m) => console.log(m),
     });
@@ -1324,6 +1585,11 @@ async function main() {
     version: VERSION,
     log: (m) => console.log(m),
     touch: (p) => noteRemoteActivity(p),
+    // When a phone's last SSE stream closes (app closed, network gone), stop
+    // treating it as active at once instead of waiting for the 60 s timeout.
+    onDeviceIdle: (deviceId) => {
+      if (state.remoteActivity.delete(deviceId)) refreshRemoteIndicator();
+    },
   });
 
   // ---- Server ------------------------------------------------------------------
@@ -1331,6 +1597,26 @@ async function main() {
   const bindHost = args.host || process.env.BRIDGE_HOST || '';
   state.port = port;
   state.legacyHost = bindHost || null;
+
+  // Optional HTTPS: --tls-cert + --tls-key (PEM). Without them the gateway speaks HTTP.
+  let tlsOptions = null;
+  if (args.tlsCert || args.tlsKey) {
+    if (!args.tlsCert || !args.tlsKey) {
+      console.error('--tls-cert and --tls-key must be passed together');
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      tlsOptions = { cert: fs.readFileSync(args.tlsCert), key: fs.readFileSync(args.tlsKey), minVersion: 'TLSv1.2' };
+      state.tls = true;
+    } catch (e) {
+      console.error(`Could not read the TLS certificate/key: ${e.message}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const createServer = tlsOptions ? (h) => https.createServer(tlsOptions, h) : (h) => http.createServer(h);
+  const scheme = state.tls ? 'https' : 'http';
 
   state.kick = createKickController({
     auth: state.auth,
@@ -1343,8 +1629,18 @@ async function main() {
       cdp: adapter.cdp,
       getActiveDevices: getActiveRemoteDevices,
       getAsk: () => (state.kick ? state.kick.ask() : null),
-      onStop: stopActiveRemoteDevices,
-      onAnswer: (kind) => (state.kick ? state.kick.answer(kind) : null),
+      onStop: () => {
+        const r = stopActiveRemoteDevices();
+        if (state.audit) state.audit.add('overlay.stop', { disconnected: r.disconnected, held: r.held, revoked: r.revoked });
+        return r;
+      },
+      onAnswer: (kind) => {
+        const r = state.kick ? state.kick.answer(kind) : null;
+        if (state.audit) {
+          state.audit.add(kind === 'revoke' ? 'overlay.revoke_confirmed' : 'overlay.keep_device', { ok: !!(r && r.ok), count: r && r.count });
+        }
+        return r;
+      },
       log: (m) => console.log(m),
     });
   }
@@ -1358,35 +1654,38 @@ async function main() {
     if (Number.isFinite(extra.projects)) console.log(`Collections: ${extra.projects}`);
     console.log('');
     console.log(`Remote-control password: ${state.auth.passwordSet() ? 'set' : 'not set (node bridge.mjs --set-password)'}`);
-    console.log(`Access admin page: http://127.0.0.1:${port}/admin`);
-    console.log(`Connections window: http://127.0.0.1:${port}/connections  (open bridge\\connections.cmd)`);
+    console.log(`Access admin page:  ${scheme}://127.0.0.1:${port}/admin`);
+    console.log(`Connections window: ${scheme}://127.0.0.1:${port}/connections  (open bridge\\connections.cmd)`);
+    console.log(`Phone pairing QR:   ${scheme}://127.0.0.1:${port}/pair  (one-time code, 5 minutes)`);
+    console.log(`LAN discovery:      ${state.discoveryEnabled ? `on (UDP ${port})` : 'off'}`);
     if (legacyHost) {
-      console.log(`Listening on http://${legacyHost}:${port} (fixed bind: Tailscale / Wi-Fi switching is off)`);
-      for (const u of interfaceUrls(port, legacyHost)) console.log(`  ${u.label}: ${u.url}`);
+      console.log(`Listening on ${scheme}://${legacyHost}:${port} (fixed bind: Tailscale / Wi-Fi switching is off)`);
+      for (const u of interfaceUrls(port, legacyHost)) console.log(`  ${u.label}: ${u.url.replace(/^http:/, scheme + ':')}`);
     } else {
-      console.log(`Local: http://127.0.0.1:${port}`);
+      console.log(`Local: ${scheme}://127.0.0.1:${port}`);
       const rt = state.net.runtime();
       for (const v of ['tailscale', 'wifi']) {
         const label = v === 'tailscale' ? 'Tailscale' : 'Wi-Fi';
         const r = rt[v];
         let line;
         if (!state.netEnabled[v]) line = 'turned off in the Connections window';
-        else if (r.bound) line = `http://${r.address}:${port}`;
+        else if (r.bound) line = `${scheme}://${r.address}:${port}`;
         else if (r.error) line = `not listening (${r.error})`;
         else line = v === 'tailscale' ? 'not connected (start Tailscale)' : 'no Wi-Fi/LAN address';
         console.log(`  ${(label + ':').padEnd(11)}${line}`);
       }
     }
     console.log('');
-    console.log('Phone: enter the PC address (IP:port) and tap Connect. A remembered device signs in without a password;');
-    console.log('a new device asks for the remote-control password, then approve it in the admin page.');
+    console.log('Phone: scan the QR at the Phone pairing QR address, or enter IP:port and tap Connect.');
+    console.log('A remembered device signs in without a password; a new device needs the password or the QR code, then');
+    console.log('approve it in the admin page.');
     if (state.indicator) state.indicator.start();
   };
 
   let server = null;
   if (bindHost) {
     // Explicit --host / BRIDGE_HOST: fixed single bind, the old behaviour.
-    server = http.createServer(handle);
+    server = createServer(handle);
     server.on('error', (e) => {
       console.error(`server error: ${e.message}`);
       process.exitCode = 1;
@@ -1398,6 +1697,8 @@ async function main() {
       port,
       handler: handle,
       enabled: state.netEnabled,
+      createServer,
+      scheme,
       log: (m) => console.log(m),
     });
     const ok = await state.net.start();
@@ -1405,11 +1706,30 @@ async function main() {
     await printBanner(null);
   }
 
+  // LAN discovery: answer UDP probes on the same port number as the HTTP listener.
+  if (state.discoveryEnabled) {
+    state.discovery = createDiscoveryResponder({
+      port,
+      log: (m) => console.log(m),
+      getInfo: () => buildDiscoveryAnswer({
+        name: os.hostname(),
+        port,
+        version: VERSION,
+        harness: adapter.id,
+        tls: state.tls,
+        addresses: pairAddressOptions().filter((a) => a.kind === 'wifi' || a.kind === 'tailscale'),
+      }),
+    });
+    await state.discovery.start();
+  }
+
   const shutdown = () => {
     try { if (state.indicator) state.indicator.stop(); } catch {}
+    try { if (state.discovery) state.discovery.close(); } catch {}
     try { if (state.events) state.events.close(); } catch {}
     try { if (adapter && adapter.close) adapter.close(); } catch {}
     const done = () => process.exit(0);
+    state.discovery = null;
     if (state.net) state.net.close().then(done, done);
     else if (server) server.close(done);
     else done();

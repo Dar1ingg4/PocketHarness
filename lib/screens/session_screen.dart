@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_recognition_error.dart' show SpeechRecognitionError;
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -8,6 +9,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../api.dart';
 import '../app_settings.dart';
 import '../control_text.dart';
+import '../drafts.dart';
 import '../events.dart';
 import '../models.dart';
 import '../platform_native.dart';
@@ -98,6 +100,13 @@ class _SessionScreenState extends State<SessionScreen> {
   bool _stickToBottom = false;
   bool _wasAtBottomOnFocus = false;
 
+  // "Jump to latest" pill: the user scrolled up and new blocks keep arriving.
+  bool _atBottom = true;
+  int _unseenCount = 0;
+
+  // Composer drafts (per session, persisted across app restarts)
+  Timer? _draftTimer;
+
   // Send queue (Bionic only; polled when the harness supports it)
   List<QueueItem> _queueItems = const [];
   bool _queueSupported = true;
@@ -142,8 +151,63 @@ class _SessionScreenState extends State<SessionScreen> {
       if (mounted) setState(() => _appVersion = v);
     });
     _composerFocus.addListener(_onFocusChanged);
+    final draft = DraftStore.load(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
+    if (draft.isNotEmpty) {
+      _composer.text = draft;
+      _hasText = true;
+    }
+    _scroll.addListener(_onScroll);
     _events.focus(widget.projectId, widget.sessionId);
     _syncPolling();
+  }
+
+  void _onScroll() {
+    final nb = _nearBottom;
+    if (nb == _atBottom) return;
+    if (!mounted) return;
+    setState(() {
+      _atBottom = nb;
+      if (nb) _unseenCount = 0;
+    });
+  }
+
+  void _jumpToLatest() {
+    setState(() => _unseenCount = 0);
+    if (!_scroll.hasClients) return;
+    if (_nearBottom) {
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    } else {
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _copyText(String text) {
+    if (text.trim().isEmpty) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    _toast('Copied');
+  }
+
+  void _saveDraftSoon() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 400), () {
+      DraftStore.save(
+        widget.prefs,
+        widget.client.baseUrl,
+        widget.projectId,
+        widget.sessionId,
+        _composer.text,
+      );
+    });
+  }
+
+  void _clearDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    unawaited(DraftStore.clear(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId));
   }
 
   // ---------------------------------------------------------------------------
@@ -227,6 +291,17 @@ class _SessionScreenState extends State<SessionScreen> {
   void dispose() {
     _timer?.cancel();
     _autoReconnectTimer?.cancel();
+    _draftTimer?.cancel();
+    if (_composer.text.isNotEmpty) {
+      unawaited(DraftStore.save(
+        widget.prefs,
+        widget.client.baseUrl,
+        widget.projectId,
+        widget.sessionId,
+        _composer.text,
+      ));
+    }
+    _scroll.removeListener(_onScroll);
     _events.state.removeListener(_onEventsState);
     for (final s in _eventSubs) {
       s.cancel();
@@ -303,6 +378,11 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   void _scrollToBottomSoon() {
+    if (_unseenCount != 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _unseenCount != 0) setState(() => _unseenCount = 0);
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       _scroll.jumpTo(_scroll.position.maxScrollExtent);
@@ -349,12 +429,20 @@ class _SessionScreenState extends State<SessionScreen> {
       if (!page.unchanged) {
         final wasBottom = _nearBottom || _stickToBottom;
         _stickToBottom = false;
+        final hadBlocks = _blocks.isNotEmpty;
         // Merge the fresh newest page with any older pages the user already
         // loaded: everything before the first overlapping block is older.
         final freshIds = <String>{
           for (final b in page.blocks)
             if (b['id'] is String) b['id'] as String,
         };
+        final oldIds = <String>{
+          for (final b in _blocks)
+            if (b['id'] is String) b['id'] as String,
+        };
+        final newCount = wasBottom
+            ? 0
+            : page.blocks.where((b) => b['id'] is String && !oldIds.contains(b['id'])).length;
         var cut = _blocks.length;
         for (var i = 0; i < _blocks.length; i++) {
           final id = _blocks[i]['id'];
@@ -374,6 +462,7 @@ class _SessionScreenState extends State<SessionScreen> {
           _head = page.headEntryId;
           if (!hasOlderLoaded) _nextOlder = page.nextOlder;
           _totalEntries = page.totalEntries;
+          if (hadBlocks && !wasBottom && newCount > 0) _unseenCount += newCount;
         });
         if (wasBottom) _scrollToBottomSoon();
       } else if (page.session != null) {
@@ -614,6 +703,12 @@ class _SessionScreenState extends State<SessionScreen> {
       setState(() => _hasText = has);
     }
     _slashWasActive = slash;
+    if (has) {
+      _saveDraftSoon();
+    } else {
+      _draftTimer?.cancel();
+      _draftTimer = null;
+    }
     if (slash && !_slashLoaded && !_slashLoading && DateTime.now().difference(_slashLastAttempt) > const Duration(seconds: 4)) {
       _loadSlashCommands();
     }
@@ -671,6 +766,7 @@ class _SessionScreenState extends State<SessionScreen> {
     if (!mounted) return;
     if (r.ok) {
       _composer.clear();
+      _clearDraft();
       _stickToBottom = true;
       setState(() {
         _hasText = false;
@@ -763,6 +859,7 @@ class _SessionScreenState extends State<SessionScreen> {
     if (!mounted) return;
     if (r.ok) {
       _composer.clear();
+      _clearDraft();
       _stickToBottom = true;
       setState(() {
         _hasText = false;
@@ -1390,7 +1487,22 @@ class _SessionScreenState extends State<SessionScreen> {
       body: Column(
         children: [
           if (meta?.isAwaitingApproval == true) const _ApprovalBanner(),
-          Expanded(child: _buildBody()),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(child: _buildBody()),
+                if (!_atBottom && !_loading && _blocks.isNotEmpty)
+                  Positioned(
+                    right: 12,
+                    bottom: 10,
+                    child: _JumpToLatestPill(
+                      count: _unseenCount,
+                      onTap: _jumpToLatest,
+                    ),
+                  ),
+              ],
+            ),
+          ),
           if (_pendingElsewhere)
             _NoticeBar(
               icon: Icons.hourglass_top_rounded,
@@ -1563,13 +1675,18 @@ class _SessionScreenState extends State<SessionScreen> {
   Widget _buildTranscriptItem(TranscriptItem item, {required bool isLast}) {
     switch (item) {
       case UserItem():
-        return BlockView(block: item.block, client: widget.client, onOpenSession: _openSubSession);
+        return BlockView(
+          block: item.block,
+          client: widget.client,
+          onOpenSession: _openSubSession,
+          onCopyText: _copyText,
+        );
       case BlockItem():
         return BlockView(block: item.block, client: widget.client, onOpenSession: _openSubSession);
       case TextItem():
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 3, 12, 3),
-          child: AppMarkdown(item.text),
+          child: AppMarkdown(item.text, onLongPress: () => _copyText(item.text)),
         );
       case TurnSummaryItem():
         return TurnSummaryLine(durationMs: item.durationMs);
@@ -1588,6 +1705,50 @@ class _SessionScreenState extends State<SessionScreen> {
           onOpenSession: _openSubSession,
         );
     }
+  }
+}
+
+class _JumpToLatestPill extends StatelessWidget {
+  const _JumpToLatestPill({required this.count, required this.onTap});
+
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = count > 0 ? '$count new ${count == 1 ? 'message' : 'messages'}' : 'Jump to latest';
+    return Material(
+      color: BColor.panelHi,
+      elevation: 4,
+      shadowColor: Colors.black54,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: count > 0 ? BColor.accent : BColor.borderHi),
+      ),
+      child: InkWell(
+        key: const Key('session-jump-latest'),
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.arrow_downward_rounded, size: 16, color: count > 0 ? BColor.accent : BColor.dim),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: count > 0 ? BColor.text : BColor.dim,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

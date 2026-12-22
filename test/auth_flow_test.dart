@@ -86,7 +86,7 @@ void main() {
         final body = await utf8.decoder.bind(req).join();
         Map<String, dynamic> j = {};
         if (body.trim().isNotEmpty) j = Map<String, dynamic>.from(jsonDecode(body) as Map);
-        seen.add({'path': req.uri.path, 'auth': req.headers.value('authorization') ?? '', 'body': j});
+        seen.add({'path': req.uri.path, 'method': req.method, 'auth': req.headers.value('authorization') ?? '', 'body': j});
         req.response.headers.contentType = ContentType.json;
         if (req.uri.path == '/api/auth/login') {
           if (j['token'] == 'phd_remembered') {
@@ -103,6 +103,8 @@ void main() {
           }
         } else if (req.uri.path == '/api/auth/request') {
           req.response.write(jsonEncode({'ok': true, 'requestId': 'r1', 'pollToken': 'p1', 'expiresAt': 123}));
+        } else if (req.uri.path == '/api/auth/disconnect') {
+          req.response.write(jsonEncode({'ok': true}));
         } else if (req.uri.path == '/api/auth/revoke-self') {
           req.response.write(jsonEncode({'ok': true}));
         } else {
@@ -147,6 +149,15 @@ void main() {
       expect(req.requestId, 'r1');
       expect(seen.last['body']['clientId'], 'd' * 32);
       expect(seen.last['body']['password'], 'secret-1214');
+    });
+
+    test('disconnectSelf tells the PC the device went offline (keeps the key)', () async {
+      final client = ApiClient(baseUrl: base, token: 'phd_remembered');
+      addTearDown(client.close);
+      await client.disconnectSelf();
+      expect(seen.last['path'], '/api/auth/disconnect');
+      expect(seen.last['method'], 'POST');
+      expect(seen.last['auth'], 'Bearer phd_remembered');
     });
 
     test('revokeSelf posts with the device bearer token', () async {
