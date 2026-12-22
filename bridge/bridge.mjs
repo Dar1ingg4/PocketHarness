@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v1.6.0
+ * PocketHarness gateway v1.9.0
  *
  * A tiny zero-dependency HTTP gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -53,8 +53,9 @@ import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
 import { listHostDir } from './hostfiles.mjs';
+import { createEventHub, EVENTS_PROTOCOL, HEARTBEAT_MS } from './events.mjs';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -188,6 +189,7 @@ const state = {
   port: DEFAULT_PORT,
   adminHtml: '',
   uploads: null,
+  events: null,
 };
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
@@ -324,9 +326,40 @@ async function handle(req, res) {
     if (segments.length === 3 && segments[1] === 'auth' && segments[2] === 'revoke-self') {
       if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
       const ok = !!principal.id && state.auth.revokeDevice(principal.id);
-      if (principal.id) state.remoteActivity.delete(principal.id);
+      if (principal.id) {
+        state.remoteActivity.delete(principal.id);
+        if (state.events) state.events.revokeDevice(principal.id);
+      }
       if (ok) console.log(`[auth] device ${principal.id} ("${principal.name}") revoked its own access from the phone`);
       sendJson(req, res, 200, { ok });
+      return;
+    }
+
+    // ---- Live events (SSE): one long-lived stream instead of polling ----------
+    // GET /api/events — text/event-stream with hello / control.status /
+    // session.updated / queue / sessions.changed / device.revoked events.
+    if (segments.length === 2 && segments[1] === 'events') {
+      if (method !== 'GET') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+      if (!state.events) { sendError(req, res, 503, 'events_unavailable', 'Live events are not available'); return; }
+      state.events.handleStream(req, res, principal, bearerFromReq(req));
+      return;
+    }
+
+    // POST /api/events/focus — { streamId, projectId, sessionId }: which session
+    // the stream is watching ('' clears the focus).
+    if (segments.length === 3 && segments[1] === 'events' && segments[2] === 'focus') {
+      if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+      if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+      if (!state.events) { sendError(req, res, 503, 'events_unavailable', 'Live events are not available'); return; }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (e) {
+        sendError(req, res, 400, 'bad_request', e.message);
+        return;
+      }
+      state.events.handleFocus(req, res, principal, body || {});
       return;
     }
 
@@ -533,7 +566,9 @@ async function handle(req, res) {
           }
         }
         try {
-          sendJson(req, res, 200, await adapter.controlAction(action, body || {}));
+          const out = await adapter.controlAction(action, body || {});
+          if (state.events) state.events.pulse();
+          sendJson(req, res, 200, out);
         } catch (e) {
           if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
           else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
@@ -563,6 +598,7 @@ async function handle(req, res) {
         hostname: os.hostname(),
         platform: process.platform,
         serverTime: Date.now(),
+        events: { protocol: EVENTS_PROTOCOL, heartbeatMs: HEARTBEAT_MS },
         ...extra,
         harness: {
           id: adapter.id,
@@ -731,7 +767,10 @@ function stopActiveRemoteDevices() {
   }
   const revoked = [];
   for (const id of ids) {
-    if (state.auth && state.auth.revokeDevice(id)) revoked.push(id);
+    if (state.auth && state.auth.revokeDevice(id)) {
+      revoked.push(id);
+      if (state.events) state.events.revokeDevice(id);
+    }
   }
   state.remoteActivity.clear();
   console.log(`[auth] Revoke confirmed in the harness overlay — disconnected: ${revoked.length ? revoked.join(', ') : 'none'}`);
@@ -985,6 +1024,7 @@ async function handleAdmin(req, res, method, segments) {
     const ok = state.auth.revokeDevice(id);
     if (!ok) { sendError(req, res, 404, 'unknown_device', 'Device not found'); return; }
     state.remoteActivity.delete(id); // drop it from the Bionic overlay right away
+    if (state.events) state.events.revokeDevice(id);
     sendJson(req, res, 200, { ok: true });
     return;
   }
@@ -1134,6 +1174,15 @@ async function main() {
   }
   state.adapter = adapter;
 
+  // ---- Live events (SSE) ---------------------------------------------------------
+  state.events = createEventHub({
+    getAdapter: () => state.adapter,
+    getAuth: () => state.auth,
+    version: VERSION,
+    log: (m) => console.log(m),
+    touch: (p) => noteRemoteActivity(p),
+  });
+
   // ---- Server ------------------------------------------------------------------
   const port = args.port || Number(process.env.BRIDGE_PORT) || DEFAULT_PORT;
   const host = args.host || process.env.BRIDGE_HOST || '0.0.0.0';
@@ -1174,6 +1223,7 @@ async function main() {
 
   const shutdown = () => {
     try { if (state.indicator) state.indicator.stop(); } catch {}
+    try { if (state.events) state.events.close(); } catch {}
     try { if (adapter && adapter.close) adapter.close(); } catch {}
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 600).unref();

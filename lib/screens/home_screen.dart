@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../control_text.dart';
+import '../events.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
@@ -43,6 +44,12 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _pendingSessionId;
   bool _creatingChat = false;
 
+  // Live events (SSE): pushes the composer status and session list changes.
+  late final GatewayEvents _events;
+  final List<StreamSubscription<dynamic>> _eventSubs = [];
+  Timer? _sessionsDebounce;
+  bool _reloadingList = false;
+
   // In-app updates: newer release found by the silent check + app version.
   ReleaseInfo? _update;
   bool _updateDismissed = false;
@@ -53,9 +60,65 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadViewed();
     _load();
+    _bindEvents();
     _pollControl();
-    _controlTimer = Timer.periodic(const Duration(seconds: 5), (_) => _pollControl());
+    _onEventsState();
     _initUpdates();
+  }
+
+  void _bindEvents() {
+    _events = widget.client.events;
+    _events.state.addListener(_onEventsState);
+    _eventSubs.add(_events.controlStatus.listen((st) {
+      if (!mounted) return;
+      _applyControlStatus(st);
+    }));
+    _eventSubs.add(_events.sessionsChanged.listen((_) {
+      if (!mounted || _loading) return;
+      _sessionsDebounce?.cancel();
+      _sessionsDebounce = Timer(const Duration(milliseconds: 350), _reloadSessions);
+    }));
+    _eventSubs.add(_events.revoked.listen((_) {
+      if (mounted) _load();
+    }));
+    _events.start();
+  }
+
+  void _applyControlStatus(ControlStatus st) {
+    if (!mounted) return;
+    final pendingId = (st.available && st.active && st.pending != null) ? st.composer?.sessionId : null;
+    if (pendingId != _pendingSessionId) setState(() => _pendingSessionId = pendingId);
+  }
+
+  // Polling is only the fallback when the live events stream is not available.
+  void _onEventsState() {
+    if (!mounted) return;
+    if (_events.isLive) {
+      _controlTimer?.cancel();
+      _controlTimer = null;
+    } else {
+      _controlTimer ??= Timer.periodic(const Duration(seconds: 5), (_) => _pollControl());
+    }
+  }
+
+  // Light refresh of the project / session lists after a sessions.changed event.
+  Future<void> _reloadSessions() async {
+    if (_reloadingList || !mounted) return;
+    _reloadingList = true;
+    try {
+      final projects = await widget.client.projects();
+      final results = await Future.wait(projects.map((p) => widget.client.sessions(p.id, includeTransient: true)));
+      if (!mounted) return;
+      setState(() {
+        _projects = projects;
+        _payloads = {for (var i = 0; i < projects.length; i++) projects[i].id: results[i]};
+        _error = null;
+      });
+    } catch (_) {
+      // Keep the last good list; the next change or a manual refresh retries.
+    } finally {
+      _reloadingList = false;
+    }
   }
 
   Future<void> _initUpdates() async {
@@ -82,6 +145,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _controlTimer?.cancel();
+    _sessionsDebounce?.cancel();
+    _events.state.removeListener(_onEventsState);
+    for (final s in _eventSubs) {
+      s.cancel();
+    }
+    _eventSubs.clear();
     super.dispose();
   }
 
@@ -91,8 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final st = await widget.client.controlStatus();
       if (!mounted) return;
-      final pendingId = (st.available && st.active && st.pending != null) ? st.composer?.sessionId : null;
-      if (pendingId != _pendingSessionId) setState(() => _pendingSessionId = pendingId);
+      _applyControlStatus(st);
     } catch (_) {
       // The list still works without remote control.
     } finally {
@@ -163,6 +231,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
+      if (mounted) widget.client.events.focus(null, null);
     } else {
       await _openSession(pid, pname, found);
     }
@@ -262,7 +331,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
-    if (mounted) _load(silent: true);
+    if (!mounted) return;
+    widget.client.events.focus(null, null);
+    _load(silent: true);
   }
 
   void _openSettings() {

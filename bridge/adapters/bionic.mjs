@@ -1349,6 +1349,55 @@ function resolveFile(pid, key) {
 
 const SESSION_COLUMNS = 'session_id, session_name, suggested_session_name, committed_head_entry_id, session_json, updated_timestamp, is_transient, is_temporary, parent_session_id, companion_session_as, has_unread';
 
+// Watches the projects' SQLite files (ng-sessions.sqlite and its -wal/-shm
+// companions). Any change calls onChange({ projectId }) so the SSE hub can
+// push live updates instead of the phone polling.
+function startProjectWatch(projectsRoot, onChange) {
+  const watchers = new Map(); // dir -> FSWatcher
+  let closed = false;
+  const addFor = (pid) => {
+    const dir = path.join(projectsRoot, pid, '.internal');
+    if (watchers.has(dir)) return;
+    try {
+      const w = fs.watch(dir, (evt, name) => {
+        if (closed) return;
+        const n = String(name || '');
+        if (n && !n.startsWith('ng-sessions')) return;
+        onChange({ projectId: pid });
+      });
+      w.on('error', () => { try { w.close(); } catch {} watchers.delete(dir); });
+      watchers.set(dir, w);
+    } catch {}
+  };
+  const scan = () => {
+    let entries = [];
+    try { entries = fs.readdirSync(projectsRoot, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (ent && ent.isDirectory()) addFor(ent.name);
+    }
+  };
+  scan();
+  let rootWatcher = null;
+  try {
+    rootWatcher = fs.watch(projectsRoot, () => {
+      if (closed) return;
+      scan();
+      onChange({ projectId: '' });
+    });
+  } catch {}
+  const timer = setInterval(scan, 30000);
+  if (timer.unref) timer.unref();
+  return {
+    close() {
+      closed = true;
+      clearInterval(timer);
+      try { if (rootWatcher) rootWatcher.close(); } catch {}
+      for (const w of watchers.values()) { try { w.close(); } catch {} }
+      watchers.clear();
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Adapter factory
 // ---------------------------------------------------------------------------
@@ -1508,6 +1557,15 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
       if (!cdp) throw adapterError(502, 'control_unavailable', 'Bionic CDP is not available');
       const value = await cdp.evaluate(expression);
       return value === undefined ? null : value;
+    },
+
+    // Live change feed for the SSE hub: fs.watch on every project's SQLite
+    // files. Returns { close() } or null when the projects folder is missing.
+    watch(onChange) {
+      try {
+        if (!fs.existsSync(state.projectsRoot)) return null;
+      } catch { return null; }
+      return startProjectWatch(state.projectsRoot, onChange);
     },
 
     close() {

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'events.dart';
 import 'models.dart';
 
 class ApiException implements Exception {
@@ -81,6 +82,10 @@ class ApiClient {
 
   Set<String> _scopes;
   Set<String> _harnessCaps = {};
+  GatewayEvents? _events;
+
+  /// Shared live events connection (SSE). Created on first use.
+  GatewayEvents get events => _events ??= GatewayEvents(this);
 
   /// True when connected with the PC master token (full access, no scopes).
   bool isMaster;
@@ -522,7 +527,19 @@ class ApiClient {
     throw ApiException(text, res.statusCode, code);
   }
 
-  void close() => _http.close();
+  /// `POST /api/events/focus` — switch which session the open SSE stream is
+  /// watching (empty ids clear the focus). Older gateways answer 404.
+  Future<void> eventsFocus({required String streamId, required String projectId, required String sessionId}) async {
+    await _post('/api/events/focus', body: {'streamId': streamId, 'projectId': projectId, 'sessionId': sessionId});
+  }
+
+  void close() {
+    try {
+      _events?.dispose();
+    } catch (_) {}
+    _events = null;
+    _http.close();
+  }
 }
 
 /// Persisted connection settings (bridge URL + token + device permissions).

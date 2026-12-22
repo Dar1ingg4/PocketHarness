@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../theme.dart';
+import '../transcript.dart';
 import 'markdown.dart';
 
 Map<String, dynamic> _map(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
@@ -16,7 +17,9 @@ const _monoStyle = TextStyle(
   color: Color(0xFFD3DCE3),
 );
 
-/// Renders one normalized transcript block coming from the bridge.
+/// Renders one standalone (non-grouped) transcript block coming from the
+/// bridge: user messages, approval cards, errors, slash commands.
+/// Reasoning, tool calls and sub-session cards live inside [WorkGroupView].
 class BlockView extends StatelessWidget {
   const BlockView({super.key, required this.block, required this.client, this.onOpenSession});
 
@@ -28,26 +31,15 @@ class BlockView extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (_str(block['kind'])) {
       case 'user':
-        return _UserBlock(block: block, client: client);
-      case 'assistant':
-        return _AssistantBlock(block: block, client: client);
-      case 'toolResult':
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _ToolCallTile(call: _map(block['call']), client: client),
-        );
+        return UserBlockView(block: block, client: client);
       case 'elicitation':
-        return _ElicitationCard(block: block);
+        return ElicitationCard(block: block);
       case 'error':
-        return _ErrorCard(block: block);
+        return ErrorCard(block: block);
       case 'interrupted':
-        return const _DividerLabel(label: 'Interrupted');
+        return const DividerLabel(label: 'Interrupted');
       case 'slashCommand':
-        return _SlashCommand(block: block);
-      case 'subSessionRef':
-        return _SubSessionCard(block: block, onOpenSession: onOpenSession);
-      case 'turnSummary':
-        return _TurnSummary(block: block);
+        return SlashCommandView(block: block);
       default:
         return const SizedBox.shrink();
     }
@@ -58,8 +50,8 @@ class BlockView extends StatelessWidget {
 // User message
 // ---------------------------------------------------------------------------
 
-class _UserBlock extends StatelessWidget {
-  const _UserBlock({required this.block, required this.client});
+class UserBlockView extends StatelessWidget {
+  const UserBlockView({super.key, required this.block, required this.client});
 
   final Map<String, dynamic> block;
   final ApiClient client;
@@ -104,7 +96,7 @@ class _UserBlock extends StatelessWidget {
                 for (final img in images)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 7),
-                    child: _RemoteImage(
+                    child: RemoteImage(
                       url: _str(img['url']),
                       client: client,
                       maxHeight: 230,
@@ -172,8 +164,8 @@ class _AttachmentChip extends StatelessWidget {
   }
 }
 
-class _RemoteImage extends StatelessWidget {
-  const _RemoteImage({required this.url, required this.client, this.maxHeight = 240});
+class RemoteImage extends StatelessWidget {
+  const RemoteImage({super.key, required this.url, required this.client, this.maxHeight = 240});
 
   final String url;
   final ApiClient client;
@@ -225,66 +217,145 @@ class _RemoteImage extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Assistant message
+// Work trace: collapsible group of reasoning + tool calls (like Bionic's
+// "Worked for 16s" / "Called 3 tools, read 2 files" sections)
 // ---------------------------------------------------------------------------
 
-class _AssistantBlock extends StatelessWidget {
-  const _AssistantBlock({required this.block, required this.client});
+/// A work-trace group: reasoning, tool calls/results and sub-session cards
+/// between two plain-text answers. Collapsed by default; the expanded state
+/// is owned by the screen (so it survives new blocks arriving).
+class WorkGroupView extends StatelessWidget {
+  const WorkGroupView({
+    super.key,
+    required this.group,
+    required this.client,
+    required this.expanded,
+    required this.onToggle,
+    this.working = false,
+    this.reasoningExpanded,
+    this.onToggleReasoning,
+    this.callExpanded,
+    this.onToggleCall,
+    this.onOpenSession,
+  });
 
-  final Map<String, dynamic> block;
+  final WorkGroupItem group;
   final ApiClient client;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  /// The agent is working on this group right now (spinner in the header).
+  final bool working;
+  final bool Function(String key)? reasoningExpanded;
+  final void Function(String key)? onToggleReasoning;
+  final bool Function(String key)? callExpanded;
+  final void Function(String key)? onToggleCall;
+  final void Function(String sessionId)? onOpenSession;
 
   @override
   Widget build(BuildContext context) {
-    final segs = _maps(block['segments']);
-    if (segs.isEmpty) return const SizedBox.shrink();
+    final label = workGroupLabel(group);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 1, 12, 1),
+      padding: const EdgeInsets.fromLTRB(16, 2, 12, 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [for (final s in segs) _segment(s)],
+        children: [
+          InkWell(
+            key: ValueKey('work-toggle:${group.key}'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (working) ...[
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 1.8, color: BColor.dim),
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: BColor.dim),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    size: 17,
+                    color: BColor.dim,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.only(left: 2, right: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (group.durationMs != null && group.counts.tools > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1, bottom: 3),
+                      child: Text(
+                        workCountsLabel(group.counts),
+                        style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                      ),
+                    ),
+                  for (final e in group.entries) _entry(e),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _segment(Map<String, dynamic> s) {
-    switch (_str(s['type'])) {
-      case 'reasoning':
-        return _ReasoningTile(text: _str(s['text']));
-      case 'text':
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: AppMarkdown(_str(s['text'])),
+  Widget _entry(WorkEntry e) {
+    switch (e.kind) {
+      case WorkEntryKind.reasoning:
+        return ReasoningTile(
+          text: e.text,
+          expanded: reasoningExpanded?.call(e.key) ?? false,
+          onToggle: () => onToggleReasoning?.call(e.key),
         );
-      case 'toolCall':
-        return _ToolCallTile(call: _map(s['call']), client: client);
-      default:
-        return const SizedBox.shrink();
+      case WorkEntryKind.toolCall:
+      case WorkEntryKind.toolResult:
+        return ToolCallTile(
+          call: e.call,
+          client: client,
+          expanded: callExpanded?.call(e.key) ?? false,
+          onToggle: () => onToggleCall?.call(e.key),
+        );
+      case WorkEntryKind.subSession:
+        return SubSessionCard(block: e.block, onOpenSession: onOpenSession);
     }
   }
 }
 
-class _ReasoningTile extends StatefulWidget {
-  const _ReasoningTile({required this.text});
+class ReasoningTile extends StatelessWidget {
+  const ReasoningTile({super.key, required this.text, required this.expanded, required this.onToggle});
 
   final String text;
-
-  @override
-  State<_ReasoningTile> createState() => _ReasoningTileState();
-}
-
-class _ReasoningTileState extends State<_ReasoningTile> {
-  bool _open = false;
+  final bool expanded;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    if (widget.text.trim().isEmpty) return const SizedBox.shrink();
+    if (text.trim().isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () => setState(() => _open = !_open),
+          onTap: onToggle,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
@@ -296,7 +367,7 @@ class _ReasoningTileState extends State<_ReasoningTile> {
                 ),
                 const SizedBox(width: 2),
                 Icon(
-                  _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                   size: 17,
                   color: BColor.dim,
                 ),
@@ -304,11 +375,11 @@ class _ReasoningTileState extends State<_ReasoningTile> {
             ),
           ),
         ),
-        if (_open)
+        if (expanded)
           Padding(
             padding: const EdgeInsets.only(top: 1, bottom: 8, right: 8),
             child: Text(
-              widget.text,
+              text,
               style: const TextStyle(fontSize: 13.2, height: 1.5, color: Color(0xFF8D99A2)),
             ),
           ),
@@ -316,10 +387,6 @@ class _ReasoningTileState extends State<_ReasoningTile> {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Tool call + result
-// ---------------------------------------------------------------------------
 
 IconData toolIcon(String name) {
   switch (name) {
@@ -363,22 +430,23 @@ IconData toolIcon(String name) {
   }
 }
 
-class _ToolCallTile extends StatefulWidget {
-  const _ToolCallTile({required this.call, required this.client});
+class ToolCallTile extends StatelessWidget {
+  const ToolCallTile({
+    super.key,
+    required this.call,
+    required this.client,
+    required this.expanded,
+    required this.onToggle,
+  });
 
   final Map<String, dynamic> call;
   final ApiClient client;
-
-  @override
-  State<_ToolCallTile> createState() => _ToolCallTileState();
-}
-
-class _ToolCallTileState extends State<_ToolCallTile> {
-  bool _open = false;
+  final bool expanded;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.call;
+    final c = call;
     final name = _str(c['name']);
     final title = _str(c['title']).isNotEmpty ? _str(c['title']) : name;
     final params = _str(c['paramsText']);
@@ -392,7 +460,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
       children: [
         InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: hasDetails ? () => setState(() => _open = !_open) : null,
+          onTap: hasDetails ? onToggle : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
@@ -411,7 +479,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                     ),
                   ),
                 ),
-                if (fc != null) _FileChangeBadge(fileChanged: fc),
+                if (fc != null) FileChangeBadge(fileChanged: fc),
                 if (isError)
                   const Padding(
                     padding: EdgeInsets.only(left: 6),
@@ -419,7 +487,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                   ),
                 const SizedBox(width: 4),
                 Icon(
-                  _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                   size: 16,
                   color: BColor.muted,
                 ),
@@ -427,7 +495,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
             ),
           ),
         ),
-        if (_open) _details(params: params, result: result, isError: isError, fc: fc),
+        if (expanded) _details(params: params, result: result, isError: isError, fc: fc),
       ],
     );
   }
@@ -456,7 +524,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
     } else {
       final rtext = _str(result['text']);
       final images = _maps(result['images']);
-      if (resourcesNotEmpty(params, rtext, images)) {
+      if (params.isNotEmpty && (rtext.isNotEmpty || images.isNotEmpty)) {
         children.add(const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Divider(height: 1)));
       }
       if (rtext.isNotEmpty) {
@@ -499,7 +567,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                     style: const TextStyle(fontSize: 12, color: BColor.dim),
                   ),
                 ),
-                _FileChangeBadge(fileChanged: fc),
+                FileChangeBadge(fileChanged: fc),
               ],
             ),
           ),
@@ -509,7 +577,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
         children.add(
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: _RemoteImage(url: _str(img['url']), client: widget.client, maxHeight: 260),
+            child: RemoteImage(url: _str(img['url']), client: client, maxHeight: 260),
           ),
         );
       }
@@ -526,13 +594,10 @@ class _ToolCallTileState extends State<_ToolCallTile> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
-
-  bool resourcesNotEmpty(String params, String rtext, List<Map<String, dynamic>> images) =>
-      params.isNotEmpty && (rtext.isNotEmpty || images.isNotEmpty);
 }
 
-class _FileChangeBadge extends StatelessWidget {
-  const _FileChangeBadge({required this.fileChanged});
+class FileChangeBadge extends StatelessWidget {
+  const FileChangeBadge({super.key, required this.fileChanged});
 
   final Map<String, dynamic> fileChanged;
 
@@ -545,11 +610,9 @@ class _FileChangeBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (added != null)
-            Text('+$added', style: const TextStyle(fontSize: 11.5, color: BColor.green)),
+          if (added != null) Text('+$added', style: const TextStyle(fontSize: 11.5, color: BColor.green)),
           if (added != null && removed != null) const SizedBox(width: 4),
-          if (removed != null)
-            Text('−$removed', style: const TextStyle(fontSize: 11.5, color: BColor.red)),
+          if (removed != null) Text('−$removed', style: const TextStyle(fontSize: 11.5, color: BColor.red)),
         ],
       ),
     );
@@ -560,8 +623,8 @@ class _FileChangeBadge extends StatelessWidget {
 // Elicitation (approval request) card
 // ---------------------------------------------------------------------------
 
-class _ElicitationCard extends StatelessWidget {
-  const _ElicitationCard({required this.block});
+class ElicitationCard extends StatelessWidget {
+  const ElicitationCard({super.key, required this.block});
 
   final Map<String, dynamic> block;
 
@@ -688,8 +751,8 @@ class _ElicitationCard extends StatelessWidget {
 // Misc blocks
 // ---------------------------------------------------------------------------
 
-class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({required this.block});
+class ErrorCard extends StatelessWidget {
+  const ErrorCard({super.key, required this.block});
 
   final Map<String, dynamic> block;
 
@@ -734,8 +797,8 @@ class _ErrorCard extends StatelessWidget {
   }
 }
 
-class _DividerLabel extends StatelessWidget {
-  const _DividerLabel({required this.label});
+class DividerLabel extends StatelessWidget {
+  const DividerLabel({super.key, required this.label});
 
   final String label;
 
@@ -757,8 +820,8 @@ class _DividerLabel extends StatelessWidget {
   }
 }
 
-class _SlashCommand extends StatelessWidget {
-  const _SlashCommand({required this.block});
+class SlashCommandView extends StatelessWidget {
+  const SlashCommandView({super.key, required this.block});
 
   final Map<String, dynamic> block;
 
@@ -779,8 +842,8 @@ class _SlashCommand extends StatelessWidget {
   }
 }
 
-class _SubSessionCard extends StatelessWidget {
-  const _SubSessionCard({required this.block, this.onOpenSession});
+class SubSessionCard extends StatelessWidget {
+  const SubSessionCard({super.key, required this.block, this.onOpenSession});
 
   final Map<String, dynamic> block;
   final void Function(String sessionId)? onOpenSession;
@@ -790,7 +853,7 @@ class _SubSessionCard extends StatelessWidget {
     final sid = _str(block['sessionId']);
     final title = _str(block['title']);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 5, 14, 5),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Material(
         color: BColor.panel,
         borderRadius: BorderRadius.circular(12),
@@ -828,21 +891,21 @@ class _SubSessionCard extends StatelessWidget {
   }
 }
 
-class _TurnSummary extends StatelessWidget {
-  const _TurnSummary({required this.block});
+/// The small "Worked for 16s" line of a turn that had no tool calls or
+/// reasoning at all (nothing to fold into a [WorkGroupView]).
+class TurnSummaryLine extends StatelessWidget {
+  const TurnSummaryLine({super.key, required this.durationMs});
 
-  final Map<String, dynamic> block;
+  final int durationMs;
 
   @override
   Widget build(BuildContext context) {
-    final ms = block['durationMs'];
-    if (ms is! num) return const SizedBox.shrink();
     return Align(
       alignment: Alignment.centerRight,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
         child: Text(
-          'Worked for ${formatDuration(ms.toDouble())}',
+          'Worked for ${formatDuration(durationMs.toDouble())}',
           style: const TextStyle(fontSize: 11.5, color: BColor.muted),
         ),
       ),

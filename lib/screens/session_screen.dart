@@ -7,14 +7,17 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../api.dart';
 import '../control_text.dart';
+import '../events.dart';
 import '../models.dart';
 import '../slash_commands.dart';
 import '../theme.dart';
+import '../transcript.dart';
 import '../updater.dart';
 import '../widgets/attachments_sheet.dart';
 import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
 import '../widgets/limits_sheet.dart';
+import '../widgets/markdown.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
 import '../widgets/queue_panel.dart';
@@ -60,8 +63,20 @@ class _SessionScreenState extends State<SessionScreen> {
   bool _loading = true;
   bool _loadingOlder = false;
   bool _polling = false;
+  bool _pollWanted = false;
   String? _error;
   Timer? _timer;
+
+  // Live events (SSE): while the stream is open there is no polling timer.
+  late final GatewayEvents _events;
+  final List<StreamSubscription<dynamic>> _eventSubs = [];
+
+  // Expanded state of the work-trace groups / "Reasoned" / tool details.
+  // Kept here (not in widget State) and keyed by stable entry keys, so an
+  // opened section stays open when the agent appends new blocks.
+  final Set<String> _openGroups = {};
+  final Set<String> _openReasoning = {};
+  final Set<String> _openTools = {};
 
   // Remote control state (CDP bridge)
   ControlStatus? _control;
@@ -111,13 +126,69 @@ class _SessionScreenState extends State<SessionScreen> {
   void initState() {
     super.initState();
     _load();
+    _bindEvents();
     _pollControl();
     _pollQueue();
     UpdateService.currentVersion().then((v) {
       if (mounted) setState(() => _appVersion = v);
     });
     _composerFocus.addListener(_onFocusChanged);
-    _timer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
+    _events.focus(widget.projectId, widget.sessionId);
+    _syncPolling();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Live events (SSE): session.updated / control.status / queue / revoked
+  // ---------------------------------------------------------------------------
+
+  void _bindEvents() {
+    _events = widget.client.events;
+    _events.state.addListener(_onEventsState);
+    _eventSubs.add(_events.sessionUpdated.listen((ev) {
+      if (!mounted) return;
+      if (ev.projectId != widget.projectId || ev.sessionId != widget.sessionId) return;
+      _poll();
+    }));
+    _eventSubs.add(_events.controlStatus.listen((st) {
+      if (!mounted) return;
+      _applyControl(st);
+    }));
+    _eventSubs.add(_events.queue.listen((ev) {
+      if (!mounted) return;
+      if (ev.projectId != widget.projectId || ev.sessionId != widget.sessionId) return;
+      _applyQueue(ev.queue);
+    }));
+    _eventSubs.add(_events.revoked.listen((_) {
+      if (!mounted) return;
+      if (!_accessLost) {
+        setState(() {
+          _accessLost = true;
+          _control = ControlStatus.offline;
+        });
+      }
+    }));
+    _events.start();
+  }
+
+  void _onEventsState() {
+    if (!mounted) return;
+    if (_events.state.value == EventsState.revoked && !_accessLost) {
+      _accessLost = true;
+      _control = ControlStatus.offline;
+    }
+    setState(() {});
+    _syncPolling();
+  }
+
+  // The periodic poll is a fallback for gateways without SSE (or while the
+  // stream is down). When the stream is live the screen is event-driven.
+  void _syncPolling() {
+    if (_events.isLive) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(const Duration(milliseconds: 2500), (_) {
       _poll();
       _pollControl();
       _pollQueue();
@@ -127,6 +198,14 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _events.state.removeListener(_onEventsState);
+    for (final s in _eventSubs) {
+      s.cancel();
+    }
+    _eventSubs.clear();
+    if (_events.isFocusedOn(widget.projectId, widget.sessionId)) {
+      _events.focus(null, null);
+    }
     try {
       _speech.cancel();
     } catch (_) {}
@@ -222,7 +301,11 @@ class _SessionScreenState extends State<SessionScreen> {
   Future<void> _poll() async {
     // _head can be null for an empty chat (new chat in a non-Bionic adapter);
     // still poll so the first message shows up without leaving the screen.
-    if (_polling || _loading || _loadingOlder || !mounted) return;
+    if (_polling) {
+      _pollWanted = true;
+      return;
+    }
+    if (_loading || _loadingOlder || !mounted) return;
     _polling = true;
     try {
       final page = await widget.client.blocks(
@@ -271,6 +354,10 @@ class _SessionScreenState extends State<SessionScreen> {
       // Keep the last good state; the next tick will retry.
     } finally {
       _polling = false;
+      if (_pollWanted && mounted) {
+        _pollWanted = false;
+        _poll();
+      }
     }
   }
 
@@ -310,23 +397,28 @@ class _SessionScreenState extends State<SessionScreen> {
   // Remote control polling + actions (CDP bridge)
   // ---------------------------------------------------------------------------
 
+  void _applyControl(ControlStatus st) {
+    if (!mounted) return;
+    final prev = _control;
+    final changed = prev == null ||
+        prev.available != st.available ||
+        prev.active != st.active ||
+        prev.composer?.sessionId != st.composer?.sessionId ||
+        prev.composer?.primaryLabel != st.composer?.primaryLabel ||
+        prev.composer?.model != st.composer?.model ||
+        prev.composer?.reasoning != st.composer?.reasoning ||
+        prev.pending?.signature != st.pending?.signature ||
+        prev.activeTitle != st.activeTitle;
+    if (changed) setState(() => _control = st);
+  }
+
   Future<void> _pollControl() async {
     if (_controlPolling || !mounted) return;
     _controlPolling = true;
     try {
       final st = await widget.client.controlStatus();
       if (!mounted) return;
-      final prev = _control;
-      final changed = prev == null ||
-          prev.available != st.available ||
-          prev.active != st.active ||
-          prev.composer?.sessionId != st.composer?.sessionId ||
-          prev.composer?.primaryLabel != st.composer?.primaryLabel ||
-          prev.composer?.model != st.composer?.model ||
-          prev.composer?.reasoning != st.composer?.reasoning ||
-          prev.pending?.signature != st.pending?.signature ||
-          prev.activeTitle != st.activeTitle;
-      if (changed) setState(() => _control = st);
+      _applyControl(st);
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException && e.statusCode == 401) {
@@ -573,43 +665,48 @@ class _SessionScreenState extends State<SessionScreen> {
   // Send queue: list, Send now, Steer, Edit, Delete
   // ---------------------------------------------------------------------------
 
+  void _applyQueue(QueuePayload q) {
+    if (!mounted) return;
+    if (!q.supported) {
+      if (_queueSupported || _queueItems.isNotEmpty) {
+        setState(() {
+          _queueSupported = false;
+          _queueItems = const [];
+        });
+      }
+      return;
+    }
+    final prev = _queueItems;
+    var same = _queueSupported && prev.length == q.items.length;
+    if (same) {
+      for (var i = 0; i < prev.length; i++) {
+        final a = prev[i];
+        final b = q.items[i];
+        if (a.id != b.id ||
+            a.text != b.text ||
+            a.isSteering != b.isSteering ||
+            a.attachments != b.attachments ||
+            a.scheduledForTimestamp != b.scheduledForTimestamp) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      setState(() {
+        _queueSupported = true;
+        _queueItems = q.items;
+      });
+    }
+  }
+
   Future<void> _pollQueue() async {
     if (_queuePolling || !mounted || _accessLost || !widget.client.harnessCan('queue')) return;
     _queuePolling = true;
     try {
       final q = await widget.client.queue(widget.projectId, widget.sessionId);
       if (!mounted) return;
-      if (!q.supported) {
-        if (_queueSupported || _queueItems.isNotEmpty) {
-          setState(() {
-            _queueSupported = false;
-            _queueItems = const [];
-          });
-        }
-        return;
-      }
-      final prev = _queueItems;
-      var same = _queueSupported && prev.length == q.items.length;
-      if (same) {
-        for (var i = 0; i < prev.length; i++) {
-          final a = prev[i];
-          final b = q.items[i];
-          if (a.id != b.id ||
-              a.text != b.text ||
-              a.isSteering != b.isSteering ||
-              a.attachments != b.attachments ||
-              a.scheduledForTimestamp != b.scheduledForTimestamp) {
-            same = false;
-            break;
-          }
-        }
-      }
-      if (!same) {
-        setState(() {
-          _queueSupported = true;
-          _queueItems = q.items;
-        });
-      }
+      _applyQueue(q);
     } catch (_) {
       // Keep the last good queue; the next tick retries.
     } finally {
@@ -1002,8 +1099,8 @@ class _SessionScreenState extends State<SessionScreen> {
     }
   }
 
-  void _openSubSession(String sessionId) {
-    Navigator.of(context).push(
+  Future<void> _openSubSession(String sessionId) async {
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SessionScreen(
           client: widget.client,
@@ -1014,6 +1111,13 @@ class _SessionScreenState extends State<SessionScreen> {
         ),
       ),
     );
+    if (mounted) _events.focus(widget.projectId, widget.sessionId);
+  }
+
+  void _toggleExpanded(Set<String> set, String key) {
+    setState(() {
+      if (!set.add(key)) set.remove(key);
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1206,6 +1310,7 @@ class _SessionScreenState extends State<SessionScreen> {
             contextTokens: meta?.contextTokens,
             totalEntries: _totalEntries,
             queuedCount: meta?.queuedCount ?? 0,
+            live: _events.isLive,
           ),
         ],
       ),
@@ -1247,11 +1352,13 @@ class _SessionScreenState extends State<SessionScreen> {
       );
     }
     final hasOlderButton = _nextOlder != null;
+    final items = buildTranscriptItems(_blocks);
+    final lastIndex = items.length - 1;
     return ListView.builder(
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(top: 4, bottom: 18),
-      itemCount: _blocks.length + (hasOlderButton ? 1 : 0),
+      itemCount: items.length + (hasOlderButton ? 1 : 0),
       itemBuilder: (context, index) {
         if (hasOlderButton && index == 0) {
           return Padding(
@@ -1268,15 +1375,44 @@ class _SessionScreenState extends State<SessionScreen> {
             ),
           );
         }
-        final block = _blocks[index - (hasOlderButton ? 1 : 0)];
-        return BlockView(
-          key: ValueKey(block['id'] ?? index),
-          block: block,
-          client: widget.client,
-          onOpenSession: _openSubSession,
+        final i = index - (hasOlderButton ? 1 : 0);
+        final item = items[i];
+        return KeyedSubtree(
+          key: ValueKey('item:${item.key}'),
+          child: _buildTranscriptItem(item, isLast: i == lastIndex),
         );
       },
     );
+  }
+
+  Widget _buildTranscriptItem(TranscriptItem item, {required bool isLast}) {
+    switch (item) {
+      case UserItem():
+        return BlockView(block: item.block, client: widget.client, onOpenSession: _openSubSession);
+      case BlockItem():
+        return BlockView(block: item.block, client: widget.client, onOpenSession: _openSubSession);
+      case TextItem():
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 3, 12, 3),
+          child: AppMarkdown(item.text),
+        );
+      case TurnSummaryItem():
+        return TurnSummaryLine(durationMs: item.durationMs);
+      case WorkGroupItem():
+        final working = isLast && _working && item.durationMs == null;
+        return WorkGroupView(
+          group: item,
+          client: widget.client,
+          expanded: _openGroups.contains(item.key),
+          onToggle: () => _toggleExpanded(_openGroups, item.key),
+          working: working,
+          reasoningExpanded: (k) => _openReasoning.contains(k),
+          onToggleReasoning: (k) => _toggleExpanded(_openReasoning, k),
+          callExpanded: (k) => _openTools.contains(k),
+          onToggleCall: (k) => _toggleExpanded(_openTools, k),
+          onOpenSession: _openSubSession,
+        );
+    }
   }
 }
 
@@ -1366,12 +1502,16 @@ class _StatusBar extends StatelessWidget {
     this.contextTokens,
     this.totalEntries,
     this.queuedCount = 0,
+    this.live = false,
   });
 
   final String projectName;
   final int? contextTokens;
   final int? totalEntries;
   final int queuedCount;
+
+  /// True while the SSE stream is open (updates arrive as events, not polls).
+  final bool live;
 
   @override
   Widget build(BuildContext context) {
@@ -1417,12 +1557,16 @@ class _StatusBar extends StatelessWidget {
                     style: const TextStyle(fontSize: 11.5, color: BColor.muted),
                   ),
                 ),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: BColor.muted, width: 1.4),
+              Tooltip(
+                message: live ? 'Live updates' : 'Polling',
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: live ? BColor.accent : null,
+                    border: live ? null : Border.all(color: BColor.muted, width: 1.4),
+                  ),
                 ),
               ),
               const SizedBox(width: 4),

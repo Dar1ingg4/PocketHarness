@@ -27,9 +27,23 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - Session transcript: user bubbles, assistant answers, rendered Markdown,
   collapsed **Reasoned** blocks, tool calls with arguments and results, changed
   file badges (+/−), approval cards, errors, sub-sessions (tap to open).
-- Live updates (polling every 2.5 s), status bar with entry count and context
-  tokens, **Load older messages** paging for huge sessions, images shown
-  inline (loaded from the gateway with the device token) and file chips.
+- **Collapsible work trace**, like the desktop harness: reasoning, tool calls
+  and sub-sessions between two direct answers are folded into one row —
+  `Worked for 12s` once the turn ends, or the live `Called 3 tools, read 1
+  file, edited 1 file` counter (plain `Worked` when there are only thoughts so
+  far). Tap to expand: every `Reasoned` block and every tool call inside opens
+  on its own; the expanded group is annotated with the full counts. Group and
+  tile state is keyed by block ids, so an open `Reasoned` or tool detail stays
+  open while the agent keeps working and new blocks arrive.
+- **Live updates over SSE** (`GET /api/events`): new blocks, turn start/end,
+  approvals, queued messages and session-list changes are pushed by the
+  gateway, and the app fetches only the new transcript page — no polling while
+  the stream is healthy (the status bar dot is blue; grey = polling fallback).
+  When the stream drops the app reconnects with backoff and polls every 2.5 s
+  meanwhile; gateways older than 1.9.0 (no `/api/events`) are polled silently.
+- Status bar with entry count and context tokens, **Load older messages**
+  paging for huge sessions, images shown inline (loaded from the gateway with
+  the device token) and file chips.
 - Any existing session can be opened.
 
 **Control** (depends on the harness adapter, see [Harnesses](#harnesses))
@@ -356,6 +370,17 @@ returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | `POST /api/user-files/remove` `{id}` | Delete a file from the user storage (`userFiles` scope; 404 if it is already gone) |
 | `GET /api/host-files?path=` | Browse host storage (`hostFiles` scope): lists a folder — without `path` the first root (the home folder). Returns `{ok, path, parent, roots: [{name, path, kind: "root"}], entries: [{name, path, kind: "dir" or "file", size, mime}], truncated}`. Folders first, hidden entries skipped, 500 entries per page. `403 outside_roots` for paths outside the allowed roots |
 
+**Live events (SSE, gateway 1.9.0+)**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/events` | Server-Sent Events stream (`view` scope, `Accept: text/event-stream`). First frame: `event: hello` `{protocol: 1, streamId, version, serverTime, heartbeatMs: 20000}`; then `control.status` (composer, pending approval, tabs — only when it changes) and, for the focused session, `session.updated` `{projectId, sessionId, headEntryId, totalEntries, generatedAt}` and `queue` `{projectId, sessionId, queue}`. `sessions.changed` `{projectId, generatedAt}` fires when a project's session store or the project list changes. `device.revoked` is sent right before the gateway revokes the device and closes the stream. A `: hb <ms>` comment every 20 s keeps the connection alive and re-checks the device token. Up to 4 streams per device (a new one replaces the oldest) |
+| `POST /api/events/focus` `{streamId, projectId, sessionId}` | Point a stream at a session (empty ids = follow nothing). The gateway sends a `session.updated` + `queue` snapshot right away when anything changed; an unknown or foreign `streamId` returns 404 `stream_not_found` |
+
+`/api/health` carries `events: {protocol: 1, heartbeatMs: 20000}` so clients can
+tell the hub is there. The stream itself is require-authenticated like every
+other `/api/*` route; `403 insufficient_scope` without `view`.
+
 **Control** (capability-gated; `not_supported` when the adapter lacks it)
 
 | Endpoint | Purpose |
@@ -495,6 +520,13 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   to finish them there. Bionic only runs a command when its menu option is
   picked, so the gateway types `/` + the command name and clicks the option;
   a `/word` that is not a built-in command is sent as ordinary text.
+- **Live updates:** the SSE stream (`/api/events`) exists in gateway 1.9.0+.
+  Older gateways answer 404 and the app silently falls back to polling every
+  2.5 s; the same fallback runs while the stream is reconnecting. On the
+  Bionic adapter the gateway watches the projects folder (`fs.watch` on
+  `projects/<id>/.internal/ng-sessions*`) and debounces the events; on a slow
+  network drive the watcher may lag, and a missed event is repaired by the
+  reconnect snapshot or the Refresh button.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
   itself. Its **Stop** asks `Revoke access?` (✓ confirm / ✕ cancel) and, when
@@ -520,6 +552,7 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 ```
 bridge/
   bridge.mjs              gateway: HTTP API, access control, admin page, overlay, adapter host
+  events.mjs              SSE hub: GET /api/events, POST /api/events/focus, heartbeat, focus, revoke notices
   adapters/
     index.mjs             adapter registry + contract; --list-harnesses
     bionic.mjs            LM Studio Bionic (SQLite read-only + CDP control)
@@ -539,6 +572,8 @@ scripts/
 lib/
   main.dart               startup, silent login of a remembered device, saved connection
   api.dart, models.dart   HTTP client, data models, scopes, harness capabilities
+  events.dart             SSE client: events, focus, reconnect with backoff, polling fallback state
+  transcript.dart         transcript items: user/text blocks, collapsible work groups (counts, durations)
   device_identity.dart    persistent clientId + per-host device keys (passwordless login)
   saved_hosts.dart        quick-connect hosts (SharedPreferences)
   control_text.dart       reasoning/model labels and error texts
@@ -572,6 +607,7 @@ controlAction(action, body) -> action result
 slashCommands({ pid, sid }) -> { commands: [...] }  capability "slashCommands"
 billing() -> { plan, limits, ... }           capability "billing"
 evaluate(expr) -> JSON value                 capability "eval"
+watch(onChange) -> { close() } | null        optional: call onChange() when sessions change (SSE sessions.changed)
 close()
 ```
 
