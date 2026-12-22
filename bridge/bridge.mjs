@@ -52,8 +52,9 @@ import { createAuth, ALL_SCOPES } from './auth.mjs';
 import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
+import { listHostDir } from './hostfiles.mjs';
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -225,6 +226,16 @@ const ACTION_CAPABILITY = {
   slash_command: 'slashCommands',
 };
 
+// Which file-storage permissions a prompt's attachments require.
+function attachmentScopeKinds(list) {
+  const out = new Set();
+  for (const a of list) {
+    const isHost = a && typeof a === 'object' && typeof a.hostPath === 'string' && a.hostPath.length > 0;
+    out.add(isHost ? 'hostFiles' : 'userFiles');
+  }
+  return out;
+}
+
 // Permission scope needed for each control action (default: send).
 function scopeForAction(action) {
   if (action === 'model' || action === 'reasoning') return 'models';
@@ -333,10 +344,11 @@ async function handle(req, res) {
       return;
     }
 
-    // POST /api/uploads — phone attachment upload (raw bytes, name in X-File-Name)
+    // POST /api/uploads — upload to the user's storage (raw bytes, name in X-File-Name).
+    // Needs its own "userFiles" permission: "send" alone cannot push files.
     if (segments.length === 2 && segments[1] === 'uploads') {
       if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
-      if (!hasScope(principal, 'send')) { denyScope(req, res, 'send'); return; }
+      if (!hasScope(principal, 'userFiles')) { denyScope(req, res, 'userFiles'); return; }
       if (!adapter.capabilities.includes('attachments')) {
         sendError(req, res, 400, 'not_supported', 'This harness does not support attachments');
         return;
@@ -361,6 +373,47 @@ async function handle(req, res) {
       } catch (e) {
         sendError(req, res, 500, 'upload_failed', e.message || 'Could not store the upload');
       }
+      return;
+    }
+
+    // ---- User storage: files uploaded from the phone -------------------------
+    // GET /api/user-files — files kept in the user's storage on the PC
+    if (segments.length === 2 && segments[1] === 'user-files') {
+      if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      if (!hasScope(principal, 'userFiles')) { denyScope(req, res, 'userFiles'); return; }
+      if (!state.uploads) { sendError(req, res, 503, 'uploads_unavailable', 'Upload storage is not ready'); return; }
+      try { state.uploads.cleanup(); } catch {}
+      sendJson(req, res, 200, { ok: true, files: state.uploads.list() });
+      return;
+    }
+
+    // POST /api/user-files/remove — delete a file from the user's storage
+    if (segments.length === 3 && segments[1] === 'user-files' && segments[2] === 'remove') {
+      if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+      if (!hasScope(principal, 'userFiles')) { denyScope(req, res, 'userFiles'); return; }
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (e) {
+        sendError(req, res, 400, 'bad_request', e.message);
+        return;
+      }
+      const id = body && typeof body.id === 'string' ? body.id : '';
+      if (!id) { sendError(req, res, 400, 'bad_request', 'Expected JSON body {"id": "..."}'); return; }
+      const ok = state.uploads ? state.uploads.remove(id) : false;
+      if (!ok) { sendError(req, res, 404, 'not_found', 'File not found'); return; }
+      sendJson(req, res, 200, { ok: true });
+      return;
+    }
+
+    // ---- Host storage: folders and files on the PC --------------------------
+    // GET /api/host-files?path= — lists a folder (no path: the home folder)
+    if (segments.length === 2 && segments[1] === 'host-files') {
+      if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      if (!hasScope(principal, 'hostFiles')) { denyScope(req, res, 'hostFiles'); return; }
+      const r = listHostDir(url.searchParams.get('path') || '');
+      if (!r.ok) { sendError(req, res, r.status || 400, r.error, r.message || r.error); return; }
+      sendJson(req, res, 200, r);
       return;
     }
 
@@ -414,6 +467,23 @@ async function handle(req, res) {
         return;
       }
 
+      // GET /api/control/billing — plan and usage limits of the harness account
+      if (action === 'billing') {
+        if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+        if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+        if (!adapter.capabilities.includes('billing') || typeof adapter.billing !== 'function') {
+          sendJson(req, res, 200, { ok: true, supported: false, available: false, limits: [] });
+          return;
+        }
+        try {
+          sendJson(req, res, 200, await adapter.billing());
+        } catch (e) {
+          if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
+          else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
+        }
+        return;
+      }
+
       // POST /api/control/eval — run JS in the harness renderer (Bionic debug helper)
       if (action === 'eval') {
         if (!hasScope(principal, 'admin')) { denyScope(req, res, 'admin'); return; }
@@ -454,6 +524,13 @@ async function handle(req, res) {
         } catch (e) {
           sendError(req, res, 400, 'bad_request', e.message);
           return;
+        }
+        // Attachments from the user's storage ({id} / plain ids) need "userFiles";
+        // files attached from the host's storage ({hostPath}) need "hostFiles".
+        if (action === 'prompt' && body && Array.isArray(body.attachments)) {
+          for (const scope of attachmentScopeKinds(body.attachments)) {
+            if (!hasScope(principal, scope)) { denyScope(req, res, scope); return; }
+          }
         }
         try {
           sendJson(req, res, 200, await adapter.controlAction(action, body || {}));

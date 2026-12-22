@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { adapterError } from './errors.mjs';
+import { readHostFile } from '../hostfiles.mjs';
 
 const TOOL_RESULT_TEXT_LIMIT = 12000;
 const PARAMS_TEXT_LIMIT = 20000;
@@ -143,6 +144,78 @@ function storeKeyFromSha(shaB64) {
 
 function fileUrl(pid, key) {
   return key ? `/api/projects/${encodeURIComponent(pid)}/files/${key}` : null;
+}
+
+// ---------------------------------------------------------------------------
+// Billing / usage limits
+// ---------------------------------------------------------------------------
+
+function microString(v) {
+  if (typeof v === 'string' && /^-?\d+$/.test(v)) return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(Math.round(v));
+  return null;
+}
+
+/**
+ * Normalises the cloud account cache Bionic keeps in
+ * <bionicHome>/apps/bionic/.internal/cloud-account.json into the small
+ * payload the phone needs: the plan and the usage limit windows. Account
+ * identifiers and anything secret are dropped.
+ */
+export function billingPayload(raw) {
+  const p = raw && typeof raw === 'object' ? raw.payload : null;
+  if (!p || typeof p !== 'object') return { ok: true, supported: true, available: false, limits: [] };
+  const labels = new Map();
+  for (const m of Array.isArray(p.models) ? p.models : []) {
+    if (m && typeof m === 'object' && typeof m.modelIdentifier === 'string' && typeof m.label === 'string') {
+      labels.set(m.modelIdentifier, m.label);
+    }
+  }
+  const windowOf = (w) => {
+    if (!w || typeof w !== 'object') return null;
+    const bp = Number(w.remainingBasisPoints);
+    return {
+      limitMicrocredits: microString(w.limitMicrocredits),
+      remainingMicrocredits: microString(w.remainingMicrocredits),
+      remainingBasisPoints: Number.isFinite(bp) ? Math.max(0, Math.min(10000, Math.round(bp))) : 0,
+      resetsAtIso: typeof w.resetsAtIso === 'string' ? w.resetsAtIso : null,
+      canFundNextRequest: w.canFundNextRequest !== false,
+    };
+  };
+  const limits = [];
+  for (const l of Array.isArray(p.limits) ? p.limits : []) {
+    if (!l || typeof l !== 'object') continue;
+    const weekly = windowOf(l.weekly);
+    const fiveHour = windowOf(l.fiveHour);
+    if (!weekly && !fiveHour) continue;
+    const mid = typeof l.modelIdentifier === 'string' ? l.modelIdentifier : null;
+    limits.push({
+      category: typeof l.category === 'string' ? l.category : null,
+      modelIdentifier: mid,
+      modelLabel: mid ? (labels.get(mid) || mid) : null,
+      ...(weekly ? { weekly } : {}),
+      ...(fiveHour ? { fiveHour } : {}),
+    });
+  }
+  const plan = p.plan && typeof p.plan === 'object' && typeof p.plan.name === 'string'
+    ? { name: p.plan.name, monthlyPriceMicrodollars: microString(p.plan.monthlyPriceMicrodollars) }
+    : null;
+  const ctx = raw.billingContext && typeof raw.billingContext === 'object' ? raw.billingContext : null;
+  const account = ctx
+    ? {
+        type: ctx.type === 'organization' ? 'organization' : 'personal',
+        organization: typeof ctx.organizationUserName === 'string' ? ctx.organizationUserName : null,
+      }
+    : null;
+  return {
+    ok: true,
+    supported: true,
+    available: true,
+    generatedAtIso: typeof p.generatedAtIso === 'string' ? p.generatedAtIso : null,
+    account,
+    plan,
+    limits,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -961,13 +1034,27 @@ function queueOccurrence(items, index) {
   return n;
 }
 
-function resolvePromptAttachments(ids) {
-  const list = Array.isArray(ids) ? ids : [];
+// Turns prompt attachments into { name, mime, b64 } for the composer.
+//   { id }                — a file from the user's storage (uploaded from the
+//                           phone); removed from the store once the prompt is sent
+//   { hostPath, name? }   — a file from the host's storage (on the PC's disk);
+//                           read on every send and never removed
+function resolvePromptAttachments(items) {
+  const list = Array.isArray(items) ? items : [];
   if (list.length > MAX_PROMPT_ATTACHMENTS) return { error: 'too_many_attachments' };
   const files = [];
   let total = 0;
   const used = [];
   for (const a of list) {
+    const hostPath = a && typeof a === 'object' && typeof a.hostPath === 'string' ? a.hostPath : '';
+    if (hostPath) {
+      const hf = readHostFile(hostPath);
+      if (!hf.ok) return { error: hf.error, path: hostPath };
+      total += hf.buffer.length;
+      if (total > MAX_PROMPT_ATTACHMENT_BYTES) return { error: 'attachments_too_large' };
+      files.push({ name: hf.name || 'file', mime: hf.mime || 'application/octet-stream', b64: hf.buffer.toString('base64') });
+      continue;
+    }
     const id = typeof a === 'string' ? a : (a && typeof a.id === 'string' ? a.id : '');
     const up = state.uploads && id ? state.uploads.get(id) : null;
     if (!up) return { error: 'attachment_not_found', id };
@@ -1049,7 +1136,7 @@ async function runControlAction(action, body) {
       }
     }
     const resolved = resolvePromptAttachments(attIds);
-    if (resolved.error) return { ok: false, error: resolved.error, id: resolved.id };
+    if (resolved.error) return { ok: false, error: resolved.error, id: resolved.id, path: resolved.path };
     let last = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       const eo = await ensureOpen();
@@ -1279,7 +1366,7 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
     id: 'bionic',
     name: 'LM Studio Bionic',
     description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing'],
     offlineHint: 'start Bionic with scripts/start-bionic-debug.cmd (CDP port 9222)',
     cdp,
     dataInfo: `Bionic data: ${bionicHome}`,
@@ -1333,6 +1420,18 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
 
     file(pid, key) {
       return resolveFile(pid, key);
+    },
+
+    // Plan and usage limits from the cloud account cache Bionic writes.
+    async billing() {
+      const file = path.join(state.bionicHome, 'apps', 'bionic', '.internal', 'cloud-account.json');
+      let raw;
+      try {
+        raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        return { ok: true, supported: true, available: false, limits: [] };
+      }
+      return billingPayload(raw);
     },
 
     async controlStatus() {

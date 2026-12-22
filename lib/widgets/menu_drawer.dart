@@ -89,6 +89,8 @@ String _accessSummary(ApiClient client) {
     if (s.contains('send')) 'Control',
     if (s.contains('models')) 'Model',
     if (s.contains('admin')) 'Admin',
+    if (s.contains('userFiles')) 'User files',
+    if (s.contains('hostFiles')) 'Host files',
   ];
   return parts.isEmpty ? 'No permissions' : parts.join(' · ');
 }
@@ -163,6 +165,7 @@ class AppMenuDrawer extends StatelessWidget {
     required this.onGoToConnect,
     required this.onDisconnect,
     this.onCheckUpdates,
+    this.onShowLimits,
     this.appVersion,
   });
 
@@ -176,6 +179,9 @@ class AppMenuDrawer extends StatelessWidget {
 
   /// Opens the in-app update check (null hides the entry).
   final VoidCallback? onCheckUpdates;
+
+  /// Opens the Billing-style sheet with the plan and weekly usage limits.
+  final VoidCallback? onShowLimits;
   final String? appVersion;
 
   @override
@@ -307,6 +313,21 @@ class AppMenuDrawer extends StatelessWidget {
                     ),
             ),
             const Divider(height: 1, color: BColor.border),
+            if (onShowLimits != null)
+              ListTile(
+                key: const ValueKey('menu-limits'),
+                dense: true,
+                leading: const Icon(Icons.data_usage_rounded, size: 20, color: BColor.dim),
+                title: const Text('Usage limits', style: TextStyle(fontSize: 14, color: BColor.text)),
+                subtitle: const Text(
+                  'Plan and weekly limits',
+                  style: TextStyle(fontSize: 11.5, color: BColor.dim),
+                ),
+                onTap: () {
+                  onClose();
+                  onShowLimits!();
+                },
+              ),
             if (onCheckUpdates != null)
               ListTile(
                 dense: true,

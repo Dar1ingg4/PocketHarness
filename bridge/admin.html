@@ -101,12 +101,14 @@
     { id: 'view', name: 'View', hint: 'Projects, sessions, transcripts' },
     { id: 'send', name: 'Control', hint: 'Send tasks, Stop, answer approvals' },
     { id: 'models', name: 'Model', hint: 'Change model and reasoning' },
-    { id: 'admin', name: 'Admin', hint: 'Manage devices on this page' }
+    { id: 'admin', name: 'Admin', hint: 'Manage devices on this page' },
+    { id: 'userFiles', name: 'User files', hint: 'Upload files from the phone and attach them' },
+    { id: 'hostFiles', name: 'Host files', hint: 'Browse and attach files stored on this PC' }
   ];
   var PRESETS = {
     view: ['view'],
     control: ['view', 'send', 'models'],
-    full: ['view', 'send', 'models', 'admin']
+    full: ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']
   };
   var DEFAULT_SCOPES = ['view', 'send', 'models'];
 

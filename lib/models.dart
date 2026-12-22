@@ -516,20 +516,265 @@ class SlashCommandsResult {
       );
 }
 
-/// A file uploaded to the gateway, waiting to be attached to the next message.
+/// A file waiting to be attached to the next message.
+///
+/// Either a file in the **user storage** (uploaded from the phone, has an
+/// [id]) or a file in the **host storage** (on the PC's disk, has a
+/// [hostPath] and no id).
 class UploadedFile {
-  const UploadedFile({required this.id, required this.name, required this.size, required this.mime});
+  const UploadedFile({
+    required this.id,
+    required this.name,
+    required this.size,
+    required this.mime,
+    this.hostPath,
+    this.createdAt = 0,
+  });
 
   final String id;
   final String name;
   final int size;
   final String mime;
 
+  /// Absolute path on the PC for files attached from the host's storage.
+  /// Null for files uploaded from the phone (user storage).
+  final String? hostPath;
+  final int createdAt;
+
+  bool get isHost => hostPath != null && hostPath!.isNotEmpty;
+
+  /// Identity inside the pending-attachments list (host files have no id).
+  String get key => isHost ? 'host:$hostPath' : 'id:$id';
+
+  /// Entry for the `attachments` array of `POST /api/control/prompt`.
+  Map<String, dynamic> toPromptJson() => isHost
+      ? {'hostPath': hostPath, 'name': name}
+      : {'id': id, 'name': name};
+
   factory UploadedFile.fromJson(Map<String, dynamic> j) => UploadedFile(
         id: _asString(j['id']),
         name: _asString(j['name'], 'file'),
         size: _asInt(j['size']),
         mime: _asString(j['mime'], 'application/octet-stream'),
+        createdAt: _asInt(j['createdAt']),
+      );
+
+  /// A file from the PC's own storage (host storage), attached by path.
+  factory UploadedFile.host({
+    required String path,
+    required String name,
+    required int size,
+    required String mime,
+  }) =>
+      UploadedFile(
+        id: '',
+        name: name.isEmpty ? path : name,
+        size: size,
+        mime: mime.isEmpty ? 'application/octet-stream' : mime,
+        hostPath: path,
+      );
+}
+
+/// One folder or file in the PC's host storage.
+class HostEntry {
+  const HostEntry({
+    required this.name,
+    required this.path,
+    this.isDir = false,
+    this.isRoot = false,
+    this.size = 0,
+    this.mime = '',
+  });
+
+  final String name;
+  final String path;
+  final bool isDir;
+
+  /// True for the quick-access roots returned with a listing.
+  final bool isRoot;
+  final int size;
+  final String mime;
+
+  bool get isImage => mime.startsWith('image/');
+
+  factory HostEntry.fromJson(Map<String, dynamic> j) {
+    final kind = _asString(j['kind']);
+    return HostEntry(
+      name: _asString(j['name']),
+      path: _asString(j['path']),
+      isDir: kind == 'dir' || kind == 'root',
+      isRoot: kind == 'root',
+      size: _asInt(j['size']),
+      mime: _asString(j['mime'], 'application/octet-stream'),
+    );
+  }
+}
+
+/// One folder of the PC's host storage: `GET /api/host-files?path=`.
+class HostListing {
+  const HostListing({
+    required this.ok,
+    this.path = '',
+    this.parent,
+    this.roots = const [],
+    this.entries = const [],
+    this.truncated = false,
+    this.error,
+    this.message,
+  });
+
+  final bool ok;
+  final String path;
+  final String? parent;
+  final List<HostEntry> roots;
+  final List<HostEntry> entries;
+  final bool truncated;
+  final String? error;
+  final String? message;
+
+  factory HostListing.fromJson(Map<String, dynamic> j) {
+    List<HostEntry> list(String key) => ((j[key] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => HostEntry.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return HostListing(
+      ok: j['ok'] == true,
+      path: _asString(j['path']),
+      parent: _asStringOrNull(j['parent']),
+      roots: list('roots'),
+      entries: list('entries'),
+      truncated: _asBool(j['truncated']),
+      error: _asStringOrNull(j['error']),
+      message: _asStringOrNull(j['message']),
+    );
+  }
+}
+
+/// One usage-limit window (weekly or 5-hour) of the harness account.
+class UsageWindow {
+  const UsageWindow({
+    this.limitMicrocredits = '',
+    this.remainingMicrocredits = '',
+    this.remainingBasisPoints = 0,
+    this.resetsAtIso,
+    this.canFundNextRequest = true,
+  });
+
+  final String limitMicrocredits;
+  final String remainingMicrocredits;
+
+  /// 0..10000 — 10000 means 100% remaining.
+  final int remainingBasisPoints;
+  final String? resetsAtIso;
+  final bool canFundNextRequest;
+
+  /// 0.0..100.0
+  double get percentRemaining => remainingBasisPoints / 100.0;
+  bool get isEmpty => remainingBasisPoints <= 0;
+
+  factory UsageWindow.fromJson(Map<String, dynamic> j) {
+    final bp = _asInt(j['remainingBasisPoints']);
+    return UsageWindow(
+      limitMicrocredits: _asString(j['limitMicrocredits']),
+      remainingMicrocredits: _asString(j['remainingMicrocredits']),
+      remainingBasisPoints: bp < 0 ? 0 : (bp > 10000 ? 10000 : bp),
+      resetsAtIso: _asStringOrNull(j['resetsAtIso']),
+      canFundNextRequest: j['canFundNextRequest'] != false,
+    );
+  }
+}
+
+/// One entry of the account's usage limits: the base plan or a specific model.
+class UsageLimit {
+  const UsageLimit({this.category, this.modelIdentifier, this.modelLabel, this.weekly, this.fiveHour});
+
+  final String? category;
+  final String? modelIdentifier;
+  final String? modelLabel;
+  final UsageWindow? weekly;
+  final UsageWindow? fiveHour;
+
+  /// True when the limit is about one model rather than the whole account.
+  bool get isModelSpecific => modelIdentifier != null && modelIdentifier!.isNotEmpty;
+  String get modelName => (modelLabel != null && modelLabel!.isNotEmpty) ? modelLabel! : (modelIdentifier ?? '');
+
+  factory UsageLimit.fromJson(Map<String, dynamic> j) => UsageLimit(
+        category: _asStringOrNull(j['category']),
+        modelIdentifier: _asStringOrNull(j['modelIdentifier']),
+        modelLabel: _asStringOrNull(j['modelLabel']),
+        weekly: j['weekly'] is Map ? UsageWindow.fromJson(Map<String, dynamic>.from(j['weekly'] as Map)) : null,
+        fiveHour: j['fiveHour'] is Map ? UsageWindow.fromJson(Map<String, dynamic>.from(j['fiveHour'] as Map)) : null,
+      );
+}
+
+/// The paid plan of the harness account.
+class BillingPlan {
+  const BillingPlan({required this.name, this.monthlyPriceMicrodollars});
+
+  final String name;
+  final String? monthlyPriceMicrodollars;
+
+  /// "$20.00/month" label, or null when the price is unknown.
+  String? get priceLabel {
+    final micros = int.tryParse(monthlyPriceMicrodollars ?? '');
+    if (micros == null) return null;
+    return '\$${(micros / 1000000).toStringAsFixed(2)}/month';
+  }
+
+  factory BillingPlan.fromJson(Map<String, dynamic> j) => BillingPlan(
+        name: _asString(j['name']),
+        monthlyPriceMicrodollars: _asStringOrNull(j['monthlyPriceMicrodollars']),
+      );
+}
+
+/// Plan and usage limits of the account: `GET /api/control/billing`.
+class BillingInfo {
+  const BillingInfo({
+    this.ok = true,
+    this.supported = true,
+    this.available = false,
+    this.generatedAtIso,
+    this.accountType,
+    this.organization,
+    this.plan,
+    this.limits = const [],
+    this.error,
+  });
+
+  final bool ok;
+  final bool supported;
+
+  /// False when the harness has no cached billing data yet.
+  final bool available;
+  final String? generatedAtIso;
+
+  /// `personal` or `organization`.
+  final String? accountType;
+  final String? organization;
+  final BillingPlan? plan;
+  final List<UsageLimit> limits;
+  final String? error;
+
+  DateTime? get generatedAt => generatedAtIso == null ? null : DateTime.tryParse(generatedAtIso!)?.toLocal();
+
+  /// Limits that actually carry a window to show.
+  List<UsageLimit> get visibleLimits => limits.where((l) => l.weekly != null || l.fiveHour != null).toList();
+
+  static const BillingInfo unsupported = BillingInfo(ok: true, supported: false);
+
+  factory BillingInfo.fromJson(Map<String, dynamic> j) => BillingInfo(
+        ok: _asBool(j['ok']) || j['ok'] == null,
+        supported: j['supported'] != false,
+        available: _asBool(j['available']),
+        generatedAtIso: _asStringOrNull(j['generatedAtIso']),
+        accountType: j['account'] is Map ? _asStringOrNull((j['account'] as Map)['type']) : null,
+        organization: j['account'] is Map ? _asStringOrNull((j['account'] as Map)['organization']) : null,
+        plan: j['plan'] is Map ? BillingPlan.fromJson(Map<String, dynamic>.from(j['plan'] as Map)) : null,
+        limits: ((j['limits'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => UsageLimit.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        error: _asStringOrNull(j['error']),
       );
 }
 
@@ -623,7 +868,9 @@ class BlocksPage {
 }
 
 /// Permission scopes understood by the bridge (`/api/auth/me`).
-const List<String> kAllScopes = ['view', 'send', 'models', 'admin'];
+/// `userFiles` — upload from the phone to the user storage / attach those files;
+/// `hostFiles` — browse the PC's folders (host storage) and attach files from there.
+const List<String> kAllScopes = ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles'];
 
 /// Who this app is talking as: a paired device with scopes, or the PC master token.
 class AccessInfo {

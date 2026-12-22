@@ -50,10 +50,28 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   уходит модели как текст, `/rename Новое имя` переименовывает чат, `/review`
   открывает карточку Code Review и т.д. Набранное вручную ключевое слово
   работает так же (подсказка над полем говорит, что сделает Send).
-- **Вложения** (скрепка): выбор одного или нескольких файлов на телефоне (до 8
-  на сообщение, по 25 МБ) — они загружаются на шлюз и прикрепляются к
-  следующей задаче; чипы над полем показывают имя и размер, крестик убирает
-  вложение.
+- **Вложения** (скрепка): шторка **Attach files** с двумя хранилищами, у
+  каждого своё право доступа:
+  - **Хранилище пользователя** (`userFiles`): файлы, загруженные с телефона и
+    хранящиеся на ПК неделю. **Upload from this phone** загружает новые файлы
+    (до 25 МБ), тап по файлу прикрепляет его к следующему сообщению, корзина
+    удаляет из хранилища. Список переживает перезапуск приложения — файл можно
+    прикрепить позже без повторной загрузки.
+  - **Хранилище хоста** (`hostFiles`): просмотр папок самого ПК — быстрые
+    корни (домашняя папка, Desktop, Documents, Downloads, Pictures, диски),
+    кнопка вверх и текущий путь — тап по файлу прикрепляет его по пути. Файл
+    читается с диска ПК в момент отправки задачи и никогда не копируется и не
+    удаляется. Набор доступных папок можно сузить переменной
+    `POCKETHARNESS_HOST_ROOTS` на шлюзе.
+  До 8 файлов на сообщение (по 25 МБ); чипы над полем показывают имя и размер,
+  крестик убирает вложение. Без обоих прав шторка подсказывает, как выдать их
+  на ПК.
+- **Недельные лимиты** в левом меню (☰): шторка в стиле вкладки *Billing* из
+  настроек Bionic — биллинг-аккаунт, **Your plan** (название и цена в месяц) и
+  **Usage limit**: **Weekly usage limit** с процентом остатка, полосой
+  прогресса и временем сброса (плюс 5-часовые и модельные лимиты, если харнесс
+  их отдаёт). Данные — `GET /api/control/billing` (capability `billing`, scope
+  `view`), читает локальный кэш облачного аккаунта Bionic (`cloud-account.json`).
 - **Shell mode** (иконка щита / робота / предупреждения, цвет показывает
   режим): *Off*, *Ask every time*, *Auto Review*, *Allow all* — как в Bionic
   Command approval settings (нужно право `admin`).
@@ -86,7 +104,11 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   мастер-ключа обнуляет доверие ко всем запомненным устройствам.
 - **Права (scopes):** `view` (проекты, сессии, транскрипты), `send` (задачи,
   Stop, подтверждения, New Chat), `models` (модель и reasoning), `admin`
-  (администрирование и отладочный `eval`). Приложение скрывает недоступные
+  (администрирование и отладочный `eval`), `userFiles` (загрузка файлов с
+  телефона в хранилище пользователя и их прикрепление), `hostFiles` (просмотр
+  папок ПК и прикрепление файлов из хранилища хоста). Доступ к файлам выключен,
+  пока его не выдали: на админ-странице есть галочки **User files** и
+  **Host files** (пресет *Full* включает обе). Приложение скрывает недоступные
   действия, шлюз отвечает `403 insufficient_scope`.
 - **Запомненные устройства** переживают перезапуск шлюза и переподключаются без
   пароля до отзыва; session-устройства — 24 часа или до перезапуска шлюза.
@@ -323,8 +345,11 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | `GET /api/projects/:pid/sessions/:sid` | Метаданные сессии |
 | `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Страницы транскрипта (`before` — в прошлое, `head` — опрос изменений) |
 | `GET /api/projects/:pid/sessions/:sid/queue` | Очередь сообщений: `{items: [{id, type, text, createdAt, isSteering, scheduledForTimestamp?, attachments}]}` (capability `queue`; иначе `supported: false`) |
-| `GET /api/projects/:pid/files/:storeKey` | Картинки и вложения (capability `files`) |
-| `POST /api/uploads` | Загрузить вложение с телефона: тело — сырые байты, заголовок `X-File-Name` (URI-encoded), `Content-Type`; ответ `{upload: {id, name, size, mime}}` (scope `send`, capability `attachments`, лимит 25 МБ) |
+| `GET /api/projects/:pid/files/:storeKey` | Картинки и вложения (capability `files`); ссылки в транскрипте — пути относительно шлюза, приложение достраивает адрес шлюза |
+| `POST /api/uploads` | Загрузить файл в хранилище пользователя: тело — сырые байты, заголовок `X-File-Name` (URI-encoded), `Content-Type`; ответ `{upload: {id, name, size, mime}}` (scope `userFiles`, capability `attachments`, лимит 25 МБ) |
+| `GET /api/user-files` | Файлы в хранилище пользователя: `{ok, files: [{id, name, size, mime, createdAt}]}`, новые первыми (scope `userFiles`; хранятся 7 дней) |
+| `POST /api/user-files/remove` `{id}` | Удалить файл из хранилища пользователя (scope `userFiles`; 404, если его уже нет) |
+| `GET /api/host-files?path=` | Просмотр хранилища хоста (scope `hostFiles`): список папки — без `path` первый корень (домашняя папка). Ответ `{ok, path, parent, roots: [{name, path, kind: "root"}], entries: [{name, path, kind: "dir" или "file", size, mime}], truncated}`. Сначала папки, скрытые записи пропускаются, до 500 записей. `403 outside_roots` для путей вне разрешённых корней |
 
 **Управление** (проверяется capability; иначе `not_supported`)
 
@@ -332,9 +357,10 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | --- | --- |
 | `GET /api/control/status` | Состояние управления, активный композер, pending-подтверждение, вкладки |
 | `GET /api/control/models?projectId=&sessionId=` | Модели и уровни reasoning (capability `models`) |
+| `GET /api/control/billing` | План и лимиты использования (scope `view`, capability `billing`): `{ok, supported, available, generatedAtIso, account: {type, organization}, plan: {name, monthlyPriceMicrodollars} | null, limits: [{category, modelIdentifier, modelLabel, fiveHour?, weekly: {limitMicrocredits, remainingMicrocredits, remainingBasisPoints, resetsAtIso, canFundNextRequest}}]}` — очищенный вид кэша облачного аккаунта харнесса (без id и токенов) |
 | `GET /api/control/slash-commands?projectId=&sessionId=` | Встроенные слэш-команды (scope `send`, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic читает список живьём из своего меню «/» (`mode`: `direct`, `dialog`, `card`, `template`) |
 | `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Выполнить встроенную слэш-команду через меню харнесса (`command` = id, keyword или label: `compact`, `/compact`, `Compact`; `text` = аргумент для `/rename`) (capability `slashCommands`) |
-| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Отправить задачу / поставить в очередь, с вложениями (capability `send`). Если весь текст — встроенная слэш-команда (`/compact`, `/rename Новое имя`), выполняется команда, а не отправка модели |
+| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id} | {hostPath}]}` | Отправить задачу / поставить в очередь, с файлами (capability `send`). `{id}` — файл из хранилища пользователя (scope `userFiles`, после успешной отправки удаляется из хранилища); `{hostPath}` — файл из хранилища хоста (scope `hostFiles`, читается с диска ПК при каждой отправке и не удаляется). До 8 файлов, 30 МБ суммарно. Если весь текст — встроенная слэш-команда (`/compact`, `/rename Новое имя`), выполняется команда, а не отправка модели |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop текущего хода (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Удалить сообщение из очереди (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Отредактировать сообщение в очереди (capability `queue`) |
@@ -364,7 +390,7 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Подтвердить / отклонить запрос |
 | `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Отозвать устройство / изменить права |
 
-Права: `view`, `send`, `models`, `admin`. Admin API пускает loopback с
+Права: `view`, `send`, `models`, `admin`, `userFiles`, `hostFiles`. Admin API пускает loopback с
 заголовком `X-PocketHarness-Admin: 1` (сторонняя веб-страница такой запрос
 отправить не может) или устройство с правом `admin`.
 
@@ -378,7 +404,10 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 `attachments_too_large`, `too_large`, `unknown_slash_command`,
 `slash_command_not_found`, `slash_menu_not_opened`, `slash_command_failed`,
 `unexpected_arguments`, `dialog_not_found`, `rename_input_not_found`,
-`save_button_not_found`.
+`save_button_not_found`, `host_file_not_found`, `host_path_not_found`,
+`host_file_not_a_file`, `host_file_too_large`, `host_file_unreadable`,
+`host_path_not_a_directory`, `host_path_denied`, `outside_roots`,
+`host_roots_unavailable`, `path_required`.
 
 ## Безопасность
 
@@ -409,6 +438,16 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 - Просмотр Bionic ничего не пишет в его файлы (SQLite открывается read-only).
   Управление идёт через UI Bionic по CDP, который слушает только loopback
   (`127.0.0.1:9222`).
+- Доступ к файлам разделён на два отдельных права. `userFiles` позволяет
+  загружать файлы (до 25 МБ) в `~/.pocketharness/uploads` и прикреплять их;
+  файлы старше 7 дней вычищаются. `hostFiles` позволяет смотреть папки и
+  прикреплять файлы ПК, но только внутри разрешённых корней (по умолчанию —
+  домашняя папка, Desktop, Documents, Downloads, Pictures и диски Windows;
+  сужается переменной `POCKETHARNESS_HOST_ROOTS`). Пути разрешаются и
+  symlink-и проверяются на выход из корней, скрытые записи не показываются,
+  файлы больше 25 МБ отклоняются. Содержимое файлов хоста не отдаётся телефону
+  напрямую — оно читается в композер харнесса только при отправке задачи с
+  таким вложением.
 - Шлюз не рассчитан на публичный интернет: домашний Wi-Fi или Tailscale. Не
   пробрасывайте порт 8787 на роутере.
 - Шлюз говорит по обычному HTTP. В Tailscale трафик шифрует туннель; в чужом
@@ -428,7 +467,18 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   модели. Сообщение, отправленное во время работы сессии, Bionic ставит в
   очередь; Stop прерывает только текущий ход. Для управления Bionic должен быть
   запущен с `--remote-debugging-port=9222` (иначе только просмотр).
-- **Очередь / вложения / shell mode** есть только у адаптера Bionic: остальные
+- **Вложения** есть только у адаптера Bionic: остальные отвечают
+  `not_supported`, и приложение скрывает скрепку. Загрузка с телефона и
+  прикрепление файлов из хранилища пользователя требуют права `userFiles`;
+  просмотр ПК в хранилище хоста и прикрепление оттуда — `hostFiles`. Устройство,
+  спаренное до появления этих прав, продолжает работать для всего остального и
+  показывает подсказку в шторке Attach files, пока на админ-странице ПК не
+  отметить права.
+- **Недельные лимиты** берутся из кэша облачного аккаунта Bionic
+  (`~/.lmstudio/apps/bionic/.internal/cloud-account.json`), который Bionic сам
+  обновляет, пока запущен. Без входа в облачный аккаунт шторка сообщит, что
+  данных биллинга пока нет.
+- **Очередь / shell mode** есть только у адаптера Bionic: остальные
   отвечают `not_supported`, и приложение скрывает эти элементы. Редактирование,
   Send now и Steer работают через UI на ПК, поэтому сообщения очереди с
   вложениями с телефона можно только удалить (Bionic вставляет чипы вложений
@@ -475,7 +525,8 @@ bridge/
     store.mjs, errors.mjs общие помощники (JSON-хранилище чатов, ошибки)
   auth.mjs                пароль (scrypt), запросы доступа, устройства, ключи устройств из мастер-ключа, scopes, rate limit
   control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode, меню команд «/»)
-  uploads.mjs             временное хранилище вложений с телефона (~/.pocketharness/uploads)
+  uploads.mjs             хранилище пользователя: загрузки с телефона (~/.pocketharness/uploads, 7 дней, список/удаление через API)
+  hostfiles.mjs           хранилище хоста: листинг папок и чтение файлов внутри разрешённых корней ПК (scope hostFiles)
   indicator.mjs           оверлей «Remote control» в окне Bionic (сворачивание, Stop)
   admin.html              локальная админ-страница http://127.0.0.1:8787/admin
   start-bridge.cmd        запуск в Windows
@@ -490,10 +541,12 @@ lib/
   control_text.dart       подписи reasoning/моделей и тексты ошибок
   slash_commands.dart     разбор, фильтрация и план отправки слэш-команд «/»
   updater.dart            проверка GitHub Releases, сравнение версий, загрузка/кэш APK, канал установщика
+  widgets/attachments_sheet.dart  шторка Attach files: хранилище пользователя + браузер хранилища хоста
+  widgets/limits_sheet.dart       шторка в стиле Billing: план и недельные / 5-часовые лимиты
   theme.dart              палитра
   screens/                connect / access_pending / home (сайдбар) / session (лента + композер)
-  widgets/                блоки транскрипта, Markdown, composer, model sheet, диалоги обновления
-test/                     Flutter-тесты (вход, сервис обновлений, фичи)
+  widgets/                блоки транскрипта, Markdown, composer, model sheet, диалоги обновления, шторки вложений и лимитов
+test/                     Flutter-тесты (вход, сервис обновлений, фичи, слэш-команды, хранилища, лимиты)
 android/, pubspec.yaml    Flutter-проект
 ```
 
@@ -514,12 +567,13 @@ controlStatus() -> статус
 controlModels({ pid, sid }) -> модели        capability "models"
 controlAction(action, body) -> результат
 slashCommands({ pid, sid }) -> { commands: [...] }  capability "slashCommands"
+billing() -> { plan, limits, ... }           capability "billing"
 evaluate(expr) -> JSON                       capability "eval"
 close()
 ```
 
 Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
-open, files, eval, queue, attachments, shellMode, slashCommands`. Шлюз отклоняет неподдерживаемые действия с
+open, files, eval, queue, attachments, shellMode, slashCommands, billing`. Шлюз отклоняет неподдерживаемые действия с
 `not_supported`, приложение скрывает недоступные элементы. `openai.mjs` и
 `cli.mjs` — короткие шаблоны; в `store.mjs` общее JSON-хранилище чатов и
 постраничная нарезка.

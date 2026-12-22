@@ -128,6 +128,23 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       return 'Attachments are too large (max 30 MB per message).';
     case 'too_large':
       return 'The file is too large (max 25 MB).';
+    case 'host_file_not_found':
+    case 'host_path_not_found':
+      return 'The file is no longer on the PC. Pick it again from host storage.';
+    case 'host_file_not_a_file':
+      return 'That path on the PC is a folder, not a file.';
+    case 'host_file_too_large':
+      return 'The file on the PC is larger than 25 MB.';
+    case 'host_file_unreadable':
+      return 'The PC could not read that file.';
+    case 'host_path_denied':
+      return 'The PC denied access to that folder.';
+    case 'outside_roots':
+      return 'That path is outside the folders shared from the PC.';
+    case 'host_roots_unavailable':
+      return 'No host folders are shared on the PC.';
+    case 'path_required':
+      return 'Pick a file on the PC first.';
     case 'model_required':
       return 'Pick a model first.';
     case 'command_failed':

@@ -8,6 +8,7 @@ import '../control_text.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../updater.dart';
+import '../widgets/limits_sheet.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/update_dialog.dart';
 import 'session_screen.dart';
@@ -305,6 +306,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
         onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
+        onShowLimits: () => showLimitsSheet(context, client: widget.client),
         appVersion: _appVersion,
       ),
       // Android gesture navigation owns the innermost ~20dp from the edge, so

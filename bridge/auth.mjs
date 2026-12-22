@@ -20,12 +20,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const ALL_SCOPES = Object.freeze(['view', 'send', 'models', 'admin']);
+export const ALL_SCOPES = Object.freeze(['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
 export const SCOPE_INFO = Object.freeze({
   view: 'View projects, sessions and transcripts',
   send: 'Send tasks, stop the agent and answer approvals',
   models: 'Change the model and reasoning level',
   admin: 'Administer devices, change shell-command policy and run debug actions',
+  userFiles: 'Upload files from the phone and attach them from user storage',
+  hostFiles: 'Browse and attach files from the PC (host storage)',
 });
 
 export const REQUEST_TTL_MS = 5 * 60 * 1000;
@@ -132,10 +134,12 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     if (!Array.isArray(list)) return [];
     const out = [];
     for (const raw of list) {
+      // Scopes are camelCase (userFiles, hostFiles): match case-insensitively, store the canonical id.
       const s = String(raw || '').trim().toLowerCase();
-      if (ALL_SCOPES.includes(s) && !out.includes(s)) out.push(s);
+      const id = ALL_SCOPES.find((x) => x.toLowerCase() === s);
+      if (id && !out.includes(id)) out.push(id);
     }
-    // Keep a stable order: view, send, models, admin.
+    // Keep the canonical order (view, send, models, admin, userFiles, hostFiles).
     return ALL_SCOPES.filter((s) => out.includes(s));
   }
 

@@ -1,9 +1,10 @@
 /*
  * Upload store for phone attachments.
  *
- * Files picked on the phone are uploaded to the gateway, kept in
- * ~/.pocketharness/uploads for a short while and then handed to the harness
- * adapter when the prompt is sent (ids only travel in the prompt JSON body).
+ * Files picked on the phone are uploaded to the gateway and kept in
+ * ~/.pocketharness/uploads (the "user storage" the phone can browse). They
+ * are handed to the harness adapter when a prompt is sent (ids only travel
+ * in the prompt JSON body) and expire after a week unless removed by hand.
  *
  * Stored as two files per upload: <id>.bin (raw bytes) and <id>.json (meta).
  */
@@ -13,7 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const ID_RE = /^[a-f0-9]{24}$/;
 
 export function sanitizeFileName(raw) {
@@ -100,6 +101,25 @@ export function createUploadStore(dir) {
     }
   }
 
+  /** Metadata of every stored file, newest first (for the user-storage list). */
+  function list() {
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const out = [];
+    for (const name of names) {
+      if (!/^[a-f0-9]{24}\.json$/.test(name)) continue;
+      const up = get(name.slice(0, 24));
+      if (!up) continue;
+      out.push({ id: up.id, name: up.name, size: up.size, mime: up.mime, createdAt: up.createdAt || 0 });
+    }
+    out.sort((a, b) => b.createdAt - a.createdAt);
+    return out;
+  }
+
   function remove(id) {
     if (typeof id !== 'string' || !ID_RE.test(id)) return false;
     let ok = false;
@@ -112,5 +132,5 @@ export function createUploadStore(dir) {
     return ok;
   }
 
-  return { dir, save, get, remove, cleanup, maxBytes: MAX_UPLOAD_BYTES };
+  return { dir, save, get, list, remove, cleanup, maxBytes: MAX_UPLOAD_BYTES };
 }

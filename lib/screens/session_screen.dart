@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_recognition_error.dart' show SpeechRecognitionError;
@@ -12,8 +11,10 @@ import '../models.dart';
 import '../slash_commands.dart';
 import '../theme.dart';
 import '../updater.dart';
+import '../widgets/attachments_sheet.dart';
 import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
+import '../widgets/limits_sheet.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
 import '../widgets/queue_panel.dart';
@@ -81,11 +82,9 @@ class _SessionScreenState extends State<SessionScreen> {
   String? _queueBusyId;
   String? _queueBusyAction;
 
-  // Attachments uploaded to the gateway, waiting for the next message
+  // Files from the user's or the host's storage, waiting for the next message
   static const int _maxAttachments = 8;
-  static const int _maxUploadBytes = 25 * 1024 * 1024;
   final List<UploadedFile> _pendingAttachments = [];
-  bool _uploading = false;
 
   // Voice dictation (device speech recognition)
   final stt.SpeechToText _speech = stt.SpeechToText();
@@ -511,10 +510,6 @@ class _SessionScreenState extends State<SessionScreen> {
       _toast('This device is not allowed to send tasks');
       return;
     }
-    if (_uploading) {
-      _toast('Wait until the upload finishes');
-      return;
-    }
     final text = _composer.text.trim();
     final files = List<UploadedFile>.of(_pendingAttachments);
     if ((text.isEmpty && files.isEmpty) || _controlBusy) return;
@@ -546,9 +541,8 @@ class _SessionScreenState extends State<SessionScreen> {
       'text': text,
     };
     if (files.isNotEmpty) {
-      body['attachments'] = [
-        for (final f in files) {'id': f.id, 'name': f.name},
-      ];
+      // User storage files travel by id ({id}), host storage files by path ({hostPath}).
+      body['attachments'] = [for (final f in files) f.toPromptJson()];
     }
     final r = await widget.client.controlPost('prompt', body);
     if (!mounted) return;
@@ -736,11 +730,12 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Attachments: pick files on the phone, upload them to the gateway
+  // Attachments: pick files from the user's storage (phone uploads) or the
+  // host's storage (folders on the PC), then attach them to the next message
   // ---------------------------------------------------------------------------
 
-  Future<void> _pickAttachments() async {
-    if (_uploading || _controlBusy) return;
+  Future<void> _openAttachmentsSheet() async {
+    if (_controlBusy) return;
     if (!_canSend) {
       _toast('This device is not allowed to send attachments');
       return;
@@ -753,52 +748,33 @@ class _SessionScreenState extends State<SessionScreen> {
       _toast('Up to $_maxAttachments attachments per message');
       return;
     }
-    List<PlatformFile> picked;
-    try {
-      picked = await FilePicker.pickFiles(dialogTitle: 'Attach files');
-    } catch (_) {
-      _toast('Could not open the file picker');
-      return;
-    }
-    if (!mounted || picked.isEmpty) return;
-    setState(() => _uploading = true);
-    String? problem;
-    for (final f in picked) {
-      if (_pendingAttachments.length >= _maxAttachments) {
-        problem ??= 'Up to $_maxAttachments attachments per message';
-        break;
-      }
-      try {
-        final bytes = await f.readAsBytes();
-        if (bytes.isEmpty) {
-          problem ??= '${f.name}: the file is empty';
-          continue;
-        }
-        if (bytes.length > _maxUploadBytes) {
-          problem ??= '${f.name}: larger than 25 MB';
-          continue;
-        }
-        final up = await widget.client.uploadFile(
-          name: f.name,
-          bytes: bytes,
-          mime: mimeTypeForName(f.name),
-        );
-        if (!mounted) return;
-        setState(() => _pendingAttachments.add(up));
-      } on ApiException catch (e) {
-        problem ??= '${f.name}: ${e.message}';
-      } catch (_) {
-        problem ??= '${f.name}: upload failed';
-      }
-    }
-    if (!mounted) return;
-    setState(() => _uploading = false);
-    if (problem != null) _toast(problem);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => AttachmentsSheet(
+        client: widget.client,
+        alreadyAttached: {for (final f in _pendingAttachments) f.key},
+        maxAttachments: _maxAttachments,
+        onAttach: _addPendingAttachment,
+        onDetach: _detachPendingAttachment,
+      ),
+    );
   }
 
-  void _removeAttachment(UploadedFile f) {
-    setState(() => _pendingAttachments.removeWhere((x) => x.id == f.id));
+  bool _addPendingAttachment(UploadedFile f) {
+    if (_pendingAttachments.length >= _maxAttachments) return false;
+    if (_pendingAttachments.any((x) => x.key == f.key)) return true;
+    setState(() => _pendingAttachments.add(f));
+    return true;
   }
+
+  void _detachPendingAttachment(UploadedFile f) {
+    if (!mounted) return;
+    setState(() => _pendingAttachments.removeWhere((x) => x.key == f.key));
+  }
+
+  void _removeAttachment(UploadedFile f) => _detachPendingAttachment(f);
 
   // ---------------------------------------------------------------------------
   // Voice dictation (device speech recognition)
@@ -1092,6 +1068,7 @@ class _SessionScreenState extends State<SessionScreen> {
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
         onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
+        onShowLimits: () => showLimitsSheet(context, client: widget.client),
         appVersion: _appVersion,
       ),
       // Android gesture navigation owns the innermost ~20dp from the edge, so
@@ -1205,8 +1182,7 @@ class _SessionScreenState extends State<SessionScreen> {
               hint: _working ? 'Send a follow-up message' : 'Ask the agent to do something',
               attachments: _pendingAttachments,
               onRemoveAttachment: _removeAttachment,
-              uploading: _uploading,
-              onAttachTap: widget.client.harnessCan('attachments') ? _pickAttachments : null,
+              onAttachTap: widget.client.harnessCan('attachments') ? _openAttachmentsSheet : null,
               onVoiceTap: _toggleVoice,
               voiceBusy: _speechStarting,
               voiceListening: _voiceListening,

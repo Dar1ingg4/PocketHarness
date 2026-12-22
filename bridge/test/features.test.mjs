@@ -10,7 +10,9 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createUploadStore, sanitizeFileName, sanitizeMime, MAX_UPLOAD_BYTES } from '../uploads.mjs';
-import { SLASH_COMMANDS, parseSlashText, findSlashCommand, slashSlug } from '../adapters/bionic.mjs';
+import { SLASH_COMMANDS, parseSlashText, findSlashCommand, slashSlug, billingPayload } from '../adapters/bionic.mjs';
+import { listHostDir, readHostFile, hostMime } from '../hostfiles.mjs';
+import { ALL_SCOPES } from '../auth.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE = path.resolve(HERE, '..', 'bridge.mjs');
@@ -67,7 +69,7 @@ async function provisionDevice(base) {
   if (r.status !== 200) throw new Error('could not request access: ' + JSON.stringify(r));
   const req = r.data;
   r = await api(base, 'POST', '/api/admin/approve', {
-    token: null, headers: hdr, body: { id: req.requestId, scopes: ['view', 'send', 'models', 'admin'], remember: true },
+    token: null, headers: hdr, body: { id: req.requestId, scopes: ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles'], remember: true },
   });
   if (r.status !== 200) throw new Error('could not approve: ' + JSON.stringify(r));
   r = await api(base, 'POST', '/api/auth/poll', { token: null, body: req });
@@ -145,12 +147,26 @@ test('upload store: save, read, sanitize, remove, cleanup', () => {
   assert.equal(store.get('0'.repeat(24)), null);
   assert.equal(store.remove('../../etc/passwd'), false);
 
-  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  // User storage keeps files for a week.
+  const listed = store.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].id, meta.id);
+  assert.equal(listed[0].name, '_weird_name_.txt');
+  assert.equal(listed[0].size, 5);
+  assert.equal(listed[0].mime, 'text/plain');
+  assert.ok(listed[0].createdAt > 0);
+  const twoDays = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  fs.utimesSync(path.join(dir, `${meta.id}.bin`), twoDays, twoDays);
+  fs.utimesSync(path.join(dir, `${meta.id}.json`), twoDays, twoDays);
+  assert.equal(store.cleanup(), 0);
+  assert.equal(store.get(meta.id) !== null, true);
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
   fs.utimesSync(path.join(dir, `${meta.id}.bin`), old, old);
   fs.utimesSync(path.join(dir, `${meta.id}.json`), old, old);
   assert.equal(store.cleanup(), 2);
   assert.equal(store.get(meta.id), null);
   assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(store.list(), []);
 
   const fresh = store.save(Buffer.from('x'), 'a.png', 'image/png');
   assert.equal(store.remove(fresh.id), true);
@@ -244,7 +260,7 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     assert.equal(denied.data.error.code, 'insufficient_scope');
     assert.ok(denied.data.error.message.includes('"admin"'));
 
-    // device with view+send: upload passes the scope check, hits the capability gate
+    // device with view+send: sending tasks is allowed, but uploading needs its own "userFiles" permission
     r = await api(g.base, 'POST', '/api/auth/request', { token: null, body: { password: 'secret-1214', deviceName: 'Phone 2' } });
     const req2 = r.data;
     await api(g.base, 'POST', '/api/admin/approve', {
@@ -257,8 +273,14 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
       headers: { Authorization: `Bearer ${sendToken}`, 'Content-Type': 'text/plain', 'X-File-Name': 'a.txt' },
       body: 'hello',
     });
-    assert.equal(upSend.status, 400);
-    assert.equal((await upSend.json()).error.code, 'not_supported');
+    assert.equal(upSend.status, 403);
+    assert.equal((await upSend.json()).error.code, 'insufficient_scope');
+    const upSendBody = await (await fetch(`${g.base}/api/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sendToken}`, 'Content-Type': 'text/plain', 'X-File-Name': 'a.txt' },
+      body: 'hello',
+    })).json();
+    assert.ok(String(upSendBody.error.message).includes('userFiles'));
     // send scope is still not admin: shell mode stays forbidden
     denied = await api(g.base, 'POST', '/api/control/shell_mode', { token: sendToken, body: { projectId: 'no-project', sessionId: 's1', mode: 'off' } });
     assert.equal(denied.status, 403);
@@ -272,6 +294,254 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     const scSend = await api(g.base, 'GET', '/api/control/slash-commands?projectId=no-project&sessionId=s1', { token: sendToken });
     assert.equal(scSend.status, 200);
     assert.equal(scSend.data.supported, false);
+  } finally {
+    await stopGateway(g);
+  }
+});
+
+test('billing: plan and usage limits are normalised, nothing secret is exposed', () => {
+  const raw = {
+    ownerKey: 'user:secret-owner:key:deadbeef',
+    billingContext: { type: 'personal' },
+    payload: {
+      generatedAtIso: '2026-12-22T09:31:34.764Z',
+      links: { viewPlansUrl: 'https://lmstudio.ai/plans', managePlanUrl: 'https://lmstudio.ai/settings/plan', getMoreCreditsUrl: 'https://lmstudio.ai/credits' },
+      plan: { name: 'Bionic+', monthlyPriceMicrodollars: '20000000', managementUrl: 'https://lmstudio.ai/settings/plan' },
+      showCredits: false,
+      balanceMicrodollars: null,
+      limits: [
+        {
+          category: 'base',
+          modelIdentifier: null,
+          weekly: { limitMicrocredits: '10000', remainingMicrocredits: '7330', remainingBasisPoints: 7330, resetsAtIso: '2026-12-28T00:00:00.000Z', canFundNextRequest: true },
+        },
+        {
+          category: null,
+          modelIdentifier: 'deepseek-ai/DeepSeek-V4.1-Flash',
+          fiveHour: { limitMicrocredits: '500', remainingMicrocredits: '100', remainingBasisPoints: 2000, resetsAtIso: '2026-12-22T12:00:00.000Z', canFundNextRequest: false },
+          weekly: { limitMicrocredits: '10000', remainingMicrocredits: '0', remainingBasisPoints: 0, resetsAtIso: '2026-12-28T00:00:00.000Z' },
+        },
+        { category: 'clamped', weekly: { remainingBasisPoints: 99999, resetsAtIso: 42 } },
+        { category: 'no-windows' },
+      ],
+      models: [{ label: 'DeepSeek V4.1 Flash', modelIdentifier: 'deepseek-ai/DeepSeek-V4.1-Flash' }],
+    },
+  };
+  const out = billingPayload(raw);
+  assert.equal(out.ok, true);
+  assert.equal(out.supported, true);
+  assert.equal(out.available, true);
+  assert.equal(out.generatedAtIso, '2026-12-22T09:31:34.764Z');
+  assert.deepEqual(out.account, { type: 'personal', organization: null });
+  assert.deepEqual(out.plan, { name: 'Bionic+', monthlyPriceMicrodollars: '20000000' });
+  assert.equal(out.limits.length, 3);
+  assert.equal(out.limits[0].category, 'base');
+  assert.equal(out.limits[0].modelIdentifier, null);
+  assert.equal(out.limits[0].modelLabel, null);
+  assert.deepEqual(out.limits[0].weekly, {
+    limitMicrocredits: '10000',
+    remainingMicrocredits: '7330',
+    remainingBasisPoints: 7330,
+    resetsAtIso: '2026-12-28T00:00:00.000Z',
+    canFundNextRequest: true,
+  });
+  assert.equal(out.limits[0].fiveHour, undefined);
+  // the model label is resolved for model-specific limits, five-hour windows are kept
+  assert.equal(out.limits[1].modelLabel, 'DeepSeek V4.1 Flash');
+  assert.equal(out.limits[1].fiveHour.remainingBasisPoints, 2000);
+  assert.equal(out.limits[1].fiveHour.canFundNextRequest, false);
+  assert.equal(out.limits[1].weekly.remainingBasisPoints, 0);
+  // percentage is clamped, a non-string reset time is dropped
+  assert.equal(out.limits[2].weekly.remainingBasisPoints, 10000);
+  assert.equal(out.limits[2].weekly.resetsAtIso, null);
+  // nothing secret or account-identifying survives
+  const s = JSON.stringify(out);
+  assert.ok(!s.includes('secret-owner'));
+  assert.ok(!s.includes('managementUrl'));
+  assert.ok(!s.includes('links'));
+  assert.ok(!s.includes('deadbeef'));
+  // missing payload / organisation account
+  assert.deepEqual(billingPayload(null), { ok: true, supported: true, available: false, limits: [] });
+  assert.deepEqual(billingPayload({}), { ok: true, supported: true, available: false, limits: [] });
+  const org = billingPayload({ billingContext: { type: 'organization', organizationUserName: 'acme' }, payload: { generatedAtIso: 'x', plan: null, limits: [], models: [] } });
+  assert.deepEqual(org.account, { type: 'organization', organization: 'acme' });
+  assert.equal(org.plan, null);
+  assert.deepEqual(org.limits, []);
+});
+
+test('storage scopes: userFiles and hostFiles are separate permissions', () => {
+  assert.deepEqual([...ALL_SCOPES], ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
+});
+
+test('host files: listing, hidden entries, parent, traversal guard and reading', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-hostfiles-'));
+  fs.mkdirSync(path.join(dir, 'docs'));
+  fs.writeFileSync(path.join(dir, 'docs', 'note.txt'), 'hello host');
+  fs.writeFileSync(path.join(dir, 'photo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(dir, '.hidden'), 'secret');
+  const prev = process.env.POCKETHARNESS_HOST_ROOTS;
+  process.env.POCKETHARNESS_HOST_ROOTS = dir;
+  try {
+    const real = fs.realpathSync(dir);
+    const l = listHostDir('');
+    assert.equal(l.ok, true);
+    assert.equal(l.path, real);
+    assert.equal(l.parent, null);
+    assert.deepEqual(l.roots.map((r) => r.path), [path.resolve(dir)]);
+    assert.deepEqual(l.entries.map((e) => e.name), ['docs', 'photo.png']);
+    assert.equal(l.entries[0].kind, 'dir');
+    assert.equal(l.entries[1].kind, 'file');
+    assert.equal(l.entries[1].mime, 'image/png');
+    assert.equal(l.entries[1].size, 4);
+
+    const sub = listHostDir(path.join(real, 'docs'));
+    assert.equal(sub.ok, true);
+    assert.equal(sub.parent, real);
+    assert.deepEqual(sub.entries.map((e) => e.name), ['note.txt']);
+    assert.equal(sub.entries[0].mime, 'text/plain');
+
+    // never leaves the shared roots
+    assert.equal(listHostDir(path.dirname(real)).error, 'outside_roots');
+    assert.equal(listHostDir(path.join(real, '..')).error, 'outside_roots');
+    assert.equal(listHostDir(path.join(real, 'missing')).error, 'host_path_not_found');
+    assert.equal(listHostDir(path.join(real, 'photo.png')).error, 'host_path_not_a_directory');
+
+    const rf = readHostFile(path.join(real, 'docs', 'note.txt'));
+    assert.equal(rf.ok, true);
+    assert.equal(rf.name, 'note.txt');
+    assert.equal(rf.mime, 'text/plain');
+    assert.equal(rf.buffer.toString(), 'hello host');
+    assert.equal(readHostFile(path.join(real, 'docs')).error, 'host_file_not_a_file');
+    assert.equal(readHostFile(path.join(real, 'missing.txt')).error, 'host_path_not_found');
+    assert.equal(readHostFile(path.join(path.dirname(real), 'outside.txt')).error, 'outside_roots');
+    assert.equal(readHostFile('').error, 'path_required');
+    assert.equal(hostMime('archive.tar.gz'), 'application/gzip');
+    assert.equal(hostMime('Makefile'), 'application/octet-stream');
+  } finally {
+    if (prev === undefined) delete process.env.POCKETHARNESS_HOST_ROOTS;
+    else process.env.POCKETHARNESS_HOST_ROOTS = prev;
+  }
+});
+
+test('Gateway: user storage, host storage and attachment permissions', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-store-'));
+  const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-hostdir-'));
+  fs.mkdirSync(path.join(hostDir, 'Pictures'));
+  fs.writeFileSync(path.join(hostDir, 'readme.txt'), 'from host');
+  fs.writeFileSync(path.join(hostDir, 'Pictures', 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  const g = await startGateway({ harness: 'cli', env: { POCKETHARNESS_HOME: home, POCKETHARNESS_HOST_ROOTS: hostDir } });
+  const adminHdr = { 'X-PocketHarness-Admin': '1' };
+  async function deviceWith(name, scopes) {
+    let r = await api(g.base, 'POST', '/api/auth/request', { token: null, body: { password: 'secret-1214', deviceName: name } });
+    const req = r.data;
+    await api(g.base, 'POST', '/api/admin/approve', { token: null, headers: adminHdr, body: { id: req.requestId, scopes, remember: false } });
+    r = await api(g.base, 'POST', '/api/auth/poll', { token: null, body: req });
+    return r.data.token;
+  }
+  try {
+    // the admin overview advertises the two storage permissions
+    const info = await api(g.base, 'GET', '/api/admin/overview', { token: null, headers: adminHdr });
+    assert.deepEqual(info.data.scopes.map((s) => s.id), ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
+
+    const userToken = await deviceWith('User storage phone', ['view', 'send', 'userFiles']);
+    const hostToken = await deviceWith('Host storage phone', ['view', 'send', 'hostFiles']);
+    const meUser = await api(g.base, 'GET', '/api/auth/me', { token: userToken });
+    assert.deepEqual(meUser.data.scopes, ['view', 'send', 'userFiles']);
+
+    // ---- user storage -------------------------------------------------------
+    // a file already uploaded from the phone lives in the upload store
+    const store = createUploadStore(path.join(home, 'uploads'));
+    const saved = store.save(Buffer.from('phone file'), 'note.txt', 'text/plain');
+
+    // userFiles device: lists and removes its uploads, but cannot see host files
+    let r = await api(g.base, 'GET', '/api/user-files', { token: userToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.files.length, 1);
+    assert.equal(r.data.files[0].id, saved.id);
+    assert.equal(r.data.files[0].name, 'note.txt');
+    assert.equal(r.data.files[0].size, 10);
+    r = await api(g.base, 'GET', '/api/host-files', { token: userToken });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.error.code, 'insufficient_scope');
+    assert.ok(r.data.error.message.includes('hostFiles'));
+
+    // upload: the scope check passes ("userFiles"), the cli harness has no attachments capability
+    const up = await fetch(`${g.base}/api/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}`, 'Content-Type': 'text/plain', 'X-File-Name': 'second.txt' },
+      body: 'hello',
+    });
+    assert.equal(up.status, 400);
+    assert.equal((await up.json()).error.code, 'not_supported');
+
+    // hostFiles device cannot touch the user storage
+    r = await api(g.base, 'GET', '/api/user-files', { token: hostToken });
+    assert.equal(r.status, 403);
+    assert.ok(r.data.error.message.includes('userFiles'));
+    r = await api(g.base, 'POST', '/api/user-files/remove', { token: hostToken, body: { id: saved.id } });
+    assert.equal(r.status, 403);
+
+    // ---- host storage -------------------------------------------------------
+    r = await api(g.base, 'GET', '/api/host-files', { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.ok, true);
+    assert.equal(r.data.path, fs.realpathSync(hostDir));
+    assert.equal(r.data.parent, null);
+    assert.deepEqual(r.data.entries.map((e) => e.name), ['Pictures', 'readme.txt']);
+    assert.equal(r.data.entries[0].kind, 'dir');
+    assert.equal(r.data.entries[1].mime, 'text/plain');
+    r = await api(g.base, 'GET', `/api/host-files?path=${encodeURIComponent(path.join(r.data.path, 'Pictures'))}`, { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.entries.map((e) => e.name), ['pic.png']);
+    assert.equal(r.data.parent, fs.realpathSync(hostDir));
+    // outside the shared roots
+    r = await api(g.base, 'GET', `/api/host-files?path=${encodeURIComponent(path.dirname(hostDir))}`, { token: hostToken });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.error.code, 'outside_roots');
+    r = await api(g.base, 'POST', '/api/host-files', { token: hostToken, body: {} });
+    assert.equal(r.status, 405);
+
+    // ---- prompt attachments need the matching storage permission -------------
+    const hostFile = path.join(hostDir, 'readme.txt');
+    // userFiles device cannot attach a host file
+    r = await api(g.base, 'POST', '/api/control/prompt', {
+      token: userToken, body: { projectId: 'no-project', sessionId: 's1', text: 'hi', attachments: [{ hostPath: hostFile, name: 'readme.txt' }] },
+    });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.error.code, 'insufficient_scope');
+    assert.ok(r.data.error.message.includes('hostFiles'));
+    // hostFiles device cannot attach a user file
+    r = await api(g.base, 'POST', '/api/control/prompt', {
+      token: hostToken, body: { projectId: 'no-project', sessionId: 's1', text: 'hi', attachments: [{ id: saved.id }] },
+    });
+    assert.equal(r.status, 403);
+    assert.ok(r.data.error.message.includes('userFiles'));
+    // the matching permissions pass the scope check (the cli harness then answers cli_not_configured)
+    r = await api(g.base, 'POST', '/api/control/prompt', {
+      token: hostToken, body: { projectId: 'no-project', sessionId: 's1', text: 'hi', attachments: [{ hostPath: hostFile }] },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.error, 'cli_not_configured');
+
+    // ---- billing endpoint: view-scoped, read-only, degrades on harnesses without billing ----
+    r = await api(g.base, 'GET', '/api/control/billing', { token: userToken });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data, { ok: true, supported: false, available: false, limits: [] });
+    r = await api(g.base, 'POST', '/api/control/billing', { token: userToken, body: {} });
+    assert.equal(r.status, 405);
+    r = await api(g.base, 'GET', '/api/control/billing', { token: null });
+    assert.equal(r.status, 401);
+
+    // ---- removing from the user storage -------------------------------------
+    r = await api(g.base, 'GET', '/api/user-files', { token: userToken });
+    assert.equal(r.data.files.length, 1);
+    r = await api(g.base, 'POST', '/api/user-files/remove', { token: userToken, body: { id: saved.id } });
+    assert.equal(r.status, 200);
+    r = await api(g.base, 'GET', '/api/user-files', { token: userToken });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.files, []);
+    r = await api(g.base, 'POST', '/api/user-files/remove', { token: userToken, body: { id: saved.id } });
+    assert.equal(r.status, 404);
   } finally {
     await stopGateway(g);
   }

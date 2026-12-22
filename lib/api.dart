@@ -69,13 +69,15 @@ class ApiClient {
     required String token,
     List<String>? scopes,
     this.isMaster = false,
+    http.Client? httpClient,
   })  : baseUrl = normalizeBridgeAddress(baseUrl),
         token = token.trim(),
-        _scopes = {...(scopes ?? kAllScopes)};
+        _scopes = {...(scopes ?? kAllScopes)},
+        _http = httpClient ?? http.Client();
 
   final String baseUrl;
   final String token;
-  final http.Client _http = http.Client();
+  final http.Client _http;
 
   Set<String> _scopes;
   Set<String> _harnessCaps = {};
@@ -117,6 +119,17 @@ class ApiClient {
   Map<String, String> get authHeaders => {'Authorization': 'Bearer $token'};
 
   Uri absolute(String path) => Uri.parse('$baseUrl$path');
+
+  /// Absolute URL for file links. The bridge reports image/file URLs as
+  /// paths (`/api/projects/:pid/files/:key`), while `Image.network` needs a
+  /// full URL — resolve them against [baseUrl].
+  String resolveUrl(String url) {
+    final u = url.trim();
+    if (u.isEmpty) return '';
+    if (u.startsWith('http://') || u.startsWith('https://')) return u;
+    if (u.startsWith('/')) return '$baseUrl$u';
+    return '$baseUrl/$u';
+  }
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final base = Uri.parse('$baseUrl$path');
@@ -166,9 +179,9 @@ class ApiClient {
       final msg = _errorMessage(j);
       throw ApiException(msg.isNotEmpty ? msg : 'Not enough permissions for this action', 403, _errorCode(j));
     }
-    if (res.statusCode == 404) throw ApiException('Not found on the bridge', 404);
     if (res.statusCode != 200) {
-      throw ApiException('Bridge error ${res.statusCode}', res.statusCode);
+      final msg = _errorMessage(j);
+      throw ApiException(msg.isNotEmpty ? msg : 'Bridge error ${res.statusCode}', res.statusCode, _errorCode(j));
     }
     if (j == null) throw ApiException('Unexpected response from bridge');
     return j;
@@ -356,6 +369,18 @@ class ApiClient {
     }
   }
 
+  /// `GET /api/control/billing` — plan and usage limits of the harness
+  /// account (Bionic: the Billing tab of the settings).
+  Future<BillingInfo> billing() async {
+    try {
+      final j = await _get('/api/control/billing', timeout: const Duration(seconds: 15));
+      return BillingInfo.fromJson(j);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return BillingInfo.unsupported;
+      rethrow;
+    }
+  }
+
   /// POST `/api/control/<action>` — prompt, interrupt, model, reasoning,
   /// answer, new_chat, open, slash_command. Operation failures come back as ok=false.
   Future<ControlResult> controlPost(String action, Map<String, dynamic> body) async {
@@ -419,8 +444,40 @@ class ApiClient {
     }
   }
 
-  /// `POST /api/uploads` — sends a picked file to the gateway (raw body, the
-  /// file name travels in the X-File-Name header). Returns the stored upload.
+  /// `GET /api/user-files` — files kept in the user's storage on the PC
+  /// (uploaded from the phone, waiting to be attached to tasks).
+  Future<List<UploadedFile>> userFiles() async {
+    final j = await _get('/api/user-files', timeout: const Duration(seconds: 15));
+    return ((j['files'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => UploadedFile.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  /// `POST /api/user-files/remove` — deletes a file from the user's storage.
+  Future<void> removeUserFile(String id) async {
+    try {
+      await _post('/api/user-files/remove', body: {'id': id});
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return; // already gone
+      rethrow;
+    }
+  }
+
+  /// `GET /api/host-files?path=` — lists a folder of the PC's own storage
+  /// (host storage). Without [path] the PC's home folder is listed.
+  Future<HostListing> hostFiles({String? path}) async {
+    final j = await _get(
+      '/api/host-files',
+      query: {if (path != null && path.isNotEmpty) 'path': path},
+      timeout: const Duration(seconds: 20),
+    );
+    return HostListing.fromJson(j);
+  }
+
+  /// `POST /api/uploads` — sends a picked file to the user's storage on the
+  /// gateway (raw body, the file name travels in the X-File-Name header).
+  /// Needs the `userFiles` permission. Returns the stored upload.
   Future<UploadedFile> uploadFile({
     required String name,
     required List<int> bytes,
@@ -459,7 +516,7 @@ class ApiClient {
     final text = switch (code) {
       'too_large' => 'The file is too large (max 25 MB)',
       'not_supported' => 'This harness does not support attachments',
-      'insufficient_scope' => 'This device is not allowed to send attachments',
+      'insufficient_scope' => 'This device is not allowed to upload files (the "User files" permission is off)',
       _ => msg.isNotEmpty ? msg : 'Upload failed (${res.statusCode})',
     };
     throw ApiException(text, res.statusCode, code);

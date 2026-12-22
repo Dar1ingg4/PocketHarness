@@ -181,13 +181,16 @@ class _RemoteImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (url.isEmpty) return const SizedBox.shrink();
+    // The bridge reports file links as paths (/api/projects/<pid>/files/<key>):
+    // resolve them against the gateway URL or Image.network cannot load them.
+    final fullUrl = client.resolveUrl(url);
+    if (fullUrl.isEmpty) return const SizedBox.shrink();
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: double.infinity),
         child: Image.network(
-          url,
+          fullUrl,
           headers: client.authHeaders,
           fit: BoxFit.contain,
           loadingBuilder: (context, child, progress) {

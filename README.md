@@ -28,7 +28,8 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   collapsed **Reasoned** blocks, tool calls with arguments and results, changed
   file badges (+/−), approval cards, errors, sub-sessions (tap to open).
 - Live updates (polling every 2.5 s), status bar with entry count and context
-  tokens, **Load older messages** paging for huge sessions, images/attachments.
+  tokens, **Load older messages** paging for huge sessions, images shown
+  inline (loaded from the gateway with the device token) and file chips.
 - Any existing session can be opened.
 
 **Control** (depends on the harness adapter, see [Harnesses](#harnesses))
@@ -47,9 +48,29 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   instead of being sent to the model, `/rename New name` renames the chat,
   `/review` opens the Code Review card, and so on. Typing a keyword by hand
   works the same way (a hint above the input says what Send will do).
-- **Attachments** (paperclip): pick one or more files on the phone (up to 8 per
-  message, 25 MB each) — they are uploaded to the gateway and attached to the
-  next prompt; chips above the input show name and size, tap ✕ to remove.
+- **Attachments** (paperclip): an **Attach files** sheet with two storages,
+  each guarded by its own permission:
+  - **User storage** (`userFiles`): files uploaded from this phone and kept on
+    the PC for a week. **Upload from this phone** sends new files (25 MB each),
+    tap a file to attach it to the next message, the trash icon deletes it from
+    storage. The list survives app restarts, so a file can be attached again
+    later without re-uploading.
+  - **Host storage** (`hostFiles`): browse folders on the PC itself — quick
+    roots (home, Desktop, Documents, Downloads, Pictures, drives), an up button
+    and the current path — and tap a file to attach it by path. The file is
+    read from the PC's disk when the prompt is sent and is never copied or
+    deleted. Set `POCKETHARNESS_HOST_ROOTS` on the gateway to narrow the
+    browsable folders.
+  Up to 8 files per message (25 MB each); chips above the input show name and
+  size, tap ✕ to remove. Without either permission the sheet explains how to
+  grant it on the PC.
+- **Usage limits** in the left menu (☰): a Billing-style sheet that mirrors
+  Bionic's *Settings → Billing* tab — the billing account, **Your plan**
+  (name and monthly price) and **Usage limit**: **Weekly usage limit** with the
+  percentage remaining, a progress bar and the reset time (plus 5-hour and
+  model-specific limits when the harness reports them). Backed by
+  `GET /api/control/billing` (capability `billing`, `view` scope), which reads
+  the cloud account cache Bionic keeps locally (`cloud-account.json`).
 - **Shell mode** button (shield / robot / warning icon, colour shows the
   policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
   Bionic's Command approval settings (requires the `admin` permission).
@@ -81,8 +102,12 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   rotating the master key invalidates every remembered device.
 - **Permissions (scopes):** `view` (projects, sessions, transcripts), `send`
   (prompts, Stop, approvals, New Chat), `models` (model and reasoning), `admin`
-  (administration, debug `eval`). The app hides actions a device may not use and
-  the gateway answers `403 insufficient_scope`.
+  (administration, debug `eval`), `userFiles` (upload files from the phone to
+  the user storage and attach them), `hostFiles` (browse folders on the PC and
+  attach files from the host storage). File access is off unless granted: the
+  admin page has **User files** and **Host files** checkboxes (the *Full*
+  preset enables both). The app hides actions a device may not use and the
+  gateway answers `403 insufficient_scope`.
 - **Remembered devices** survive gateway restarts and reconnect without a
   password until revoked; session devices expire after 24 h or a gateway restart.
 - **Disconnect** in the app asks whether to revoke access: *Disconnect* keeps
@@ -325,8 +350,11 @@ returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | `GET /api/projects/:pid/sessions/:sid` | Session metadata |
 | `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Transcript pages (`before` = older cursor, `head` = poll for changes) |
 | `GET /api/projects/:pid/sessions/:sid/queue` | Queued follow-up turns: `{items: [{id, type, text, createdAt, isSteering, scheduledForTimestamp?, attachments}]}` (capability `queue`; `supported: false` otherwise) |
-| `GET /api/projects/:pid/files/:storeKey` | Images / attachments (capability `files`) |
-| `POST /api/uploads` | Upload a phone attachment: raw body, `X-File-Name` header (URI-encoded), `Content-Type`; returns `{upload: {id, name, size, mime}}` (`send` scope, capability `attachments`, 25 MB limit) |
+| `GET /api/projects/:pid/files/:storeKey` | Images / attachments (capability `files`); links in transcripts are paths relative to the gateway, the app resolves them against the gateway URL |
+| `POST /api/uploads` | Upload a file to the user storage: raw body, `X-File-Name` header (URI-encoded), `Content-Type`; returns `{upload: {id, name, size, mime}}` (`userFiles` scope, capability `attachments`, 25 MB limit) |
+| `GET /api/user-files` | Files in the user storage: `{ok, files: [{id, name, size, mime, createdAt}]}`, newest first (`userFiles` scope; kept for 7 days) |
+| `POST /api/user-files/remove` `{id}` | Delete a file from the user storage (`userFiles` scope; 404 if it is already gone) |
+| `GET /api/host-files?path=` | Browse host storage (`hostFiles` scope): lists a folder — without `path` the first root (the home folder). Returns `{ok, path, parent, roots: [{name, path, kind: "root"}], entries: [{name, path, kind: "dir" or "file", size, mime}], truncated}`. Folders first, hidden entries skipped, 500 entries per page. `403 outside_roots` for paths outside the allowed roots |
 
 **Control** (capability-gated; `not_supported` when the adapter lacks it)
 
@@ -334,9 +362,10 @@ returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | --- | --- |
 | `GET /api/control/status` | Control interface state, active composer, pending approval, tabs |
 | `GET /api/control/models?projectId=&sessionId=` | Models and reasoning levels (capability `models`) |
+| `GET /api/control/billing` | Plan and usage limits (`view` scope, capability `billing`): `{ok, supported, available, generatedAtIso, account: {type, organization}, plan: {name, monthlyPriceMicrodollars} | null, limits: [{category, modelIdentifier, modelLabel, fiveHour?, weekly: {limitMicrocredits, remainingMicrocredits, remainingBasisPoints, resetsAtIso, canFundNextRequest}}]}` — a sanitised view of the harness cloud account cache (no account ids or tokens) |
 | `GET /api/control/slash-commands?projectId=&sessionId=` | Built-in slash commands (`send` scope, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic reads the list live from its "/" menu (`mode`: `direct`, `dialog`, `card`, `template`) |
 | `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Run a built-in slash command through the harness menu (`command` = id, keyword or label: `compact`, `/compact`, `Compact`; `text` = argument for `/rename`) (capability `slashCommands`) |
-| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Send a prompt / queue a message, optionally with uploaded files (capability `send`). If the whole text is a built-in slash command (`/compact`, `/rename New name`) it runs as that command instead of being sent to the model |
+| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id} | {hostPath}]}` | Send a prompt / queue a message, optionally with files (capability `send`). `{id}` = a file from the user storage (`userFiles` scope, removed from storage after a successful send); `{hostPath}` = a file from the host storage (`hostFiles` scope, read from the PC's disk on every send and never removed). Up to 8 files, 30 MB in total. If the whole text is a built-in slash command (`/compact`, `/rename New name`) it runs as that command instead of being sent to the model |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop the current turn (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Remove a queued message (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Edit a queued message (capability `queue`) |
@@ -366,7 +395,7 @@ returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Approve / deny a request |
 | `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Revoke a device / change its scopes |
 
-Scopes: `view`, `send`, `models`, `admin`. The admin API accepts a loopback
+Scopes: `view`, `send`, `models`, `admin`, `userFiles`, `hostFiles`. The admin API accepts a loopback
 request with the `X-PocketHarness-Admin: 1` header (which a third-party web page
 cannot send) or a device with the `admin` scope.
 
@@ -380,7 +409,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 `attachments_too_large`, `too_large`, `unknown_slash_command`,
 `slash_command_not_found`, `slash_menu_not_opened`, `slash_command_failed`,
 `unexpected_arguments`, `dialog_not_found`, `rename_input_not_found`,
-`save_button_not_found`.
+`save_button_not_found`, `host_file_not_found`, `host_path_not_found`,
+`host_file_not_a_file`, `host_file_too_large`, `host_file_unreadable`,
+`host_path_not_a_directory`, `host_path_denied`, `outside_roots`,
+`host_roots_unavailable`, `path_required`.
 
 ## Security
 
@@ -410,6 +442,16 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   `X-PocketHarness-Admin: 1` or a device with the `admin` scope.
 - Viewing Bionic never writes to its files (SQLite is opened read-only). Control
   uses Bionic's UI over CDP, which listens on loopback (`127.0.0.1:9222`) only.
+- File access is split into two opt-in permissions. `userFiles` lets a device
+  upload files (25 MB max) into `~/.pocketharness/uploads` and attach those; the
+  store is cleaned of files older than 7 days. `hostFiles` lets a device list
+  folders and attach files on the PC, but only inside the allowed roots (home,
+  Desktop, Documents, Downloads, Pictures and the Windows drives by default;
+  override with `POCKETHARNESS_HOST_ROOTS`). Paths are resolved and symlinks
+  followed before the containment check, hidden entries are not listed, and
+  files over 25 MB are refused. The phone never receives file contents of host
+  files directly — they are read into the harness composer only when a prompt
+  with that attachment is sent.
 - The gateway is not meant for the public internet: use home Wi-Fi or
   Tailscale. Do not port-forward 8787 on your router.
 - The gateway speaks plain HTTP. Over Tailscale traffic is encrypted by the
@@ -429,7 +471,18 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   A message sent while the session is busy is queued by Bionic; Stop interrupts
   only the current turn. Bionic must run with `--remote-debugging-port=9222`
   for control (otherwise view-only).
-- **Send queue / attachments / shell mode** exist for the Bionic adapter only;
+- **Attachments** exist for the Bionic adapter only; other adapters report
+  `not_supported` and the app hides the paperclip. Uploading from the phone and
+  attaching user-storage files need the `userFiles` permission; browsing the PC
+  in host storage and attaching files from it need `hostFiles`. A device that
+  was paired before these permissions existed keeps working for everything else
+  and shows a hint in the Attach files sheet until the PC ticks the permissions
+  on the admin page.
+- **Usage limits** come from the Bionic cloud account cache
+  (`~/.lmstudio/apps/bionic/.internal/cloud-account.json`), which Bionic itself
+  refreshes while it runs. Without a signed-in cloud account the sheet says
+  there is no billing data yet.
+- **Send queue / shell mode** exist for the Bionic adapter only;
   other adapters report `not_supported` and the app hides those controls.
   Editing, Send now and Steer need the desktop UI, so messages that carry
   attachments can only be removed from the queue from the phone (Bionic
@@ -475,7 +528,8 @@ bridge/
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
   auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
-  uploads.mjs             temporary storage for phone attachments (~/.pocketharness/uploads)
+  uploads.mjs             user storage: phone uploads (~/.pocketharness/uploads, kept 7 days, listed/removed over the API)
+  hostfiles.mjs           host storage: folder listing + file reading inside the allowed PC roots (hostFiles scope)
   indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop)
   admin.html              local admin page http://127.0.0.1:8787/admin
   start-bridge.cmd        Windows launcher
@@ -490,10 +544,12 @@ lib/
   control_text.dart       reasoning/model labels and error texts
   slash_commands.dart     "/" command parsing, filtering and send planning
   updater.dart            GitHub Releases check, version compare, APK download/cache, installer channel
+  widgets/attachments_sheet.dart  Attach files sheet: user storage (upload/list/delete) + host storage (folder browser)
+  widgets/limits_sheet.dart       Billing-style sheet: plan and weekly / 5-hour usage limits
   theme.dart              palette
   screens/                connect / access_pending / home (sidebar) / session (transcript + composer)
-  widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs
-test/                     Flutter widget tests (auth flow, update service, features)
+  widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets
+test/                     Flutter widget tests (auth flow, update service, features, slash commands, storage, limits)
 android/, pubspec.yaml    Flutter Android project
 ```
 
@@ -514,12 +570,13 @@ controlStatus() -> status payload
 controlModels({ pid, sid }) -> models payload  capability "models"
 controlAction(action, body) -> action result
 slashCommands({ pid, sid }) -> { commands: [...] }  capability "slashCommands"
+billing() -> { plan, limits, ... }           capability "billing"
 evaluate(expr) -> JSON value                 capability "eval"
 close()
 ```
 
 Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
-open, files, eval, queue, attachments, shellMode, slashCommands`. The gateway rejects unsupported actions with
+open, files, eval, queue, attachments, shellMode, slashCommands, billing`. The gateway rejects unsupported actions with
 `not_supported`, and the app hides controls the active harness lacks. The
 `openai.mjs` and `cli.mjs` adapters are short, good templates; `store.mjs`
 has the shared JSON chat store and paging helpers.
