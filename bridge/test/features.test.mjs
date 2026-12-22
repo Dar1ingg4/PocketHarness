@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createUploadStore, sanitizeFileName, sanitizeMime, MAX_UPLOAD_BYTES } from '../uploads.mjs';
+import { SLASH_COMMANDS, parseSlashText, findSlashCommand, slashSlug } from '../adapters/bionic.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE = path.resolve(HERE, '..', 'bridge.mjs');
@@ -97,6 +98,32 @@ async function api(base, method, p, { body, token, headers = {} } = {}) {
   return { status: r.status, data: j };
 }
 
+test('slash commands: parsing typed text and matching built-in commands', () => {
+  assert.equal(SLASH_COMMANDS.length, 7);
+  assert.deepEqual(SLASH_COMMANDS.map((c) => c.keyword), ['/compact', '/archive', '/fork', '/review', '/rename', '/create-skill', '/install-skill']);
+
+  assert.deepEqual(parseSlashText('/compact'), { key: 'compact', args: '' });
+  assert.deepEqual(parseSlashText('  /rename  My chat  '), { key: 'rename', args: 'My chat' });
+  assert.deepEqual(parseSlashText('/code-review'), { key: 'code-review', args: '' });
+  assert.equal(parseSlashText('/usr/bin is broken'), null);
+  assert.equal(parseSlashText('hello /compact'), null);
+  assert.equal(parseSlashText('/'), null);
+  assert.equal(parseSlashText(''), null);
+
+  assert.equal(findSlashCommand('/compact').id, 'compact');
+  assert.equal(findSlashCommand('compact').id, 'compact');
+  assert.equal(findSlashCommand('Compact').id, 'compact');
+  assert.equal(findSlashCommand('Rename Session').id, 'rename');
+  assert.equal(findSlashCommand('/code-review').id, 'code-review');
+  assert.equal(findSlashCommand('/review').id, 'code-review');
+  assert.equal(findSlashCommand('install-skill').id, 'install-skill');
+  assert.equal(findSlashCommand('/nope'), null);
+  assert.equal(slashSlug('Rename Session'), 'rename-session');
+  assert.equal(slashSlug('/Create  Skill'), 'create-skill');
+  assert.equal(findSlashCommand('rename').mode, 'dialog');
+  assert.equal(findSlashCommand('compact').mode, 'direct');
+});
+
 test('upload store: save, read, sanitize, remove, cleanup', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-uploads-'));
   const store = createUploadStore(dir);
@@ -163,6 +190,17 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     assert.equal(sm.data.ok, false);
     assert.equal(sm.data.error, 'not_supported');
 
+    // slash commands: a harness without them reports supported:false / not_supported
+    const sc = await api(g.base, 'GET', '/api/control/slash-commands?projectId=no-project&sessionId=s1');
+    assert.equal(sc.status, 200);
+    assert.deepEqual(sc.data, { ok: true, supported: false, commands: [] });
+    const scRun = await api(g.base, 'POST', '/api/control/slash_command', { body: { projectId: 'no-project', sessionId: 's1', command: 'compact' } });
+    assert.equal(scRun.status, 200);
+    assert.equal(scRun.data.ok, false);
+    assert.equal(scRun.data.error, 'not_supported');
+    const scPost = await api(g.base, 'POST', '/api/control/slash-commands', { body: {} });
+    assert.equal(scPost.status, 405);
+
     // uploads on a harness without attachments
     const up = await fetch(`${g.base}/api/uploads`, {
       method: 'POST',
@@ -197,6 +235,10 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     });
     assert.equal(upDenied.status, 403);
     assert.equal((await upDenied.json()).error.code, 'insufficient_scope');
+    // view-only: no slash command list either
+    const scDenied = await api(g.base, 'GET', '/api/control/slash-commands?projectId=no-project&sessionId=s1', { token: viewToken });
+    assert.equal(scDenied.status, 403);
+    assert.equal(scDenied.data.error.code, 'insufficient_scope');
     let denied = await api(g.base, 'POST', '/api/control/shell_mode', { token: viewToken, body: { projectId: 'no-project', sessionId: 's1', mode: 'off' } });
     assert.equal(denied.status, 403);
     assert.equal(denied.data.error.code, 'insufficient_scope');
@@ -226,6 +268,10 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     const qr = await api(g.base, 'POST', '/api/control/queue_remove', { token: sendToken, body: { projectId: 'no-project', sessionId: 's1', queuedUserTurnId: 'x' } });
     assert.equal(qr.status, 200);
     assert.equal(qr.data.error, 'not_supported');
+    // send scope can ask for slash commands: reaches the capability gate, not 403
+    const scSend = await api(g.base, 'GET', '/api/control/slash-commands?projectId=no-project&sessionId=s1', { token: sendToken });
+    assert.equal(scSend.status, 200);
+    assert.equal(scSend.data.supported, false);
   } finally {
     await stopGateway(g);
   }

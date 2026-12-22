@@ -340,8 +340,24 @@ class ApiClient {
     return ModelsResult.fromJson(j);
   }
 
+  /// `GET /api/control/slash-commands` — built-in slash commands of the
+  /// harness (Bionic: read live from the "/" suggestions menu).
+  Future<SlashCommandsResult> slashCommands({String? projectId, String? sessionId}) async {
+    final query = <String, String>{
+      if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+      if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+    };
+    try {
+      final j = await _get('/api/control/slash-commands', query: query, timeout: const Duration(seconds: 15));
+      return SlashCommandsResult.fromJson(j);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return SlashCommandsResult.unsupported;
+      rethrow;
+    }
+  }
+
   /// POST `/api/control/<action>` — prompt, interrupt, model, reasoning,
-  /// answer, new_chat, open. Operation failures come back as ok=false.
+  /// answer, new_chat, open, slash_command. Operation failures come back as ok=false.
   Future<ControlResult> controlPost(String action, Map<String, dynamic> body) async {
     try {
       final j = await _post('/api/control/$action', body: body);

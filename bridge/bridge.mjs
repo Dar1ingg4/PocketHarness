@@ -53,7 +53,7 @@ import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -222,6 +222,7 @@ const ACTION_CAPABILITY = {
   queue_steer: 'queue',
   queue_send_now: 'queue',
   shell_mode: 'shellMode',
+  slash_command: 'slashCommands',
 };
 
 // Permission scope needed for each control action (default: send).
@@ -389,6 +390,26 @@ async function handle(req, res) {
         } catch (e) {
           if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
           else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
+        }
+        return;
+      }
+
+      // GET /api/control/slash-commands — built-in slash commands of the harness
+      // (Bionic reads them live from its "/" suggestions menu).
+      if (action === 'slash-commands') {
+        if (!hasScope(principal, 'send')) { denyScope(req, res, 'send'); return; }
+        if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+        if (!adapter.capabilities.includes('slashCommands') || typeof adapter.slashCommands !== 'function') {
+          sendJson(req, res, 200, { ok: true, supported: false, commands: [] });
+          return;
+        }
+        try {
+          const pid = url.searchParams.get('projectId') || '';
+          const sid = url.searchParams.get('sessionId') || '';
+          sendJson(req, res, 200, await adapter.slashCommands({ pid, sid }));
+        } catch (e) {
+          if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
+          else sendJson(req, res, 200, { ok: false, error: e.message || String(e) });
         }
         return;
       }

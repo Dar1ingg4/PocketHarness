@@ -705,5 +705,141 @@ export function createControl(cdp) {
     `, 15000);
   }
 
-  return { status, open, prompt, interrupt, models, setModel, setReasoning, newChat, answer, queueRemove, queueSteer, queueEdit, shellMode };
+  // -------------------------------------------------------------------------
+  // Slash commands: the "/" suggestions menu in the composer ("Composer
+  // suggestions"). Bionic runs a command only when its menu option is picked:
+  // sending the text "/compact" as a message would just go to the model.
+  // -------------------------------------------------------------------------
+
+  /** Reads the "/" suggestions menu of the active composer and clears it afterwards. */
+  async function slashCommands() {
+    return run({}, `
+      const NL = String.fromCharCode(10);
+      const c = activeComposer();
+      if (!c) return { ok: false, error: 'no_composer' };
+      const ed = composerEditor(c);
+      if (!ed) return { ok: false, error: 'no_editor' };
+      if (plain(ed.textContent).trim()) return { ok: false, error: 'draft_not_empty' };
+      const readOptions = () => {
+        const lb = [...document.querySelectorAll('[role="listbox"]')].find((l) => isShown(l) && (l.getAttribute('aria-label') || '') === 'Composer suggestions');
+        if (!lb) return null;
+        return [...lb.querySelectorAll('[role="option"]')].map((o) => {
+          const lines = (o.innerText || '').split(NL).map((s) => s.trim()).filter(Boolean);
+          return { label: lines[0] || '', description: lines.slice(1).join(' ') };
+        }).filter((x) => x.label);
+      };
+      const clearEditor = () => {
+        ed.focus();
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(ed);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('delete');
+      };
+      ed.focus();
+      document.execCommand('insertText', false, '/');
+      const options = await waitFor(readOptions, 1800, 80);
+      clearEditor();
+      await sleep(140);
+      if (!options || !options.length) return { ok: false, error: 'menu_not_opened' };
+      return { ok: true, options: options };
+    `, 8000);
+  }
+
+  /**
+   * Runs a slash command through Bionic's "/" menu: types "/" + filter, picks
+   * the option with the exact label and reports which kind of UI it opened:
+   * direct (Compact/Archive/Fork), dialog (Rename Session), card (Code Review)
+   * or template (Create Skill/Install Skill insert a chip into the composer).
+   */
+  async function slashCommand(sid, label, query) {
+    return run({ sid: sid || '', label: label || '', query: query || '' }, `
+      const NL = String.fromCharCode(10);
+      const c = activeComposer();
+      if (!c || (sid && composerSid(c) !== sid)) return { ok: false, error: 'wrong_active_session', active: composerSid(c) };
+      const ed = composerEditor(c);
+      if (!ed) return { ok: false, error: 'no_editor' };
+      const clearEditor = (e) => {
+        e.focus();
+        const s = window.getSelection();
+        const r = document.createRange();
+        r.selectNodeContents(e);
+        s.removeAllRanges();
+        s.addRange(r);
+        document.execCommand('delete');
+      };
+      clearEditor(ed);
+      await sleep(140);
+      ed.focus();
+      document.execCommand('insertText', false, '/' + (query || ''));
+      const readOptions = () => {
+        const lb = [...document.querySelectorAll('[role="listbox"]')].find((l) => isShown(l) && (l.getAttribute('aria-label') || '') === 'Composer suggestions');
+        if (!lb) return null;
+        return [...lb.querySelectorAll('[role="option"]')];
+      };
+      const opts = await waitFor(readOptions, 2000, 80);
+      const want = normName(label);
+      const target = opts ? (opts.find((o) => normName((o.innerText || '').split(NL)[0]) === want) || null) : null;
+      if (!target) {
+        const have = (opts || []).map((o) => ((o.innerText || '').split(NL)[0] || '').trim()).filter(Boolean);
+        clearEditor(ed);
+        await sleep(100);
+        return { ok: false, error: opts && opts.length ? 'slash_command_not_found' : 'slash_menu_not_opened', options: have };
+      }
+      target.scrollIntoView({ block: 'nearest' });
+      const r = target.getBoundingClientRect();
+      const pt = { bubbles: true, cancelable: true, composed: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+      target.dispatchEvent(new PointerEvent('pointermove', pt));
+      target.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, pt, { buttons: 1 })));
+      target.dispatchEvent(new MouseEvent('mousedown', Object.assign({}, pt, { buttons: 1, detail: 1 })));
+      target.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, pt, { buttons: 0 })));
+      target.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, pt, { buttons: 0, detail: 1 })));
+      target.click();
+      await sleep(800);
+      const dialog = [...document.querySelectorAll('[role="dialog"]')].find(isShown) || null;
+      const card = [...c.querySelectorAll('button[aria-label="Cancel"]')].find(isShown) || null;
+      const ed2 = composerEditor(c);
+      const chip = ed2 ? ed2.querySelector('[contenteditable="false"]') : null;
+      const left = plain(ed2 ? ed2.textContent : '').trim();
+      let ui = 'direct';
+      if (dialog) ui = 'dialog';
+      else if (!ed2 && card) ui = 'card';
+      else if (chip) ui = 'template';
+      if (ui === 'direct' && ed2 && left.startsWith('/')) {
+        clearEditor(ed2);
+        await sleep(80);
+        return { ok: false, error: 'slash_command_failed', editor: left.slice(0, 80) };
+      }
+      return {
+        ok: true,
+        ui: ui,
+        label: label,
+        dialogLabel: dialog ? (dialog.getAttribute('aria-label') || '') : '',
+        editorCleared: left === '',
+      };
+    `, 15000);
+  }
+
+  /** Fills the "Rename session" dialog opened by the Rename Session command and saves it. */
+  async function fillRenameDialog(name) {
+    return run({ name: name || '' }, `
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].find((d) => isShown(d));
+      if (!dlg) return { ok: false, error: 'dialog_not_found' };
+      const input = [...dlg.querySelectorAll('input')].find(isShown) || dlg.querySelector('input');
+      if (!input) return { ok: false, error: 'rename_input_not_found' };
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, name);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(160);
+      const save = [...dlg.querySelectorAll('button')].find((b) => isShown(b) && !b.disabled && normName(b.innerText) === 'save');
+      if (!save) return { ok: false, error: 'save_button_not_found' };
+      save.click();
+      const gone = await waitFor(() => ([...document.querySelectorAll('[role="dialog"]')].some(isShown) ? null : true), 2500, 100);
+      return { ok: true, closed: !!gone };
+    `, 10000);
+  }
+
+  return { status, open, prompt, interrupt, models, setModel, setReasoning, newChat, answer, queueRemove, queueSteer, queueEdit, shellMode, slashCommands, slashCommand, fillRenameDialog };
 }

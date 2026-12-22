@@ -17,7 +17,7 @@
  *   close()
  *
  * Capabilities: view, send, interrupt, approvals, models, reasoning,
- * newChat, open, files, eval, queue, attachments, shellMode.
+ * newChat, open, files, eval, queue, attachments, shellMode, slashCommands.
  * The app hides actions the adapter lacks.
  */
 
@@ -32,7 +32,7 @@ export const ADAPTERS = [
     id: 'bionic',
     name: 'LM Studio Bionic',
     description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP. The richest adapter: projects, sub-sessions, files, approvals, model picker.',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands'],
     install: 'run Bionic with --remote-debugging-port=9222 (scripts/start-bionic-debug.cmd)',
   },
   {

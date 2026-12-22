@@ -378,6 +378,9 @@ class ControlResult {
     this.removed = false,
     this.warning = '',
     this.shellMode = '',
+    this.ui = '',
+    this.slashCommand = '',
+    this.slashLabel = '',
   });
 
   final bool ok;
@@ -405,6 +408,15 @@ class ControlResult {
   /// shell_mode: the policy now stored for the session.
   final String shellMode;
 
+  /// slash_command: which UI the command opened in the harness on the PC —
+  /// "direct" (ran), "dialog" (filled, e.g. rename), "card" (Code Review wizard),
+  /// "template" (a command chip was inserted into the composer on the PC).
+  final String ui;
+
+  /// slash_command: id of the command that ran (e.g. "compact").
+  final String slashCommand;
+  final String slashLabel;
+
   bool get freeFormRequired => !ok && error == 'free_form_required';
 
   factory ControlResult.fromJson(Map<String, dynamic> j) => ControlResult(
@@ -424,6 +436,83 @@ class ControlResult {
         removed: _asBool(j['removed']),
         warning: _asString(j['warning']),
         shellMode: _asString(j['shellMode']),
+        ui: _asString(j['ui']),
+        slashCommand: _asString(j['slashCommand']),
+        slashLabel: _asString(j['label']),
+      );
+}
+
+/// A built-in slash command of the harness (Bionic's "/" menu).
+class SlashCommand {
+  const SlashCommand({
+    required this.id,
+    required this.keyword,
+    required this.label,
+    this.description = '',
+    this.mode = 'direct',
+    this.args = '',
+    this.aliases = const [],
+  });
+
+  final String id;
+
+  /// What the user types, e.g. "/compact".
+  final String keyword;
+  final String label;
+  final String description;
+
+  /// direct | dialog | card | template
+  final String mode;
+
+  /// Hint for the argument (e.g. "new name" for Rename Session).
+  final String args;
+  final List<String> aliases;
+
+  /// Takes text after the keyword (Rename Session: "/rename My chat").
+  bool get takesArgs => mode == 'dialog' && args.isNotEmpty;
+
+  /// Opens a wizard card or a template chip in Bionic on the PC.
+  bool get needsDesktop => mode == 'card' || mode == 'template';
+
+  factory SlashCommand.fromJson(Map<String, dynamic> j) => SlashCommand(
+        id: _asString(j['id']),
+        keyword: _asString(j['keyword']),
+        label: _asString(j['label']),
+        description: _asString(j['description']),
+        mode: _asString(j['mode'], 'direct').isEmpty ? 'direct' : _asString(j['mode'], 'direct'),
+        args: _asString(j['args']),
+        aliases: ((j['aliases'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      );
+}
+
+/// Result of `GET /api/control/slash-commands`.
+class SlashCommandsResult {
+  const SlashCommandsResult({
+    required this.ok,
+    this.supported = true,
+    this.source = '',
+    this.commands = const [],
+    this.error,
+  });
+
+  final bool ok;
+  final bool supported;
+  final String source; // ui | static
+  final List<SlashCommand> commands;
+  final String? error;
+
+  static const unsupported = SlashCommandsResult(ok: true, supported: false);
+
+  factory SlashCommandsResult.fromJson(Map<String, dynamic> j) => SlashCommandsResult(
+        ok: _asBool(j['ok']),
+        supported: j['supported'] != false,
+        source: _asString(j['source']),
+        error: _asStringOrNull(j['error']),
+        commands: ((j['commands'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => SlashCommand.fromJson(Map<String, dynamic>.from(e)))
+            .where((c) => c.id.isNotEmpty && c.label.isNotEmpty)
+            .toList(),
       );
 }
 

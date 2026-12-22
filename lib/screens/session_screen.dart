@@ -9,6 +9,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../api.dart';
 import '../control_text.dart';
 import '../models.dart';
+import '../slash_commands.dart';
 import '../theme.dart';
 import '../updater.dart';
 import '../widgets/block_view.dart';
@@ -17,6 +18,7 @@ import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
 import '../widgets/queue_panel.dart';
 import '../widgets/shell_mode_sheet.dart';
+import '../widgets/slash_command_panel.dart';
 import '../widgets/update_dialog.dart';
 
 class SessionScreen extends StatefulWidget {
@@ -94,6 +96,14 @@ class _SessionScreenState extends State<SessionScreen> {
 
   // Shell-command approval policy change in flight
   bool _shellBusy = false;
+
+  // Harness slash commands (Bionic's "/" menu) loaded on the first "/" typed
+  List<SlashCommand> _slashCommands = const [];
+  bool _slashLoaded = false;
+  bool _slashLoading = false;
+  bool _slashSupported = true;
+  bool _slashWasActive = false;
+  DateTime _slashLastAttempt = DateTime.fromMillisecondsSinceEpoch(0);
 
   // App version shown in the drawer next to "Check for updates".
   String _appVersion = '';
@@ -335,6 +345,7 @@ class _SessionScreenState extends State<SessionScreen> {
   bool get _canSend => !_accessLost && widget.client.can('send') && widget.client.harnessCan('send');
   bool get _canModels => !_accessLost && widget.client.can('models') && widget.client.harnessCan('models');
   bool get _canShellMode => !_accessLost && widget.client.harnessCan('shellMode') && _meta?.shellMode != null;
+  bool get _slashEnabled => _canSend && _slashSupported && widget.client.harnessCan('slashCommands');
 
   bool get _activeInHarness =>
       _control != null && _control!.available && _control!.composer?.sessionId == widget.sessionId;
@@ -377,6 +388,124 @@ class _SessionScreenState extends State<SessionScreen> {
     m.showSnackBar(SnackBar(content: Text(text)));
   }
 
+  // ---------------------------------------------------------------------------
+  // Slash commands: "/" opens the harness command list; built-in commands
+  // (e.g. /compact) are run through the harness menu, not sent as text
+  // ---------------------------------------------------------------------------
+
+  void _onComposerChanged(String v) {
+    final has = v.trim().isNotEmpty;
+    final slash = _slashEnabled && v.startsWith('/') && !v.contains('\n');
+    if (has != _hasText || slash || _slashWasActive) {
+      setState(() => _hasText = has);
+    }
+    _slashWasActive = slash;
+    if (slash && !_slashLoaded && !_slashLoading && DateTime.now().difference(_slashLastAttempt) > const Duration(seconds: 4)) {
+      _loadSlashCommands();
+    }
+  }
+
+  Future<void> _loadSlashCommands() async {
+    if (_slashLoading || !_slashEnabled) return;
+    _slashLoading = true;
+    _slashLastAttempt = DateTime.now();
+    try {
+      final r = await widget.client.slashCommands(projectId: widget.projectId, sessionId: widget.sessionId);
+      if (!mounted) return;
+      setState(() {
+        if (!r.supported) {
+          _slashSupported = false;
+          _slashLoaded = true;
+        } else if (r.ok) {
+          if (r.commands.isNotEmpty) _slashCommands = r.commands;
+          _slashLoaded = true;
+        }
+      });
+    } catch (_) {
+      // Keep the list empty; typing "/" again retries after a short pause.
+    } finally {
+      _slashLoading = false;
+    }
+  }
+
+  void _pickSlashCommand(SlashCommand cmd) {
+    final text = cmd.takesArgs ? '${cmd.keyword} ' : cmd.keyword;
+    _composer.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    setState(() => _hasText = true);
+    _composerFocus.requestFocus();
+  }
+
+  Future<void> _runSlashCommand(SlashCommand cmd, String args) async {
+    if (!_canSend) {
+      _toast('This device is not allowed to send tasks');
+      return;
+    }
+    if (_controlBusy) return;
+    if (_voiceListening) await _stopVoice();
+    if (!mounted) return;
+    setState(() => _controlBusy = true);
+    final body = <String, dynamic>{
+      'projectId': widget.projectId,
+      'sessionId': widget.sessionId,
+      'command': cmd.id,
+    };
+    if (args.isNotEmpty) body['text'] = args;
+    final r = await widget.client.controlPost('slash_command', body);
+    if (!mounted) return;
+    if (r.ok) {
+      _composer.clear();
+      _stickToBottom = true;
+      setState(() {
+        _hasText = false;
+        _controlBusy = false;
+        _pendingAttachments.clear();
+      });
+      if (r.ui == 'card') {
+        _toast('${cmd.label} is open in Bionic on the PC — finish the choices there');
+      } else if (r.ui == 'template') {
+        _toast('${cmd.label} is ready in the Bionic composer on the PC — finish and send it there');
+      } else if (cmd.id == 'rename') {
+        _toast(r.verified ? 'Renamed this chat to “$args”' : 'Rename requested');
+      } else {
+        _toast('${cmd.label}: command sent to Bionic');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      _poll();
+      _pollControl();
+      _pollQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      _poll();
+      _pollControl();
+    } else {
+      setState(() => _controlBusy = false);
+      _toast(controlErrorText(r.error, fallback: 'Could not run the command'));
+      _pollControl();
+    }
+  }
+
+  Widget? _buildSlashPanel() {
+    if (!_slashEnabled || _pendingAttachments.isNotEmpty) return null;
+    final raw = _composer.text;
+    if (!raw.startsWith('/')) return null;
+    if (raw.contains('\n') || raw.contains('\t')) return null;
+    final input = parseSlashInput(raw);
+    if (input != null) {
+      final cmd = findSlashCommand(_slashCommands, input.key);
+      if (cmd != null && (cmd.takesArgs || input.args.isEmpty)) {
+        return SlashCommandPanel(active: cmd, activeArgs: input.args);
+      }
+      if (input.args.isNotEmpty) return null;
+    }
+    if (raw.contains(' ')) return null;
+    if (!_slashLoaded) return const SlashCommandPanel(loading: true);
+    final items = filterSlashCommands(_slashCommands, raw.substring(1));
+    if (items.isEmpty) return null;
+    return SlashCommandPanel(commands: items, query: raw.substring(1), onTap: _pickSlashCommand);
+  }
+
   Future<void> _send() async {
     if (!_canSend) {
       _toast('This device is not allowed to send tasks');
@@ -389,6 +518,25 @@ class _SessionScreenState extends State<SessionScreen> {
     final text = _composer.text.trim();
     final files = List<UploadedFile>.of(_pendingAttachments);
     if ((text.isEmpty && files.isEmpty) || _controlBusy) return;
+    if (files.isEmpty && _slashEnabled && text.startsWith('/')) {
+      if (!_slashLoaded) await _loadSlashCommands();
+      if (!mounted) return;
+      final plan = planSlashSend(_slashCommands, text);
+      switch (plan.kind) {
+        case SlashSendKind.run:
+          await _runSlashCommand(plan.command!, plan.args);
+          return;
+        case SlashSendKind.needArgs:
+          final c = plan.command!;
+          _toast('Add a ${c.args} after ${c.keyword} — e.g. ${c.keyword} Project notes');
+          return;
+        case SlashSendKind.pick:
+          _toast('Pick a command from the list above');
+          return;
+        case SlashSendKind.message:
+          break;
+      }
+    }
     if (_voiceListening) await _stopVoice();
     if (!mounted) return;
     setState(() => _controlBusy = true);
@@ -925,6 +1073,7 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   Widget build(BuildContext context) {
     final meta = _meta;
+    final slashPanel = _buildSlashPanel();
     final title = meta?.title ?? widget.initialTitle ?? 'Session';
     final subtitleParts = <String>[
       widget.projectName,
@@ -1042,6 +1191,7 @@ class _SessionScreenState extends State<SessionScreen> {
               canAnswer: _canSend,
               onChoose: (label) => _answer(label),
             ),
+          if (_canSend && slashPanel != null) slashPanel,
           if (_canSend)
             ComposerBar(
               controller: _composer,
@@ -1062,10 +1212,7 @@ class _SessionScreenState extends State<SessionScreen> {
               voiceListening: _voiceListening,
               shellMode: _canShellMode ? (meta?.shellMode ?? 'autoReview') : null,
               onShellTap: _openShellSheet,
-              onChanged: (v) {
-                final has = v.trim().isNotEmpty;
-                if (has != _hasText) setState(() => _hasText = has);
-              },
+              onChanged: _onComposerChanged,
               onSend: _send,
               onStop: _interrupt,
               onModelTap: _canModels ? _openModelSheet : null,

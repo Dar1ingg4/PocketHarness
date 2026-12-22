@@ -106,6 +106,19 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       return 'Unknown shell-command policy.';
     case 'interrupt_timeout':
       return 'The current turn did not stop in time. Try again.';
+    case 'unknown_slash_command':
+      return 'This command is not supported by the harness.';
+    case 'slash_command_not_found':
+      return 'The harness menu does not have this command right now.';
+    case 'slash_menu_not_opened':
+      return 'Could not open the command menu in the harness. Try again.';
+    case 'slash_command_failed':
+      return 'The harness did not run the command. Try again.';
+    case 'unexpected_arguments':
+      return 'This command does not take any text after it.';
+    case 'rename_input_not_found':
+    case 'save_button_not_found':
+      return 'Could not fill the rename dialog in the harness. Try again.';
     case 'attachment_not_found':
     case 'attachment_missing':
       return 'An attached file is no longer available. Attach it again.';

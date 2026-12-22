@@ -39,6 +39,14 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   for the current turn, each with **Send now** (stops the current turn and sends
   it right away — asks for confirmation when a turn is running), **Steer after
   tools** (bolt toggle), **Edit** (in-place dialog) and **Remove from queue**.
+- **Slash commands**: typing `/` in the composer opens the harness command
+  list (Bionic: Install Skill, Create Skill, Archive, Rename Session, Fork,
+  Compact, Code Review) with descriptions and live filtering as you type. Tap
+  a command to put its keyword into the composer — **Send** then runs it as a
+  real command through Bionic's own "/" menu: `/compact` compacts the chat
+  instead of being sent to the model, `/rename New name` renames the chat,
+  `/review` opens the Code Review card, and so on. Typing a keyword by hand
+  works the same way (a hint above the input says what Send will do).
 - **Attachments** (paperclip): pick one or more files on the phone (up to 8 per
   message, 25 MB each) — they are uploaded to the gateway and attached to the
   next prompt; chips above the input show name and size, tap ✕ to remove.
@@ -123,7 +131,7 @@ Three adapters ship in the box:
 
 | Adapter | What it talks to | Capabilities |
 | --- | --- | --- |
-| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode` |
+| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands` |
 | `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
 | `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat` |
 
@@ -326,7 +334,9 @@ returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | --- | --- |
 | `GET /api/control/status` | Control interface state, active composer, pending approval, tabs |
 | `GET /api/control/models?projectId=&sessionId=` | Models and reasoning levels (capability `models`) |
-| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Send a prompt / queue a message, optionally with uploaded files (capability `send`) |
+| `GET /api/control/slash-commands?projectId=&sessionId=` | Built-in slash commands (`send` scope, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic reads the list live from its "/" menu (`mode`: `direct`, `dialog`, `card`, `template`) |
+| `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Run a built-in slash command through the harness menu (`command` = id, keyword or label: `compact`, `/compact`, `Compact`; `text` = argument for `/rename`) (capability `slashCommands`) |
+| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Send a prompt / queue a message, optionally with uploaded files (capability `send`). If the whole text is a built-in slash command (`/compact`, `/rename New name`) it runs as that command instead of being sent to the model |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop the current turn (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Remove a queued message (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Edit a queued message (capability `queue`) |
@@ -367,7 +377,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 `queue_item_gone`, `queue_item_has_attachments`, `queue_item_empty`,
 `queuedUserTurnId_required`, `bad_shell_mode`, `interrupt_timeout`,
 `session_became_busy`, `attachment_not_found`, `too_many_attachments`,
-`attachments_too_large`, `too_large`.
+`attachments_too_large`, `too_large`, `unknown_slash_command`,
+`slash_command_not_found`, `slash_menu_not_opened`, `slash_command_failed`,
+`unexpected_arguments`, `dialog_not_found`, `rename_input_not_found`,
+`save_button_not_found`.
 
 ## Security
 
@@ -422,6 +435,13 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   attachments can only be removed from the queue from the phone (Bionic
   re-inserts attachment chips only for composer text). Changing the shell mode
   needs the `admin` permission; a `send`-only device gets a clear message.
+- **Slash commands** follow the harness menu, so they exist for the Bionic
+  adapter only. Compact, Archive and Fork run right away; Rename Session is
+  filled from `/rename <new name>`; Code Review and Create/Install Skill open
+  a wizard card or a template chip in Bionic on the PC and the app tells you
+  to finish them there. Bionic only runs a command when its menu option is
+  picked, so the gateway types `/` + the command name and clicks the option;
+  a `/word` that is not a built-in command is sent as ordinary text.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
   itself. Its **Stop** asks `Revoke access?` (✓ confirm / ✕ cancel) and, when
@@ -454,7 +474,7 @@ bridge/
     cli.mjs               generic command-line adapter
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
   auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
-  control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode)
+  control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
   uploads.mjs             temporary storage for phone attachments (~/.pocketharness/uploads)
   indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop)
   admin.html              local admin page http://127.0.0.1:8787/admin
@@ -468,6 +488,7 @@ lib/
   device_identity.dart    persistent clientId + per-host device keys (passwordless login)
   saved_hosts.dart        quick-connect hosts (SharedPreferences)
   control_text.dart       reasoning/model labels and error texts
+  slash_commands.dart     "/" command parsing, filtering and send planning
   updater.dart            GitHub Releases check, version compare, APK download/cache, installer channel
   theme.dart              palette
   screens/                connect / access_pending / home (sidebar) / session (transcript + composer)
@@ -492,12 +513,13 @@ file(pid, key) -> { path, size, mime }      capability "files"
 controlStatus() -> status payload
 controlModels({ pid, sid }) -> models payload  capability "models"
 controlAction(action, body) -> action result
+slashCommands({ pid, sid }) -> { commands: [...] }  capability "slashCommands"
 evaluate(expr) -> JSON value                 capability "eval"
 close()
 ```
 
 Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
-open, files, eval`. The gateway rejects unsupported actions with
+open, files, eval, queue, attachments, shellMode, slashCommands`. The gateway rejects unsupported actions with
 `not_supported`, and the app hides controls the active harness lacks. The
 `openai.mjs` and `cli.mjs` adapters are short, good templates; `store.mjs`
 has the shared JSON chat store and paging helpers.

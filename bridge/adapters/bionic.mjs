@@ -38,6 +38,52 @@ const state = {
 const SHELL_MODES = ['off', 'manualReview', 'autoReview', 'allowAll'];
 const MAX_PROMPT_ATTACHMENTS = 8;
 const MAX_PROMPT_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+
+// Built-in slash commands of Bionic 1.2.5 (the "/" menu in the composer).
+// `keyword` is what the phone user types; the command itself runs through
+// Bionic's own suggestions menu (the label is matched against a live option).
+//   direct   — runs immediately (Compact, Archive, Fork)
+//   dialog   — opens a dialog (Rename Session); works from the phone with text
+//   card     — opens a wizard card in the composer on the PC (Code Review)
+//   template — inserts a command chip into the composer on the PC (skills)
+export const SLASH_COMMANDS = Object.freeze([
+  { id: 'compact', keyword: '/compact', aliases: [], label: 'Compact', description: 'Summarize and replace older context', mode: 'direct' },
+  { id: 'archive', keyword: '/archive', aliases: [], label: 'Archive', description: 'Archive this chat', mode: 'direct' },
+  { id: 'fork', keyword: '/fork', aliases: [], label: 'Fork', description: 'Open a latest-point fork in the right split', mode: 'direct' },
+  { id: 'code-review', keyword: '/review', aliases: ['/code-review'], label: 'Code Review', description: 'Review code changes', mode: 'card' },
+  { id: 'rename', keyword: '/rename', aliases: [], label: 'Rename Session', description: 'Rename this session', mode: 'dialog', args: 'new name' },
+  { id: 'create-skill', keyword: '/create-skill', aliases: [], label: 'Create Skill', description: 'Create reusable guidance to perform certain tasks', mode: 'template' },
+  { id: 'install-skill', keyword: '/install-skill', aliases: [], label: 'Install Skill', description: 'Install a skill from a file, a folder, or a URL', mode: 'template' },
+]);
+
+export function slashSlug(s) {
+  return String(s == null ? '' : s).trim().toLowerCase().replace(/^\/+/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** Parses "/compact" or "/rename New name" typed into the composer. */
+export function parseSlashText(text) {
+  const m = /^\/([a-zA-Z][a-zA-Z0-9-]*)(?:\s+([\s\S]*))?$/.exec(String(text == null ? '' : text).trim());
+  if (!m) return null;
+  return { key: m[1].toLowerCase(), args: (m[2] || '').trim() };
+}
+
+/** Finds a built-in slash command by id, keyword ("/compact"), alias or label ("Compact"). */
+export function findSlashCommand(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return null;
+  const key = slashSlug(raw);
+  const label = raw.replace(/^\/+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const c of SLASH_COMMANDS) {
+    if (c.id === key || slashSlug(c.label) === key || c.label.toLowerCase() === label) return c;
+    if (slashSlug(c.keyword) === key) return c;
+    if ((c.aliases || []).some((a) => slashSlug(a) === key)) return c;
+  }
+  return null;
+}
+
+function publicSlashCommand(c) {
+  return { id: c.id, keyword: c.keyword, aliases: [...(c.aliases || [])], label: c.label, description: c.description, mode: c.mode, args: c.args || '' };
+}
 const projectCache = new Map(); // projectId -> { id, dir, db, project, stmts }
 const inspectCache = new Map(); // `${pid}:${sid}` -> { updatedAt, head, info }
 const totalEntriesCache = new Map(); // `${pid}:${sid}:${head}` -> { at, count }
@@ -955,12 +1001,53 @@ async function runControlAction(action, body) {
     return await control.open(pid, sid);
   }
 
+  // Runs a built-in Bionic slash command through its "/" suggestions menu.
+  // Rename Session also fills the dialog; the other direct commands run on
+  // the option click itself. Card/template commands open their UI on the PC.
+  const runSlash = async (command, args) => {
+    if (!command) return { ok: false, error: 'unknown_slash_command' };
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    const argText = typeof args === 'string' ? args.trim() : '';
+    if (command.id === 'rename' && !argText) return { ok: false, error: 'text_required' };
+    if (command.id !== 'rename' && argText) return { ok: false, error: 'unexpected_arguments', command: command.id };
+    if (command.id === 'rename' && argText.length > 200) return { ok: false, error: 'text_too_long' };
+    const eo = await ensureOpen();
+    if (!eo.ok) return eo;
+    const query = String(command.label || '').split(/\s+/)[0].toLowerCase();
+    const r = await control.slashCommand(sid, command.label, query);
+    if (!r.ok) return r;
+    if (command.id === 'rename') {
+      const fr = await control.fillRenameDialog(argText);
+      if (!fr.ok) return fr;
+      const verified = await waitUntil(() => {
+        try { const { row } = openSessionRow(pid, sid); return row && row.session_name === argText ? true : null; } catch { return null; }
+      }, 3000);
+      return { ok: true, slashCommand: command.id, label: command.label, keyword: command.keyword, ui: 'dialog', closed: !!fr.closed, verified: !!verified };
+    }
+    return { ok: true, slashCommand: command.id, label: command.label, keyword: command.keyword, ui: r.ui, cleared: !!r.editorCleared };
+  };
+
+  if (action === 'slash_command') {
+    const cmd = findSlashCommand(body.command || body.keyword || body.id || body.label || '');
+    if (!cmd) return { ok: false, error: 'unknown_slash_command', command: String(body.command || '') };
+    return await runSlash(cmd, typeof body.text === 'string' ? body.text : '');
+  }
+
   if (action === 'prompt') {
     const text = typeof body.text === 'string' ? body.text : '';
     const attIds = Array.isArray(body.attachments) ? body.attachments : [];
     if (!text.trim() && attIds.length === 0) return { ok: false, error: 'text_required' };
     if (!sid) return { ok: false, error: 'sessionId_required' };
     if (text.length > 200000) return { ok: false, error: 'text_too_long' };
+    // "/compact" and other built-in commands typed in the composer must run
+    // as commands (via Bionic's "/" menu), not as a plain message to the model.
+    if (!attIds.length) {
+      const slash = parseSlashText(text);
+      const cmd = slash ? findSlashCommand(slash.key) : null;
+      if (cmd && (cmd.id === 'rename' ? true : !slash.args)) {
+        return await runSlash(cmd, slash.args);
+      }
+    }
     const resolved = resolvePromptAttachments(attIds);
     if (resolved.error) return { ok: false, error: resolved.error, id: resolved.id };
     let last = null;
@@ -1186,11 +1273,13 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
   state.control = control;
   state.uploads = uploads;
 
+  let slashCache = null;
+
   return {
     id: 'bionic',
     name: 'LM Studio Bionic',
     description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands'],
     offlineHint: 'start Bionic with scripts/start-bionic-debug.cmd (CDP port 9222)',
     cdp,
     dataInfo: `Bionic data: ${bionicHome}`,
@@ -1266,6 +1355,49 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
 
     async controlAction(action, body) {
       return await runControlAction(action, body);
+    },
+
+    // Built-in slash commands: read live from Bionic's "/" menu (cached 2 min),
+    // falling back to the static list of Bionic 1.2.5 when the UI is busy.
+    async slashCommands({ pid = '', sid = '' } = {}) {
+      const now = Date.now();
+      if (slashCache && now - slashCache.at < 120000) return slashCache.value;
+      let live = null;
+      if (cdp && control) {
+        try {
+          if (sid) {
+            const eo = await ensureControlSession(control, pid, sid);
+            if (eo.ok) live = await control.slashCommands();
+          } else {
+            live = await control.slashCommands();
+          }
+        } catch { live = null; }
+      }
+      if (live && live.ok && Array.isArray(live.options) && live.options.length) {
+        const seen = new Set();
+        const commands = [];
+        for (const o of live.options) {
+          const meta = findSlashCommand(o.label);
+          const id = meta ? meta.id : slashSlug(o.label);
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          commands.push({
+            id,
+            keyword: meta ? meta.keyword : '/' + id,
+            aliases: meta ? [...(meta.aliases || [])] : [],
+            label: o.label,
+            description: o.description || (meta ? meta.description : ''),
+            mode: meta ? meta.mode : 'direct',
+            args: meta && meta.args ? meta.args : '',
+          });
+        }
+        if (commands.length) {
+          const value = { ok: true, supported: true, source: 'ui', commands };
+          slashCache = { at: now, value };
+          return value;
+        }
+      }
+      return { ok: true, supported: true, source: 'static', commands: SLASH_COMMANDS.map(publicSlashCommand) };
     },
 
     queue(pid, sid) {

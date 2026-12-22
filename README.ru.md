@@ -42,6 +42,14 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   сообщение сразу же; при работающем ходе спрашивает подтверждение),
   **Steer after tools** (переключатель-молния), **Edit** (диалог на месте) и
   **удаление из очереди**.
+- **Слэш-команды**: ввод `/` в композере открывает список команд харнесса
+  (Bionic: Install Skill, Create Skill, Archive, Rename Session, Fork, Compact,
+  Code Review) с описаниями и живой фильтрацией по мере ввода. Тап по команде
+  подставляет её ключевое слово в композер — **Send** запускает её как
+  настоящую команду через меню «/» самого Bionic: `/compact` сжимает чат, а не
+  уходит модели как текст, `/rename Новое имя` переименовывает чат, `/review`
+  открывает карточку Code Review и т.д. Набранное вручную ключевое слово
+  работает так же (подсказка над полем говорит, что сделает Send).
 - **Вложения** (скрепка): выбор одного или нескольких файлов на телефоне (до 8
   на сообщение, по 25 МБ) — они загружаются на шлюз и прикрепляются к
   следующей задаче; чипы над полем показывают имя и размер, крестик убирает
@@ -126,7 +134,7 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 | Адаптер | С чем работает | Возможности |
 | --- | --- | --- |
-| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode` |
+| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands` |
 | `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
 | `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat` |
 
@@ -324,7 +332,9 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | --- | --- |
 | `GET /api/control/status` | Состояние управления, активный композер, pending-подтверждение, вкладки |
 | `GET /api/control/models?projectId=&sessionId=` | Модели и уровни reasoning (capability `models`) |
-| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Отправить задачу / поставить в очередь, с вложениями (capability `send`) |
+| `GET /api/control/slash-commands?projectId=&sessionId=` | Встроенные слэш-команды (scope `send`, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic читает список живьём из своего меню «/» (`mode`: `direct`, `dialog`, `card`, `template`) |
+| `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Выполнить встроенную слэш-команду через меню харнесса (`command` = id, keyword или label: `compact`, `/compact`, `Compact`; `text` = аргумент для `/rename`) (capability `slashCommands`) |
+| `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id}]}` | Отправить задачу / поставить в очередь, с вложениями (capability `send`). Если весь текст — встроенная слэш-команда (`/compact`, `/rename Новое имя`), выполняется команда, а не отправка модели |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop текущего хода (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Удалить сообщение из очереди (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Отредактировать сообщение в очереди (capability `queue`) |
@@ -365,7 +375,10 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 `queue_item_gone`, `queue_item_has_attachments`, `queue_item_empty`,
 `queuedUserTurnId_required`, `bad_shell_mode`, `interrupt_timeout`,
 `session_became_busy`, `attachment_not_found`, `too_many_attachments`,
-`attachments_too_large`, `too_large`.
+`attachments_too_large`, `too_large`, `unknown_slash_command`,
+`slash_command_not_found`, `slash_menu_not_opened`, `slash_command_failed`,
+`unexpected_arguments`, `dialog_not_found`, `rename_input_not_found`,
+`save_button_not_found`.
 
 ## Безопасность
 
@@ -421,6 +434,13 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   вложениями с телефона можно только удалить (Bionic вставляет чипы вложений
   только в текст композера). Смена shell mode требует права `admin`; устройству
   только с `send` придёт понятное сообщение.
+- **Слэш-команды** повторяют меню харнесса, поэтому есть только у адаптера
+  Bionic. Compact, Archive и Fork выполняются сразу; Rename Session
+  заполняется из `/rename <новое имя>`; Code Review и Create/Install Skill
+  открывают карточку-мастер или чип-шаблон в Bionic на ПК, и приложение
+  подсказывает завершить их там. Bionic запускает команду только при выборе
+  пункта меню, поэтому шлюз набирает `/` + имя команды и кликает пункт;
+  `/слово`, не являющееся встроенной командой, уходит как обычный текст.
 - **Оверлей:** только с адаптером Bionic (CDP) и только пока удалённое
   устройство было активно за последние 60 секунд; через минуту простоя он сам
   исчезает. Его кнопка **Stop** спрашивает `Revoke access?` (✓ подтвердить /
@@ -454,7 +474,7 @@ bridge/
     cli.mjs               универсальная консольная команда
     store.mjs, errors.mjs общие помощники (JSON-хранилище чатов, ошибки)
   auth.mjs                пароль (scrypt), запросы доступа, устройства, ключи устройств из мастер-ключа, scopes, rate limit
-  control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode)
+  control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode, меню команд «/»)
   uploads.mjs             временное хранилище вложений с телефона (~/.pocketharness/uploads)
   indicator.mjs           оверлей «Remote control» в окне Bionic (сворачивание, Stop)
   admin.html              локальная админ-страница http://127.0.0.1:8787/admin
@@ -468,6 +488,7 @@ lib/
   device_identity.dart    постоянный clientId + ключи устройств по хостам (вход без пароля)
   saved_hosts.dart        хосты Quick connect (SharedPreferences)
   control_text.dart       подписи reasoning/моделей и тексты ошибок
+  slash_commands.dart     разбор, фильтрация и план отправки слэш-команд «/»
   updater.dart            проверка GitHub Releases, сравнение версий, загрузка/кэш APK, канал установщика
   theme.dart              палитра
   screens/                connect / access_pending / home (сайдбар) / session (лента + композер)
@@ -492,12 +513,13 @@ file(pid, key) -> { path, size, mime }       capability "files"
 controlStatus() -> статус
 controlModels({ pid, sid }) -> модели        capability "models"
 controlAction(action, body) -> результат
+slashCommands({ pid, sid }) -> { commands: [...] }  capability "slashCommands"
 evaluate(expr) -> JSON                       capability "eval"
 close()
 ```
 
 Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
-open, files, eval`. Шлюз отклоняет неподдерживаемые действия с
+open, files, eval, queue, attachments, shellMode, slashCommands`. Шлюз отклоняет неподдерживаемые действия с
 `not_supported`, приложение скрывает недоступные элементы. `openai.mjs` и
 `cli.mjs` — короткие шаблоны; в `store.mjs` общее JSON-хранилище чатов и
 постраничная нарезка.
