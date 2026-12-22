@@ -71,21 +71,31 @@ class ApiClient {
     List<String>? scopes,
     this.isMaster = false,
     http.Client? httpClient,
+    this.sseClientFactory,
   })  : baseUrl = normalizeBridgeAddress(baseUrl),
         token = token.trim(),
         _scopes = {...(scopes ?? kAllScopes)},
         _http = httpClient ?? http.Client();
 
   final String baseUrl;
-  final String token;
+
+  /// Bearer token of the current session. Updated when the device signs in
+  /// again after the PC stopped remote control (Reconnect).
+  String token;
   final http.Client _http;
+
+  /// Optional factory for the SSE transport (tests inject a fake stream).
+  final http.Client Function()? sseClientFactory;
+
+  /// Underlying HTTP transport, reused by the reconnect sign-in.
+  http.Client get httpClient => _http;
 
   Set<String> _scopes;
   Set<String> _harnessCaps = {};
   GatewayEvents? _events;
 
   /// Shared live events connection (SSE). Created on first use.
-  GatewayEvents get events => _events ??= GatewayEvents(this);
+  GatewayEvents get events => _events ??= GatewayEvents(this, sseClientFactory: sseClientFactory);
 
   /// True when connected with the PC master token (full access, no scopes).
   bool isMaster;
@@ -178,7 +188,7 @@ class ApiClient {
       if (decoded is Map<String, dynamic>) j = decoded;
     } catch (_) {}
     if (res.statusCode == 401) {
-      throw ApiException('Access denied: the device was revoked or the token is invalid', 401, _errorCode(j));
+      throw ApiException('Access denied: remote control was stopped on the PC or the token is invalid', 401, _errorCode(j));
     }
     if (res.statusCode == 403) {
       final msg = _errorMessage(j);
@@ -219,7 +229,7 @@ class ApiClient {
       if (decoded is Map<String, dynamic>) j = decoded;
     } catch (_) {}
     if (res.statusCode == 401) {
-      throw ApiException('Access denied: the device was revoked or the token is invalid', 401, _errorCode(j));
+      throw ApiException('Access denied: remote control was stopped on the PC or the token is invalid', 401, _errorCode(j));
     }
     if (res.statusCode >= 400) {
       if (j != null && j['ok'] == false) return j; // 502 from a control action
@@ -237,10 +247,10 @@ class ApiClient {
     return AccessInfo.fromJson(j);
   }
 
-  static Future<_RawResponse> _publicPost(String url, Map<String, dynamic> body) async {
-    final client = http.Client();
+  static Future<_RawResponse> _publicPost(String url, Map<String, dynamic> body, {http.Client? client}) async {
+    final transport = client ?? http.Client();
     try {
-      final res = await client
+      final res = await transport
           .post(Uri.parse(url), headers: {'Content-Type': 'application/json'}, body: jsonEncode(body))
           .timeout(const Duration(seconds: 15));
       Map<String, dynamic> j = {};
@@ -258,7 +268,7 @@ class ApiClient {
     } on HttpException catch (e) {
       throw ApiException('HTTP error: ${e.message}');
     } finally {
-      client.close();
+      if (client == null) transport.close();
     }
   }
 
@@ -271,12 +281,13 @@ class ApiClient {
     required String baseUrl,
     required String clientId,
     String? token,
+    http.Client? httpClient,
   }) async {
     final url = '${normalizeBaseUrl(baseUrl)}/api/auth/login';
     final res = await _publicPost(url, {
       'clientId': clientId,
       if (token != null && token.isNotEmpty) 'token': token,
-    });
+    }, client: httpClient);
     if (res.statusCode == 200 && res.json['ok'] == true) {
       return AccessPollResult.fromJson(res.json);
     }

@@ -6,9 +6,12 @@ import 'package:speech_to_text/speech_recognition_error.dart' show SpeechRecogni
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../api.dart';
+import '../app_settings.dart';
 import '../control_text.dart';
 import '../events.dart';
 import '../models.dart';
+import '../platform_native.dart';
+import '../reconnect_flow.dart';
 import '../slash_commands.dart';
 import '../theme.dart';
 import '../transcript.dart';
@@ -21,9 +24,11 @@ import '../widgets/markdown.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
 import '../widgets/queue_panel.dart';
+import '../widgets/settings_sheet.dart';
 import '../widgets/shell_mode_sheet.dart';
 import '../widgets/slash_command_panel.dart';
 import '../widgets/update_dialog.dart';
+import '../widgets/voice_problem_dialog.dart';
 
 class SessionScreen extends StatefulWidget {
   const SessionScreen({
@@ -82,6 +87,10 @@ class _SessionScreenState extends State<SessionScreen> {
   ControlStatus? _control;
   bool _controlPolling = false;
   bool _accessLost = false; // the PC revoked this device (e.g. Stop in the overlay)
+  bool _reconnecting = false;
+  bool _reconnectInFlight = false;
+  Timer? _autoReconnectTimer;
+  DateTime? _autoReconnectUntil;
   bool _controlBusy = false; // sending / stopping
   bool _approvalBusy = false;
   bool _hasText = false;
@@ -160,30 +169,49 @@ class _SessionScreenState extends State<SessionScreen> {
     }));
     _eventSubs.add(_events.revoked.listen((_) {
       if (!mounted) return;
-      if (!_accessLost) {
-        setState(() {
-          _accessLost = true;
-          _control = ControlStatus.offline;
-        });
-      }
+      _markAccessLost();
     }));
     _events.start();
   }
 
   void _onEventsState() {
     if (!mounted) return;
-    if (_events.state.value == EventsState.revoked && !_accessLost) {
-      _accessLost = true;
-      _control = ControlStatus.offline;
+    if (_events.state.value == EventsState.revoked) {
+      _markAccessLost();
+      return;
     }
     setState(() {});
     _syncPolling();
   }
 
+  // The PC stopped remote control (■ Stop in the overlay). Cancel every timer
+  // and stop talking to the PC: a single successful poll after ✕ Keep would
+  // light the PC overlay up again even though the screen still says
+  // "Disconnected".
+  void _markAccessLost() {
+    if (!mounted) return;
+    _timer?.cancel();
+    _timer = null;
+    final wasLost = _accessLost;
+    if (!_accessLost || _control != ControlStatus.offline) {
+      setState(() {
+        _accessLost = true;
+        _control = ControlStatus.offline;
+      });
+    }
+    unawaited(StopHoldStore.mark(widget.prefs, widget.client.baseUrl));
+    if (AppSettings.autoReconnectAfterStop(widget.prefs)) {
+      if (!wasLost || _autoReconnectUntil == null) {
+        _autoReconnectUntil = DateTime.now().add(const Duration(seconds: 75));
+      }
+      _scheduleAutoReconnect();
+    }
+  }
+
   // The periodic poll is a fallback for gateways without SSE (or while the
   // stream is down). When the stream is live the screen is event-driven.
   void _syncPolling() {
-    if (_events.isLive) {
+    if (_accessLost || _events.isLive) {
       _timer?.cancel();
       _timer = null;
       return;
@@ -198,6 +226,7 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _autoReconnectTimer?.cancel();
     _events.state.removeListener(_onEventsState);
     for (final s in _eventSubs) {
       s.cancel();
@@ -265,6 +294,7 @@ class _SessionScreenState extends State<SessionScreen> {
       _pollQueue();
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.statusCode == 401) _markAccessLost();
       setState(() {
         _loading = false;
         _error = e.toString();
@@ -301,6 +331,7 @@ class _SessionScreenState extends State<SessionScreen> {
   Future<void> _poll() async {
     // _head can be null for an empty chat (new chat in a non-Bionic adapter);
     // still poll so the first message shows up without leaving the screen.
+    if (_accessLost) return;
     if (_polling) {
       _pollWanted = true;
       return;
@@ -350,11 +381,12 @@ class _SessionScreenState extends State<SessionScreen> {
           setState(() => _meta = page.session);
         }
       }
-    } catch (_) {
-      // Keep the last good state; the next tick will retry.
+    } catch (e) {
+      if (e is ApiException && e.statusCode == 401) _markAccessLost();
+      // Otherwise keep the last good state; the next tick will retry.
     } finally {
       _polling = false;
-      if (_pollWanted && mounted) {
+      if (_pollWanted && mounted && !_accessLost) {
         _pollWanted = false;
         _poll();
       }
@@ -413,7 +445,7 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   Future<void> _pollControl() async {
-    if (_controlPolling || !mounted) return;
+    if (_controlPolling || !mounted || _accessLost) return;
     _controlPolling = true;
     try {
       final st = await widget.client.controlStatus();
@@ -422,7 +454,7 @@ class _SessionScreenState extends State<SessionScreen> {
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException && e.statusCode == 401) {
-        if (!_accessLost) setState(() { _accessLost = true; _control ??= ControlStatus.offline; });
+        _markAccessLost();
       } else if (_control == null) {
         setState(() => _control = ControlStatus.offline);
       }
@@ -432,6 +464,97 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   bool get _controlAvailable => _control == null || _control!.available;
+
+  // ---------------------------------------------------------------------------
+  // Reconnect after Stop in the overlay: sign back in with the remembered
+  // device key (no password). Only on an explicit tap or with the setting on.
+  // ---------------------------------------------------------------------------
+
+  void _openAppSettings() {
+    showAppSettingsSheet(context, prefs: widget.prefs, onChanged: _onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted || !_accessLost) return;
+    if (AppSettings.autoReconnectAfterStop(widget.prefs)) {
+      _autoReconnectUntil = DateTime.now().add(const Duration(seconds: 75));
+      _scheduleAutoReconnect(immediate: true);
+    } else {
+      _cancelAutoReconnect();
+    }
+  }
+
+  void _scheduleAutoReconnect({bool immediate = false}) {
+    if (_autoReconnectTimer != null || _reconnectInFlight) return;
+    final until = _autoReconnectUntil;
+    if (until != null && DateTime.now().isAfter(until)) return;
+    _autoReconnectTimer = Timer(immediate ? const Duration(milliseconds: 250) : const Duration(seconds: 2), () {
+      _autoReconnectTimer = null;
+      if (!mounted || !_accessLost) return;
+      if (!AppSettings.autoReconnectAfterStop(widget.prefs)) return;
+      final limit = _autoReconnectUntil;
+      if (limit != null && DateTime.now().isAfter(limit)) return;
+      // Paused while a sheet/dialog is on top (or another route covers it);
+      // the timer keeps ticking so it resumes once this screen is in front.
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) {
+        _scheduleAutoReconnect();
+        return;
+      }
+      _reconnect(auto: true);
+    });
+  }
+
+  void _cancelAutoReconnect() {
+    _autoReconnectTimer?.cancel();
+    _autoReconnectTimer = null;
+  }
+
+  Future<void> _reconnect({bool auto = false}) async {
+    if (_reconnectInFlight) return;
+    _reconnectInFlight = true;
+    if (!auto) {
+      _cancelAutoReconnect();
+      if (mounted) setState(() => _reconnecting = true);
+    }
+    final result = await reloginWithSavedDevice(
+      widget.prefs,
+      baseUrl: widget.client.baseUrl,
+      client: widget.client,
+      httpClient: widget.client.httpClient,
+    );
+    _reconnectInFlight = false;
+    if (!mounted) return;
+    if (!result.approved) {
+      if (auto) {
+        _scheduleAutoReconnect();
+      } else {
+        setState(() => _reconnecting = false);
+        final msg = result.error == 'password_required'
+            ? 'The PC still does not let this device in. Wait for the PC to release it (✕ Keep) and tap Reconnect again. If access was revoked, go back and request it again with the password.'
+            : 'Cannot reconnect: ${result.error ?? 'unknown error'}';
+        _toast(msg);
+      }
+      return;
+    }
+    _cancelAutoReconnect();
+    setState(() {
+      _accessLost = false;
+      _reconnecting = false;
+      _error = null;
+      _loading = _blocks.isEmpty && _meta == null;
+    });
+    widget.client.events.restart();
+    _syncPolling();
+    if (_loading) {
+      _load();
+    } else {
+      _poll();
+      _pollControl();
+      _pollQueue();
+    }
+    _toast('Reconnected');
+  }
 
   bool get _canSend => !_accessLost && widget.client.can('send') && widget.client.harnessCan('send');
   bool get _canModels => !_accessLost && widget.client.can('models') && widget.client.harnessCan('models');
@@ -947,11 +1070,43 @@ class _SessionScreenState extends State<SessionScreen> {
 
   void _onSpeechError(SpeechRecognitionError err) {
     if (!mounted) return;
-    if (_voiceListening) setState(() => _voiceListening = false);
+    if (_voiceListening || _speechStarting) {
+      setState(() {
+        _voiceListening = false;
+        _speechStarting = false;
+      });
+    }
     final msg = err.errorMsg;
+    if (msg == 'error_permission') {
+      // ERROR_INSUFFICIENT_PERMISSIONS from the speech recognizer: find out if
+      // it is our microphone, the system privacy switch or the recognizer app.
+      _handleVoicePermissionError();
+      return;
+    }
     if (msg.isNotEmpty && msg != 'error_no_match' && msg != 'error_speech_timeout') {
       _toast('Voice input error: $msg');
     }
+  }
+
+  Future<void> _handleVoicePermissionError() async {
+    final diag = await NativePlatform.speechDiagnose();
+    if (!mounted) return;
+    if (diag == null) {
+      _toast('Voice input error: error_permission');
+      return;
+    }
+    if (!diag.recordAudio) {
+      // The permission was revoked (or auto-revoked by the system): ask again right away.
+      final ok = await NativePlatform.requestRecordAudio();
+      if (!mounted) return;
+      if (ok) {
+        _toggleVoice();
+        return;
+      }
+    }
+    final retry = await showVoiceProblemDialog(context, diag);
+    if (!mounted) return;
+    if (retry) _toggleVoice();
   }
 
   // ---------------------------------------------------------------------------
@@ -1142,7 +1297,7 @@ class _SessionScreenState extends State<SessionScreen> {
       client: widget.client,
       prefs: widget.prefs,
       hostname: ConnectionStore.load(widget.prefs)?.hostname,
-      onReconnect: _load,
+      onReconnect: () => _accessLost ? _reconnect() : _load(),
     );
   }
 
@@ -1171,6 +1326,7 @@ class _SessionScreenState extends State<SessionScreen> {
         onConnectionInfo: _openConnectionInfo,
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
+        onShowSettings: _openAppSettings,
         onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
         onShowLimits: () => showLimitsSheet(context, client: widget.client),
         appVersion: _appVersion,
@@ -1227,7 +1383,7 @@ class _SessionScreenState extends State<SessionScreen> {
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _load,
+            onPressed: _accessLost ? _reconnect : _load,
           ),
         ],
       ),
@@ -1243,7 +1399,7 @@ class _SessionScreenState extends State<SessionScreen> {
                   ? 'Approval needed in another chat: ${_control!.activeTitle}'
                   : 'Approval needed in another chat',
             ),
-          if (!_controlAvailable)
+          if (!_controlAvailable && !_accessLost)
             _NoticeBar(
               icon: Icons.info_outline_rounded,
               color: BColor.amber,
@@ -1302,8 +1458,27 @@ class _SessionScreenState extends State<SessionScreen> {
               icon: _accessLost ? Icons.lock_rounded : Icons.lock_outline_rounded,
               color: _accessLost ? BColor.red : BColor.amber,
               text: _accessLost
-                  ? 'Access revoked — this device was disconnected on the PC. Go back and request access again.'
+                  ? 'Disconnected — remote control was stopped on the PC.'
                   : 'View only — this device is not allowed to send tasks or answer approvals',
+              action: _accessLost
+                  ? TextButton.icon(
+                      key: const ValueKey('session-reconnect'),
+                      onPressed: _reconnecting ? null : _reconnect,
+                      icon: _reconnecting
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: BColor.dim),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 16),
+                      label: Text(_reconnecting ? 'Reconnecting…' : 'Reconnect'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  : null,
             ),
           _StatusBar(
             projectName: widget.projectName,
@@ -1417,17 +1592,18 @@ class _SessionScreenState extends State<SessionScreen> {
 }
 
 class _NoticeBar extends StatelessWidget {
-  const _NoticeBar({required this.icon, required this.color, required this.text});
+  const _NoticeBar({required this.icon, required this.color, required this.text, this.action});
 
   final IconData icon;
   final Color color;
   final String text;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      padding: EdgeInsets.fromLTRB(14, 7, action == null ? 14 : 6, 7),
       decoration: const BoxDecoration(
         color: BColor.panel,
         border: Border(top: BorderSide(color: BColor.border)),
@@ -1439,6 +1615,7 @@ class _NoticeBar extends StatelessWidget {
           Expanded(
             child: Text(text, style: TextStyle(fontSize: 11.5, color: color)),
           ),
+          if (action != null) ...[const SizedBox(width: 6), action!],
         ],
       ),
     );

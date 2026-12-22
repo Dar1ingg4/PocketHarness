@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../app_settings.dart';
 import '../device_identity.dart';
 import '../saved_hosts.dart';
 import '../screens/connect_screen.dart';
 import '../theme.dart';
+import 'brand_logo.dart';
 
 /// Opens the connect screen with a fresh navigation stack, so switching the
 /// host from a nested chat does not leave stale Home/Session routes behind.
@@ -73,6 +75,7 @@ Future<void> handleDisconnect(
     }
     await DeviceIdentityStore.remove(prefs, client.baseUrl);
   }
+  await StopHoldStore.clear(prefs, client.baseUrl);
   await ConnectionStore.clear(prefs);
   if (!context.mounted) return;
   openConnectScreen(context, prefs, client);
@@ -164,6 +167,7 @@ class AppMenuDrawer extends StatelessWidget {
     required this.onConnectionInfo,
     required this.onGoToConnect,
     required this.onDisconnect,
+    this.onShowSettings,
     this.onCheckUpdates,
     this.onShowLimits,
     this.appVersion,
@@ -176,6 +180,9 @@ class AppMenuDrawer extends StatelessWidget {
   final VoidCallback onConnectionInfo;
   final void Function({String? url}) onGoToConnect;
   final VoidCallback onDisconnect;
+
+  /// Opens the app settings sheet (null hides the entry).
+  final VoidCallback? onShowSettings;
 
   /// Opens the in-app update check (null hides the entry).
   final VoidCallback? onCheckUpdates;
@@ -197,30 +204,17 @@ class AppMenuDrawer extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 12, 12),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(color: BColor.accent, borderRadius: BorderRadius.circular(10)),
-                    child: const Icon(Icons.auto_awesome_rounded, size: 19, color: Colors.white),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('PocketHarness', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: BColor.text)),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${hostname ?? 'PC'} · $harness',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: BColor.dim),
-                        ),
-                      ],
-                    ),
+                  const BrandWideLogo(height: 62, alignment: Alignment.centerLeft),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${hostname ?? 'PC'} · $harness',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: BColor.dim),
                   ),
                 ],
               ),
@@ -254,6 +248,23 @@ class AppMenuDrawer extends StatelessWidget {
                 onGoToConnect();
               },
             ),
+            if (onShowSettings != null)
+              ListTile(
+                key: const ValueKey('menu-settings'),
+                dense: true,
+                leading: const Icon(Icons.tune_rounded, size: 20, color: BColor.dim),
+                title: const Text('Settings', style: TextStyle(fontSize: 14, color: BColor.text)),
+                subtitle: Text(
+                  AppSettings.autoReconnectAfterStop(prefs)
+                      ? 'Auto-reconnect after Stop: on'
+                      : 'Auto-reconnect after Stop: off',
+                  style: const TextStyle(fontSize: 11.5, color: BColor.dim),
+                ),
+                onTap: () {
+                  onClose();
+                  onShowSettings!();
+                },
+              ),
             const Divider(height: 1, color: BColor.border),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 8, 2),

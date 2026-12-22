@@ -6,10 +6,12 @@
  * harness is being used remotely; the overlay can be collapsed into a small
  * square with an exclamation mark and expanded back by clicking it.
  *
- * The expanded overlay has a Stop button (■): it switches the overlay to a
- * confirmation — "Revoke access?" with ✓ (confirm) and ✕ (cancel). Confirm
- * sets a flag that the bridge reads on the next tick, revokes the active remote
- * device tokens (the phone has to request access again) and hides the overlay.
+ * Stop (■) disconnects the remote device immediately. If the device is a
+ * remembered one, the overlay then asks "Revoke access?" with ✓ (confirm —
+ * remove the device from the remembered devices for good) and ✕ (keep it
+ * remembered — the hold is released and the phone can sign in silently again).
+ * A session device (not remembered) is disconnected and revoked right away,
+ * so no question is shown for it. The bridge side lives in kick.mjs.
  *
  * The element lives in a shadow root (#pocketharness-indicator) so the
  * harness's own styles and React tree are not affected.
@@ -21,31 +23,41 @@ const ERROR_LOG_INTERVAL_MS = 30 * 1000;
 
 function payloadFor(devices) {
   return JSON.stringify(
-    devices.map((d) => ({
+    (Array.isArray(devices) ? devices : []).map((d) => ({
       name: String(d.name || 'Remote device').slice(0, 40),
       scopes: Array.isArray(d.scopes) ? d.scopes : [],
+      remembered: !!d.remembered,
     })),
   );
 }
 
-export function indicatorExpression(devices) {
+function askPayloadFor(ask) {
+  if (!ask || !Array.isArray(ask.names) || ask.names.length === 0) return 'null';
+  return JSON.stringify({ names: ask.names.map((n) => String(n || 'Remote device').slice(0, 40)) });
+}
+
+export function indicatorExpression(devices, ask = null) {
   const payload = payloadFor(devices);
-  return `(function(devices){
+  const askPayload = askPayloadFor(ask);
+  return `(function(devices, ask){
   var ID = 'pocketharness-indicator';
   var st = window.__pocketHarnessIndicator;
-  if (!st) { st = window.__pocketHarnessIndicator = { collapsed: false, key: '', stopping: false, stopRequested: false, confirming: false }; }
+  if (!st) { st = window.__pocketHarnessIndicator = { collapsed: false, key: '', stopping: false, stopRequested: false, answer: null, devices: [], ask: null, text: '' }; }
   var stopRequested = false;
   if (st.stopRequested) { st.stopRequested = false; stopRequested = true; }
+  var answer = null;
+  if (st.answer) { answer = st.answer; st.answer = null; }
   st.devices = devices;
+  st.ask = answer ? null : ask;
+  if (ask && !answer) { st.stopping = false; st.collapsed = false; }
   var host = document.getElementById(ID);
-  if (!devices.length) {
+  if (!devices.length && !st.ask) {
     if (host) host.remove();
     st.key = '';
     st.collapsed = false;
     st.stopping = false;
-    st.confirming = false;
     st.text = '';
-    return { present: false, collapsed: false, stopping: false, stop: stopRequested };
+    return { present: false, collapsed: false, stopping: false, text: '', stop: stopRequested, answer: answer };
   }
   if (!host || !host.isConnected) {
     host = document.createElement('div');
@@ -87,13 +99,34 @@ export function indicatorExpression(devices) {
   }
   function render() {
     var ds = st.devices || [];
+    if (!ds.length && !st.ask && !st.stopping) {
+      if (host && host.isConnected) host.remove();
+      st.key = '';
+      st.collapsed = false;
+      st.text = '';
+      return;
+    }
     var nameList = names();
     var scopes = [];
     ds.forEach(function (d) { (d.scopes || []).forEach(function (s) { if (scopes.indexOf(s) < 0) scopes.push(s); }); });
     var onlyView = scopes.length > 0 && scopes.every(function (s) { return s === 'view'; });
     var title = (onlyView ? 'Remote view' : 'Remote control') + ': ' + nameList;
     var sub = onlyView ? 'view only' : scopes.join(' · ');
-    if (st.collapsed) {
+    if (st.ask) {
+      var askNames = (st.ask.names || []).join(', ');
+      root.innerHTML = '<style>' + css + '</style>' +
+        '<div class="pill" role="alertdialog" aria-label="Revoke access?" aria-live="assertive">' +
+          '<span class="dot"></span>' +
+          '<div class="txt"><div class="t">Revoke access?</div><div class="s">' + esc(askNames) + ' — disconnected</div></div>' +
+          '<button id="ok" type="button" title="Yes — revoke access: remove this device from the remembered devices" aria-label="Yes: revoke access">✓</button>' +
+          '<button id="no" type="button" title="No — keep this device remembered (it can connect again without a password)" aria-label="No: keep the device remembered">✕</button>' +
+        '</div>';
+      var okBtn = root.getElementById('ok');
+      okBtn.addEventListener('click', function () { st.answer = 'revoke'; st.ask = null; st.stopping = false; render(); });
+      var noBtn = root.getElementById('no');
+      noBtn.addEventListener('click', function () { st.answer = 'keep'; st.ask = null; st.stopping = false; render(); });
+      st.text = 'Revoke access? — ' + askNames;
+    } else if (st.collapsed) {
       root.innerHTML = '<style>' + css + '</style>' +
         '<button id="sq" type="button" title="' + esc(title + ' — click to expand') + '">!</button>';
       var sq = root.getElementById('sq');
@@ -106,64 +139,76 @@ export function indicatorExpression(devices) {
           '<div class="txt"><div class="t">Disconnecting…</div><div class="s">' + esc(nameList) + '</div></div>' +
         '</div>';
       st.text = 'Disconnecting…';
-    } else if (st.confirming) {
-      root.innerHTML = '<style>' + css + '</style>' +
-        '<div class="pill" role="alertdialog" aria-label="Revoke access?" aria-live="assertive">' +
-          '<span class="dot"></span>' +
-          '<div class="txt"><div class="t">Revoke access?</div><div class="s">' + esc(nameList) + '</div></div>' +
-          '<button id="ok" type="button" title="Yes — revoke access and disconnect" aria-label="Yes: revoke access">✓</button>' +
-          '<button id="no" type="button" title="No — keep access" aria-label="No: keep access">✕</button>' +
-        '</div>';
-      var okBtn = root.getElementById('ok');
-      okBtn.addEventListener('click', function () { st.confirming = false; st.stopping = true; st.stopRequested = true; render(); });
-      var noBtn = root.getElementById('no');
-      noBtn.addEventListener('click', function () { st.confirming = false; render(); });
-      st.text = 'Revoke access? — ' + nameList;
     } else {
       root.innerHTML = '<style>' + css + '</style>' +
         '<div class="pill" role="status" aria-live="polite">' +
           '<span class="dot"></span>' +
           '<div class="txt"><div class="t">' + esc(title) + '</div><div class="s">' + esc(sub) + '</div></div>' +
-          '<button id="stop" type="button" title="Stop — revoke access of the remote device" aria-label="Stop: revoke access of the remote device">■</button>' +
+          '<button id="stop" type="button" title="Stop — disconnect the remote device now" aria-label="Stop: disconnect the remote device now">■</button>' +
           '<button id="mini" type="button" title="Collapse to a small square">–</button>' +
         '</div>';
       var stopBtn = root.getElementById('stop');
-      stopBtn.addEventListener('click', function () { st.confirming = true; render(); });
+      stopBtn.addEventListener('click', function () { st.stopping = true; st.stopRequested = true; render(); });
       var mini = root.getElementById('mini');
-      mini.addEventListener('click', function () { st.collapsed = true; st.confirming = false; render(); });
+      mini.addEventListener('click', function () { st.collapsed = true; render(); });
       st.text = title + ' — ' + sub;
     }
   }
-  var key = JSON.stringify([devices, st.collapsed, st.stopping, st.confirming]);
+  var key = JSON.stringify([devices, st.ask, st.collapsed, st.stopping]);
   if (key !== st.key) { st.key = key; render(); }
-  return { present: true, collapsed: !!st.collapsed, stopping: !!st.stopping, text: st.text || '', stop: stopRequested };
-})(${payload})`;
+  return { present: true, collapsed: !!st.collapsed, stopping: !!st.stopping, text: st.text || '', stop: stopRequested, answer: answer };
+})(${payload}, ${askPayload})`;
 }
 
-export function createRemoteIndicator({ cdp, getActiveDevices, onStop = null, log = () => {}, intervalMs = DEFAULT_INTERVAL_MS }) {
+export function createRemoteIndicator({
+  cdp,
+  getActiveDevices,
+  getAsk = null,
+  onStop = null,
+  onAnswer = null,
+  log = () => {},
+  intervalMs = DEFAULT_INTERVAL_MS,
+}) {
   let timer = null;
   let running = false;
   let lastErrorAt = 0;
   let last = null; // last successful evaluate result + time
 
+  async function paint() {
+    const devices = getActiveDevices();
+    const ask = getAsk ? getAsk() : null;
+    const res = await cdp.evaluate(indicatorExpression(devices, ask), { timeoutMs: 4000 });
+    last = { ...(res || {}), devices: devices.length, at: Date.now() };
+    return res || {};
+  }
+
   async function tick() {
     if (running) return;
     running = true;
     try {
-      const devices = getActiveDevices();
-      const res = await cdp.evaluate(indicatorExpression(devices), { timeoutMs: 4000 });
-      last = { ...(res || {}), devices: devices.length, at: Date.now() };
-      if (res && res.stop && onStop) {
-        let stopped = 0;
+      const res = await paint();
+      let acted = false;
+      if (res.stop && onStop) {
+        let stopped = null;
         try {
           stopped = await onStop();
         } catch (e) {
           log(`[indicator] stop failed: ${e.message || e}`);
         }
-        // The active devices were revoked: hide the overlay right away.
-        const cleared = await cdp.evaluate(indicatorExpression([]), { timeoutMs: 4000 });
-        last = { ...(cleared || {}), devices: 0, stopped, at: Date.now() };
+        last = { ...last, stopped };
+        acted = true;
       }
+      if (res.answer && onAnswer) {
+        try {
+          await onAnswer(res.answer);
+        } catch (e) {
+          log(`[indicator] answer failed: ${e.message || e}`);
+        }
+        acted = true;
+      }
+      // Show the result right away: the "Revoke access?" prompt (remembered
+      // device), the normal bar again, or nothing when no device is active.
+      if (acted) await paint();
     } catch (e) {
       last = { present: false, error: e.message || String(e), at: Date.now() };
       if (Date.now() - lastErrorAt > ERROR_LOG_INTERVAL_MS) {

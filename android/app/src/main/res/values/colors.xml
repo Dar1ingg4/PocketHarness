@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive launcher icon: solid colour behind the glowing emblem. -->
+    <color name="ic_launcher_background">#101318</color>
+    <!-- Native launch window: same dark tone as the app background. -->
+    <color name="launch_background">#14191D</color>
+</resources>

@@ -85,6 +85,7 @@ class GatewayEvents {
   http.Client? _sse;
   Timer? _watchdog;
   bool _started = false;
+  bool _loopRunning = false;
   bool _disposed = false;
   bool _everLive = false;
   String? _streamId;
@@ -98,6 +99,15 @@ class GatewayEvents {
   void start() {
     if (_started || _disposed) return;
     _started = true;
+    unawaited(_connectLoop());
+  }
+
+  /// Opens the stream again after it stopped on a revoke (device.revoked /
+  /// 401). Called when the user reconnects from the "Disconnected on the PC"
+  /// state; without it the client sends nothing to the PC after Stop.
+  void restart() {
+    if (_disposed || _loopRunning) return;
+    state.value = EventsState.connecting;
     unawaited(_connectLoop());
   }
 
@@ -134,6 +144,16 @@ class GatewayEvents {
   }
 
   Future<void> _connectLoop() async {
+    if (_loopRunning) return;
+    _loopRunning = true;
+    try {
+      await _connectLoopBody();
+    } finally {
+      _loopRunning = false;
+    }
+  }
+
+  Future<void> _connectLoopBody() async {
     while (!_disposed) {
       final st = state.value;
       if (st == EventsState.unsupported || st == EventsState.revoked) return;

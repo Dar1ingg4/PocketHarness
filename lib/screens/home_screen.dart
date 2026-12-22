@@ -4,13 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../app_settings.dart';
 import '../control_text.dart';
 import '../events.dart';
 import '../models.dart';
+import '../reconnect_flow.dart';
 import '../theme.dart';
 import '../updater.dart';
+import '../widgets/brand_logo.dart';
 import '../widgets/limits_sheet.dart';
 import '../widgets/menu_drawer.dart';
+import '../widgets/settings_sheet.dart';
 import '../widgets/update_dialog.dart';
 import 'session_screen.dart';
 
@@ -55,6 +59,15 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _updateDismissed = false;
   String _appVersion = '';
 
+  // "Disconnected on the PC" after Stop in the overlay: no traffic to the PC
+  // until the user taps Reconnect (unless auto-reconnect is enabled in settings).
+  bool _revoked = false;
+  bool _reconnecting = false;
+  bool _reconnectInFlight = false;
+  bool _loadInFlight = false;
+  Timer? _autoReconnectTimer;
+  DateTime? _autoReconnectUntil;
+
   @override
   void initState() {
     super.initState();
@@ -79,7 +92,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _sessionsDebounce = Timer(const Duration(milliseconds: 350), _reloadSessions);
     }));
     _eventSubs.add(_events.revoked.listen((_) {
-      if (mounted) _load();
+      if (mounted) _markRevoked();
     }));
     _events.start();
   }
@@ -93,17 +106,68 @@ class _HomeScreenState extends State<HomeScreen> {
   // Polling is only the fallback when the live events stream is not available.
   void _onEventsState() {
     if (!mounted) return;
+    final st = _events.state.value;
+    if (st == EventsState.revoked) {
+      _controlTimer?.cancel();
+      _controlTimer = null;
+      _markRevoked();
+      return;
+    }
+    if (_revoked && (st == EventsState.connecting || st == EventsState.live)) {
+      // The stream was restarted by a successful Reconnect elsewhere (e.g. on
+      // the session screen): leave the disconnected state and reload.
+      _cancelAutoReconnect();
+      setState(() {
+        _revoked = false;
+        _reconnecting = false;
+        _error = null;
+        _loading = true;
+      });
+      _load();
+      return;
+    }
     if (_events.isLive) {
       _controlTimer?.cancel();
       _controlTimer = null;
-    } else {
+    } else if (!_revoked) {
       _controlTimer ??= Timer.periodic(const Duration(seconds: 5), (_) => _pollControl());
+    }
+  }
+
+  // The PC stopped remote control (■ Stop in the overlay). Stop every request
+  // to the PC at once: otherwise the next successful poll lights the PC
+  // overlay up again after ✕ Keep.
+  void _markRevoked() {
+    if (!mounted) return;
+    _controlTimer?.cancel();
+    _controlTimer = null;
+    _sessionsDebounce?.cancel();
+    _sessionsDebounce = null;
+    final wasRevoked = _revoked;
+    final changed = !_revoked || _projects.isNotEmpty || _error == null || _loading || _refreshing;
+    if (changed) {
+      setState(() {
+        _revoked = true;
+        _loading = false;
+        _refreshing = false;
+        _projects = [];
+        _payloads = {};
+        _pendingSessionId = null;
+        _error = 'Remote control was stopped on the PC. Tap Reconnect to sign in again.';
+      });
+    }
+    unawaited(StopHoldStore.mark(widget.prefs, widget.client.baseUrl));
+    if (AppSettings.autoReconnectAfterStop(widget.prefs)) {
+      if (!wasRevoked || _autoReconnectUntil == null) {
+        _autoReconnectUntil = DateTime.now().add(const Duration(seconds: 75));
+      }
+      _scheduleAutoReconnect();
     }
   }
 
   // Light refresh of the project / session lists after a sessions.changed event.
   Future<void> _reloadSessions() async {
-    if (_reloadingList || !mounted) return;
+    if (_reloadingList || !mounted || _revoked) return;
     _reloadingList = true;
     try {
       final projects = await widget.client.projects();
@@ -114,6 +178,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _payloads = {for (var i = 0; i < projects.length; i++) projects[i].id: results[i]};
         _error = null;
       });
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) _markRevoked();
+      // Otherwise keep the last good list; the next change or a refresh retries.
     } catch (_) {
       // Keep the last good list; the next change or a manual refresh retries.
     } finally {
@@ -146,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _controlTimer?.cancel();
     _sessionsDebounce?.cancel();
+    _autoReconnectTimer?.cancel();
     _events.state.removeListener(_onEventsState);
     for (final s in _eventSubs) {
       s.cancel();
@@ -155,12 +223,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pollControl() async {
-    if (_controlPolling || !mounted) return;
+    if (_controlPolling || !mounted || _revoked) return;
     _controlPolling = true;
     try {
       final st = await widget.client.controlStatus();
       if (!mounted) return;
       _applyControlStatus(st);
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) _markRevoked();
+      // Other failures: the list still works without remote control.
     } catch (_) {
       // The list still works without remote control.
     } finally {
@@ -170,10 +241,93 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool get _canSend => widget.client.can('send') && widget.client.harnessCan('send') && !_accessRevoked;
 
-  bool get _accessRevoked => _error != null && _projects.isEmpty && _error!.startsWith('Access denied');
+  bool get _accessRevoked => _revoked;
 
   void _goToConnect({String? url}) {
     openConnectScreen(context, widget.prefs, widget.client, url: url);
+  }
+
+  void _openAppSettings() {
+    showAppSettingsSheet(context, prefs: widget.prefs, onChanged: _onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted || !_revoked) return;
+    if (AppSettings.autoReconnectAfterStop(widget.prefs)) {
+      _autoReconnectUntil = DateTime.now().add(const Duration(seconds: 75));
+      _scheduleAutoReconnect(immediate: true);
+    } else {
+      _cancelAutoReconnect();
+    }
+  }
+
+  void _scheduleAutoReconnect({bool immediate = false}) {
+    if (_autoReconnectTimer != null || _reconnectInFlight) return;
+    final until = _autoReconnectUntil;
+    if (until != null && DateTime.now().isAfter(until)) return;
+    _autoReconnectTimer = Timer(immediate ? const Duration(milliseconds: 250) : const Duration(seconds: 2), () {
+      _autoReconnectTimer = null;
+      if (!mounted || !_revoked) return;
+      if (!AppSettings.autoReconnectAfterStop(widget.prefs)) return;
+      final limit = _autoReconnectUntil;
+      if (limit != null && DateTime.now().isAfter(limit)) return;
+      // Only the screen in front talks to the PC: Home may sit behind an open
+      // session whose own timer handles the reconnect.
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) {
+        _scheduleAutoReconnect();
+        return;
+      }
+      _reconnect(auto: true);
+    });
+  }
+
+  void _cancelAutoReconnect() {
+    _autoReconnectTimer?.cancel();
+    _autoReconnectTimer = null;
+  }
+
+  /// Signs in again with the remembered device key (no password). Only runs
+  /// on an explicit Reconnect tap, or automatically when that setting is on.
+  Future<void> _reconnect({bool auto = false}) async {
+    if (_reconnectInFlight) return;
+    _reconnectInFlight = true;
+    if (!auto) {
+      _cancelAutoReconnect();
+      if (mounted) setState(() => _reconnecting = true);
+    }
+    final result = await reloginWithSavedDevice(
+      widget.prefs,
+      baseUrl: widget.client.baseUrl,
+      client: widget.client,
+      httpClient: widget.client.httpClient,
+    );
+    _reconnectInFlight = false;
+    if (!mounted) return;
+    if (!result.approved) {
+      if (auto) {
+        _scheduleAutoReconnect();
+      } else {
+        setState(() => _reconnecting = false);
+        final msg = result.error == 'password_required'
+            ? 'The PC still does not let this device in. If access was revoked on the PC, tap “Change connection” and request it again with the password.'
+            : 'Cannot reconnect: ${result.error ?? 'unknown error'}';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+      return;
+    }
+    _cancelAutoReconnect();
+    final wasRevoked = _revoked;
+    setState(() {
+      _revoked = false;
+      _reconnecting = false;
+      _error = null;
+      if (wasRevoked) _loading = true;
+    });
+    widget.client.events.restart();
+    // A reconnect made on the session screen already reloads Home through
+    // _onEventsState; only load here when this screen owned the reconnect.
+    if (wasRevoked) await _load();
   }
 
   Future<void> _disconnect() async {
@@ -255,64 +409,68 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _load({bool silent = false}) async {
-    if (silent) {
-      setState(() => _refreshing = true);
-    } else {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
+    if (_revoked || _loadInFlight) return;
+    _loadInFlight = true;
     try {
-      try {
-        // Refresh permission scopes (the PC admin may have changed them).
-        widget.client.applyAccess(await widget.client.authMe());
-      } catch (_) {
-        // Older bridge without /api/auth/me: keep current scopes.
-      }
-      try {
-        // Refresh harness adapter info + capabilities.
-        await widget.client.health();
-      } catch (_) {
-        // Keep the capabilities from the initial connect.
-      }
-      final projects = await widget.client.projects();
-      final results = await Future.wait(projects.map((p) => widget.client.sessions(p.id, includeTransient: true)));
-      if (!mounted) return;
-      final map = <String, SessionsPayload>{
-        for (var i = 0; i < projects.length; i++) projects[i].id: results[i],
-      };
-      setState(() {
-        _projects = projects;
-        _payloads = map;
-        _loading = false;
-        _refreshing = false;
-        _error = null;
-        if (_expanded.isEmpty) {
-          final named = projects.where((p) => p.name != kNoProject && p.sessionCount > 0).toList();
-          if (named.isNotEmpty) _expanded.add(named.first.id);
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      final revoked = e is ApiException && e.statusCode == 401;
-      if (silent && _projects.isNotEmpty && !revoked) {
-        setState(() => _refreshing = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (silent) {
+        setState(() => _refreshing = true);
       } else {
         setState(() {
-          _loading = false;
-          _refreshing = false;
-          _error = e.toString();
-          if (revoked) {
-            // The device was disconnected on the PC: drop the stale list and
-            // show the error view with a way to request access again.
-            _projects = [];
-            _payloads = {};
-            _pendingSessionId = null;
-          }
+          _loading = true;
+          _error = null;
         });
       }
+      try {
+        try {
+          // Refresh permission scopes (the PC admin may have changed them).
+          widget.client.applyAccess(await widget.client.authMe());
+        } catch (_) {
+          // Older bridge without /api/auth/me: keep current scopes.
+        }
+        try {
+          // Refresh harness adapter info + capabilities.
+          await widget.client.health();
+        } catch (_) {
+          // Keep the capabilities from the initial connect.
+        }
+        final projects = await widget.client.projects();
+        final results = await Future.wait(projects.map((p) => widget.client.sessions(p.id, includeTransient: true)));
+        if (!mounted) return;
+        final map = <String, SessionsPayload>{
+          for (var i = 0; i < projects.length; i++) projects[i].id: results[i],
+        };
+        setState(() {
+          _projects = projects;
+          _payloads = map;
+          _loading = false;
+          _refreshing = false;
+          _error = null;
+          if (_expanded.isEmpty) {
+            final named = projects.where((p) => p.name != kNoProject && p.sessionCount > 0).toList();
+            if (named.isNotEmpty) _expanded.add(named.first.id);
+          }
+        });
+      } catch (e) {
+        if (!mounted) return;
+        if (e is ApiException && e.statusCode == 401) {
+          // The device was disconnected on the PC (Stop in the overlay): drop the
+          // stale list and stop all traffic until the user taps Reconnect.
+          _markRevoked();
+          return;
+        }
+        if (silent && _projects.isNotEmpty) {
+          setState(() => _refreshing = false);
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        } else {
+          setState(() {
+            _loading = false;
+            _refreshing = false;
+            _error = e.toString();
+          });
+        }
+      }
+    } finally {
+      _loadInFlight = false;
     }
   }
 
@@ -342,7 +500,7 @@ class _HomeScreenState extends State<HomeScreen> {
       client: widget.client,
       prefs: widget.prefs,
       hostname: widget.hostname,
-      onReconnect: () => _load(silent: true),
+      onReconnect: () => _accessRevoked ? _reconnect() : _load(silent: true),
     );
   }
 
@@ -376,6 +534,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onConnectionInfo: _openSettings,
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
+        onShowSettings: _openAppSettings,
         onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
         onShowLimits: () => showLimitsSheet(context, client: widget.client),
         appVersion: _appVersion,
@@ -393,12 +552,7 @@ class _HomeScreenState extends State<HomeScreen> {
         titleSpacing: 14,
         title: Row(
           children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(color: BColor.accent, borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.auto_awesome_rounded, size: 16, color: Colors.white),
-            ),
+            const BrandLogo(size: 30, radius: 8),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -447,7 +601,7 @@ class _HomeScreenState extends State<HomeScreen> {
             IconButton(
               tooltip: 'Refresh',
               icon: const Icon(Icons.refresh_rounded),
-              onPressed: () => _load(silent: _projects.isNotEmpty),
+              onPressed: _accessRevoked ? _reconnect : () => _load(silent: _projects.isNotEmpty),
             ),
           IconButton(
             tooltip: 'Connection',
@@ -459,7 +613,7 @@ class _HomeScreenState extends State<HomeScreen> {
       body: RefreshIndicator(
         color: BColor.accent,
         backgroundColor: BColor.panel,
-        onRefresh: () => _load(silent: _projects.isNotEmpty),
+        onRefresh: () => _accessRevoked ? _reconnect() : _load(silent: _projects.isNotEmpty),
         child: _buildBody(named, chats),
       ),
     );
@@ -489,7 +643,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 14),
           Text(
-            _accessRevoked ? 'Access revoked' : 'Cannot reach the bridge',
+            _accessRevoked ? 'Disconnected on the PC' : 'Cannot reach the bridge',
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text),
           ),
@@ -502,9 +656,16 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(height: 18),
           Center(
             child: FilledButton(
+              key: const ValueKey('home-reconnect'),
               style: FilledButton.styleFrom(minimumSize: const Size(160, 44)),
-              onPressed: _load,
-              child: const Text('Retry'),
+              onPressed: _accessRevoked ? (_reconnecting ? null : _reconnect) : _load,
+              child: _accessRevoked && _reconnecting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(_accessRevoked ? 'Reconnect' : 'Retry'),
             ),
           ),
           const SizedBox(height: 6),

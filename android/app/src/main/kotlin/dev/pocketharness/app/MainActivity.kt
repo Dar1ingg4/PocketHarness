@@ -1,10 +1,17 @@
 package dev.pocketharness.app
 
+import android.Manifest
+import android.app.AppOpsManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -12,13 +19,20 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
- * Hosts Flutter and the small "installer" channel used by in-app updates:
- * where to store the downloaded APK, whether Android allows installing packages
- * from this app, opening the "Install unknown apps" settings and starting the
- * system package installer for the APK.
+ * Hosts Flutter and two small platform channels:
+ *  - "installer": where to store the downloaded APK, whether Android allows
+ *    installing packages from this app, opening the "Install unknown apps"
+ *    settings and starting the system package installer for the APK;
+ *  - "platform": voice-dictation diagnostics (microphone permission + app-op,
+ *    which speech recognition service is active and whether it holds its own
+ *    microphone permission), requesting the microphone and opening the
+ *    matching settings pages.
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "dev.pocketharness.app/installer"
+    private val platformChannelName = "dev.pocketharness.app/platform"
+    private val recordAudioRequestCode = 28522
+    private var pendingRecordAudioResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -71,8 +85,155 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, platformChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "speechDiagnose" -> result.success(speechDiagnose())
+                "requestRecordAudio" -> requestRecordAudio(result)
+                "openAppSettings" -> result.success(openAppDetails(call.argument<String>("package")))
+                "openVoiceInputSettings" -> result.success(openVoiceInputSettings())
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == recordAudioRequestCode) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingRecordAudioResult?.success(granted)
+            pendingRecordAudioResult = null
+        }
     }
 
     private fun canInstall(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) packageManager.canRequestPackageInstalls() else true
+
+    // ---- Voice dictation diagnostics ----------------------------------------
+
+    private fun hasRecordAudio(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestRecordAudio(result: MethodChannel.Result) {
+        if (hasRecordAudio()) {
+            result.success(true)
+            return
+        }
+        if (pendingRecordAudioResult != null) {
+            pendingRecordAudioResult?.success(false)
+            pendingRecordAudioResult = null
+        }
+        pendingRecordAudioResult = result
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), recordAudioRequestCode)
+    }
+
+    /** AppOps mode of android:record_audio for this app: allowed / ignored / errored / foreground / default / unknown. */
+    private fun micAppOpMode(): String {
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return "unknown"
+        val mode = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), packageName)
+            }
+        } catch (e: Exception) {
+            return "unknown"
+        }
+        return when (mode) {
+            AppOpsManager.MODE_ALLOWED -> "allowed"
+            AppOpsManager.MODE_IGNORED -> "ignored"
+            AppOpsManager.MODE_ERRORED -> "errored"
+            AppOpsManager.MODE_FOREGROUND -> "foreground"
+            AppOpsManager.MODE_DEFAULT -> "default"
+            else -> "unknown"
+        }
+    }
+
+    /**
+     * What the voice-input error means on this device. SpeechRecognizer throws
+     * ERROR_INSUFFICIENT_PERMISSIONS ("error_permission") when the recognition
+     * service's own permission check for the caller fails: our microphone
+     * permission or app-op is off, the recognizer app has no microphone
+     * permission of its own, or PocketHarness itself was picked as the default
+     * recognition service.
+     */
+    private fun speechDiagnose(): Map<String, Any?> {
+        val component = try {
+            Settings.Secure.getString(contentResolver, "voice_recognition_service")
+        } catch (e: Exception) {
+            null
+        }
+        var pkg: String? = component?.substringBefore('/')?.takeIf { it.isNotBlank() }
+        if (pkg == null) {
+            // No explicit default: the system binds to the first service that
+            // handles RecognitionService — report that package.
+            try {
+                val list = packageManager.queryIntentServices(Intent("android.speech.RecognitionService"), 0)
+                pkg = list.firstOrNull()?.serviceInfo?.packageName
+            } catch (e: Exception) {
+                pkg = null
+            }
+        }
+        var label: String? = null
+        var recognizerRecordAudio: Boolean? = null
+        var recognizerExists = false
+        if (pkg != null) {
+            try {
+                val ai = packageManager.getApplicationInfo(pkg, 0)
+                recognizerExists = true
+                label = packageManager.getApplicationLabel(ai).toString()
+                recognizerRecordAudio = packageManager.checkPermission(Manifest.permission.RECORD_AUDIO, pkg) == PackageManager.PERMISSION_GRANTED
+            } catch (e: Exception) {
+                recognizerExists = false
+            }
+        }
+        return mapOf(
+            "recordAudio" to hasRecordAudio(),
+            "micAppOp" to micAppOpMode(),
+            "recognizerComponent" to component,
+            "recognizerPackage" to pkg,
+            "recognizerLabel" to label,
+            "recognizerExists" to recognizerExists,
+            "recognizerRecordAudio" to recognizerRecordAudio,
+            "ownPackage" to packageName,
+        )
+    }
+
+    private fun openAppDetails(pkg: String?): Boolean {
+        val target = if (pkg.isNullOrBlank()) packageName else pkg
+        return try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$target"))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            try {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                true
+            } catch (e2: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun openVoiceInputSettings(): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            try {
+                val intent = Intent(Settings.ACTION_SETTINGS)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                true
+            } catch (e2: Exception) {
+                false
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v1.9.0
+ * PocketHarness gateway v1.9.2
  *
  * A tiny zero-dependency HTTP gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -46,16 +46,19 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createAuth, ALL_SCOPES } from './auth.mjs';
 import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
+import { createKickController } from './kick.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
 import { listHostDir } from './hostfiles.mjs';
 import { createEventHub, EVENTS_PROTOCOL, HEARTBEAT_MS } from './events.mjs';
+import { createNetManager, buildNetStatus, probeSystem, detectInterfaces, invalidateProbe } from './net.mjs';
 
-const VERSION = '1.9.0';
+const VERSION = '1.9.2';
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -108,7 +111,8 @@ Usage:
 
 Options:
   --port <n>           Port to listen on (default ${DEFAULT_PORT}, env BRIDGE_PORT)
-  --host <addr>        Address to bind (default 0.0.0.0, env BRIDGE_HOST)
+  --host <addr>        Fixed single bind (default: 127.0.0.1 plus separate Tailscale and Wi-Fi
+                       listeners switched in the Connections window), env BRIDGE_HOST
   --harness <id>       Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
   --list-harnesses     Print the available harness adapters and exit
   --set-password [pw]  Set the remote-control password (asked on stdin when omitted)
@@ -134,7 +138,9 @@ The master key is generated on first start and stored in ~/.pocketharness/config
 It never leaves this PC and is only the root secret for the keys of remembered
 devices. Remote devices, the password hash and their permission scopes live in
 ~/.pocketharness/access.json. The admin page for approving requests is at
-http://127.0.0.1:8787/admin (local browser on this PC only).
+http://127.0.0.1:8787/admin (local browser on this PC only). Tailscale and Wi-Fi
+listeners are switched in the Connections window: http://127.0.0.1:8787/connections
+(bridge/connections.cmd), their settings live in ~/.pocketharness/config.json.
 `;
 }
 
@@ -165,15 +171,33 @@ function loadOrCreateConfig() {
   const { dir, file } = configPaths();
   let cfg = null;
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
-  if (cfg && typeof cfg.token === 'string' && cfg.token.length >= 16) return { token: cfg.token, file };
+  if (cfg && typeof cfg.token === 'string' && cfg.token.length >= 16) return { token: cfg.token, file, data: cfg };
   const token = crypto.randomBytes(24).toString('hex');
+  const data = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? { ...cfg, token } : { token };
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ token }, null, 2) + '\n', { mode: 0o600 });
+    fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
   } catch (e) {
     console.error(`warning: could not write ${file}: ${e.message}`);
   }
-  return { token, file };
+  return { token, file, data };
+}
+
+// Reads config.json, applies mutate(data) and writes it back, keeping every
+// other field (the master key in particular) untouched.
+function updateConfigData(file, mutate) {
+  if (!file) return false;
+  let data = {};
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
+  if (typeof data !== 'object' || Array.isArray(data)) data = {};
+  mutate(data);
+  try {
+    fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+    return true;
+  } catch (e) {
+    console.error(`warning: could not write ${file}: ${e.message}`);
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -184,15 +208,22 @@ const state = {
   adapter: null,
   auth: null,
   indicator: null,
-  remoteActivity: new Map(), // deviceId -> { id, name, scopes, firstAt, lastAt }
+  kick: null, // controller for "Stop" in the overlay: disconnect now, then ask "Revoke access?" for remembered devices
+  remoteActivity: new Map(), // deviceId -> { id, name, scopes, remembered, firstAt, lastAt }
   token: '',
   port: DEFAULT_PORT,
   adminHtml: '',
+  connectionsHtml: '',
+  net: null, // listener manager: loopback + Tailscale/Wi-Fi listeners (net.mjs)
+  netEnabled: { wifi: true, tailscale: true },
+  configFile: '',
+  legacyHost: null, // set when the gateway was started with an explicit --host
   uploads: null,
   events: null,
 };
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
+const CONNECTIONS_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'connections.html');
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const ADMIN_HEADER = 'x-pocketharness-admin';
 
@@ -273,6 +304,21 @@ async function handle(req, res) {
       serveAdminPage(req, res);
     } catch (e) {
       sendPlain(req, res, 500, `Could not load admin.html: ${e.message}`);
+    }
+    return;
+  }
+
+  // ---- Connections window (local PC only): Tailscale / Wi-Fi switches -------
+  if (segments.length === 1 && segments[0] === 'connections') {
+    if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+    if (!isLoopback(req)) {
+      sendPlain(req, res, 403, 'The Connections window is available only on the PC that runs the gateway.');
+      return;
+    }
+    try {
+      serveConnectionsPage(req, res);
+    } catch (e) {
+      sendPlain(req, res, 500, `Could not load connections.html: ${e.message}`);
     }
     return;
   }
@@ -731,6 +777,7 @@ function noteRemoteActivity(p) {
     id: p.id,
     name: p.name,
     scopes: p.scopes,
+    remembered: !!p.remembered,
     firstAt: prev ? prev.firstAt : t,
     lastAt: t,
   });
@@ -742,7 +789,7 @@ function getActiveRemoteDevices() {
   const t = Date.now();
   const out = [];
   for (const [id, a] of state.remoteActivity) {
-    if (t - a.lastAt <= REMOTE_ACTIVE_MS) out.push({ name: a.name, scopes: a.scopes });
+    if (t - a.lastAt <= REMOTE_ACTIVE_MS) out.push({ id: a.id, name: a.name, scopes: a.scopes, remembered: !!a.remembered });
     else state.remoteActivity.delete(id);
   }
   return out;
@@ -756,25 +803,16 @@ function authenticateReq(req) {
   return p;
 }
 
-// Called when the PC user confirms "Revoke access?" (✓) in the overlay inside
-// Bionic: the tokens of all currently active remote devices are revoked
-// (remembered ones included), so the phone has to request access again.
+// Called when the PC user presses ■ Stop in the overlay inside Bionic: every
+// active remote device is disconnected right away. A remembered device is put
+// on a short hold and the overlay then asks "Revoke access?" (✓ removes it
+// from the remembered devices, ✕ keeps it); session devices are revoked for
+// good and never ask. See kick.mjs.
 function stopActiveRemoteDevices() {
-  const t = Date.now();
-  const ids = [];
-  for (const [id, a] of state.remoteActivity) {
-    if (t - a.lastAt <= REMOTE_ACTIVE_MS) ids.push(id);
-  }
-  const revoked = [];
-  for (const id of ids) {
-    if (state.auth && state.auth.revokeDevice(id)) {
-      revoked.push(id);
-      if (state.events) state.events.revokeDevice(id);
-    }
-  }
+  const active = getActiveRemoteDevices();
   state.remoteActivity.clear();
-  console.log(`[auth] Revoke confirmed in the harness overlay — disconnected: ${revoked.length ? revoked.join(', ') : 'none'}`);
-  return revoked.length;
+  if (!state.kick) return { disconnected: 0, held: 0, revoked: 0 };
+  return state.kick.stop(active);
 }
 
 function isLoopback(req) {
@@ -828,6 +866,19 @@ function sendPlain(req, res, status, text) {
 function serveAdminPage(req, res) {
   if (!state.adminHtml) state.adminHtml = fs.readFileSync(ADMIN_HTML_FILE, 'utf8');
   const body = Buffer.from(state.adminHtml, 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+function serveConnectionsPage(req, res) {
+  if (!state.connectionsHtml) state.connectionsHtml = fs.readFileSync(CONNECTIONS_HTML_FILE, 'utf8');
+  const body = Buffer.from(state.connectionsHtml, 'utf8');
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': body.length,
@@ -970,12 +1021,48 @@ async function handleAdmin(req, res, method, segments) {
     sendJson(req, res, 200, { ok: true, version: VERSION, hostname: os.hostname(), ...state.auth.overview() });
     return;
   }
+  // GET /api/admin/net — live Tailscale / Wi-Fi listeners, addresses and conditions
+  if (action === 'net' && !segments[3] && (method === 'GET' || method === 'HEAD')) {
+    sendJson(req, res, 200, await netStatusPayload());
+    return;
+  }
   if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
   let body;
   try {
     body = await readJsonBody(req);
   } catch (e) {
     sendError(req, res, 400, 'bad_request', e.message);
+    return;
+  }
+
+  // POST /api/admin/net {variant, enabled} — turn a listener on/off; POST /api/admin/net/firewall — add the firewall rule
+  if (action === 'net') {
+    if (segments[3] === 'firewall') {
+      const r = await openFirewallRule(state.port);
+      invalidateProbe();
+      if (!r.ok) { sendError(req, res, 400, 'firewall_unavailable', r.error || 'Cannot change the firewall on this system'); return; }
+      console.log(`[net] asked Windows to allow incoming TCP ${state.port} on Private networks (administrator prompt on the PC)`);
+      sendJson(req, res, 200, { ok: true, started: true });
+      return;
+    }
+    if (!state.net) {
+      sendError(req, res, 409, 'legacy_bind', 'The gateway was started with --host; restart it without --host to switch connections here');
+      return;
+    }
+    const variant = String(body.variant || '');
+    if (variant !== 'wifi' && variant !== 'tailscale') {
+      sendError(req, res, 400, 'bad_variant', 'variant must be wifi or tailscale');
+      return;
+    }
+    const on = body.enabled === true;
+    state.netEnabled[variant] = on;
+    updateConfigData(state.configFile, (d) => {
+      if (!d.listen || typeof d.listen !== 'object' || Array.isArray(d.listen)) d.listen = {};
+      d.listen[variant] = on;
+    });
+    await state.net.setEnabled(variant, on);
+    console.log(`[net] ${variant} listener ${on ? 'enabled' : 'disabled'} in the Connections window`);
+    sendJson(req, res, 200, await netStatusPayload());
     return;
   }
 
@@ -1065,6 +1152,59 @@ function interfaceUrls(port, host) {
   return out;
 }
 
+// Live status for the Connections window: Tailscale / Wi-Fi listeners, their
+// addresses and the numbered checklist of conditions for each variant.
+async function netStatusPayload() {
+  const detected = detectInterfaces();
+  const probe = await probeSystem(state.port);
+  return buildNetStatus({
+    version: VERSION,
+    hostname: os.hostname(),
+    port: state.port,
+    enabled: state.netEnabled,
+    detected,
+    probe,
+    runtime: state.net ? state.net.runtime() : {},
+    legacyHost: state.legacyHost,
+  });
+}
+
+// "Allow…" in the Connections window: adds an inbound Windows Firewall rule
+// for the gateway port on Private networks. Windows shows the UAC prompt on
+// this PC; the page refreshes its conditions a few seconds later.
+function openFirewallRule(port) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') { resolve({ ok: false, error: 'Windows Firewall is only available on Windows' }); return; }
+    let scriptFile = '';
+    try {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-fw-'));
+      scriptFile = path.join(dir, 'allow.ps1');
+      const script = [
+        `$rule = Get-NetFirewallRule -DisplayName 'PocketHarness gateway (TCP ${port})' -ErrorAction SilentlyContinue`,
+        '$rule | Remove-NetFirewallRule -ErrorAction SilentlyContinue',
+        `New-NetFirewallRule -DisplayName 'PocketHarness gateway (TCP ${port})' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${port} -Profile Private -RemoteAddress LocalSubnet | Out-Null`,
+      ].join("\r\n") + "\r\n";
+      fs.writeFileSync(scriptFile, script, 'utf8');
+    } catch (e) {
+      resolve({ ok: false, error: e.message });
+      return;
+    }
+    const inner = `Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${scriptFile.replace(/'/g, "''")}'`;
+    let child;
+    try {
+      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', inner], { windowsHide: true, stdio: 'ignore' });
+    } catch (e) {
+      resolve({ ok: false, error: e.message });
+      return;
+    }
+    child.on('error', (e) => resolve({ ok: false, error: e.message }));
+    child.on('exit', (code) => {
+      if (code === 0) resolve({ ok: true });
+      else resolve({ ok: false, error: 'The administrator prompt was cancelled or access was denied' });
+    });
+  });
+}
+
 function askLine(question) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -1106,6 +1246,9 @@ async function main() {
   const cfg = loadOrCreateConfig();
 
   state.token = cfg.token;
+  state.configFile = cfg.file;
+  const cfgListen = cfg.data && cfg.data.listen && typeof cfg.data.listen === 'object' ? cfg.data.listen : {};
+  state.netEnabled = { wifi: cfgListen.wifi !== false, tailscale: cfgListen.tailscale !== false };
   state.auth = createAuth({
     file: configPaths().accessFile,
     getMasterToken: () => state.token,
@@ -1185,25 +1328,28 @@ async function main() {
 
   // ---- Server ------------------------------------------------------------------
   const port = args.port || Number(process.env.BRIDGE_PORT) || DEFAULT_PORT;
-  const host = args.host || process.env.BRIDGE_HOST || '0.0.0.0';
+  const bindHost = args.host || process.env.BRIDGE_HOST || '';
   state.port = port;
+  state.legacyHost = bindHost || null;
+
+  state.kick = createKickController({
+    auth: state.auth,
+    events: state.events,
+    log: (m) => console.log(m),
+  });
 
   if (adapter.cdp) {
     state.indicator = createRemoteIndicator({
       cdp: adapter.cdp,
       getActiveDevices: getActiveRemoteDevices,
+      getAsk: () => (state.kick ? state.kick.ask() : null),
       onStop: stopActiveRemoteDevices,
+      onAnswer: (kind) => (state.kick ? state.kick.answer(kind) : null),
       log: (m) => console.log(m),
     });
   }
 
-  const server = http.createServer(handle);
-  server.on('error', (e) => {
-    console.error(`server error: ${e.message}`);
-    process.exitCode = 1;
-  });
-  server.listen(port, host, async () => {
-    const urls = interfaceUrls(port, host);
+  const printBanner = async (legacyHost) => {
     let extra = {};
     try { extra = (await adapter.healthExtra()) || {}; } catch {}
     console.log(`PocketHarness gateway v${VERSION}`);
@@ -1213,20 +1359,61 @@ async function main() {
     console.log('');
     console.log(`Remote-control password: ${state.auth.passwordSet() ? 'set' : 'not set (node bridge.mjs --set-password)'}`);
     console.log(`Access admin page: http://127.0.0.1:${port}/admin`);
-    console.log(`Listening on http://${host}:${port}`);
-    for (const u of urls) console.log(`  ${u.label}: ${u.url}`);
+    console.log(`Connections window: http://127.0.0.1:${port}/connections  (open bridge\\connections.cmd)`);
+    if (legacyHost) {
+      console.log(`Listening on http://${legacyHost}:${port} (fixed bind: Tailscale / Wi-Fi switching is off)`);
+      for (const u of interfaceUrls(port, legacyHost)) console.log(`  ${u.label}: ${u.url}`);
+    } else {
+      console.log(`Local: http://127.0.0.1:${port}`);
+      const rt = state.net.runtime();
+      for (const v of ['tailscale', 'wifi']) {
+        const label = v === 'tailscale' ? 'Tailscale' : 'Wi-Fi';
+        const r = rt[v];
+        let line;
+        if (!state.netEnabled[v]) line = 'turned off in the Connections window';
+        else if (r.bound) line = `http://${r.address}:${port}`;
+        else if (r.error) line = `not listening (${r.error})`;
+        else line = v === 'tailscale' ? 'not connected (start Tailscale)' : 'no Wi-Fi/LAN address';
+        console.log(`  ${(label + ':').padEnd(11)}${line}`);
+      }
+    }
     console.log('');
     console.log('Phone: enter the PC address (IP:port) and tap Connect. A remembered device signs in without a password;');
     console.log('a new device asks for the remote-control password, then approve it in the admin page.');
     if (state.indicator) state.indicator.start();
-  });
+  };
+
+  let server = null;
+  if (bindHost) {
+    // Explicit --host / BRIDGE_HOST: fixed single bind, the old behaviour.
+    server = http.createServer(handle);
+    server.on('error', (e) => {
+      console.error(`server error: ${e.message}`);
+      process.exitCode = 1;
+    });
+    server.listen(port, bindHost, () => { printBanner(bindHost); });
+  } else {
+    // Default: loopback always on + separate Tailscale and Wi-Fi listeners (net.mjs).
+    state.net = createNetManager({
+      port,
+      handler: handle,
+      enabled: state.netEnabled,
+      log: (m) => console.log(m),
+    });
+    const ok = await state.net.start();
+    if (!ok) { process.exitCode = 1; return; }
+    await printBanner(null);
+  }
 
   const shutdown = () => {
     try { if (state.indicator) state.indicator.stop(); } catch {}
     try { if (state.events) state.events.close(); } catch {}
     try { if (adapter && adapter.close) adapter.close(); } catch {}
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 600).unref();
+    const done = () => process.exit(0);
+    if (state.net) state.net.close().then(done, done);
+    else if (server) server.close(done);
+    else done();
+    setTimeout(done, 800).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

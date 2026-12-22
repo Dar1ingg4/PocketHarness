@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'app_settings.dart';
 import 'device_identity.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
 import 'theme.dart';
+import 'widgets/brand_logo.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +56,19 @@ class _StartGateState extends State<_StartGate> {
       setState(() => _page = ConnectScreen(prefs: widget.prefs));
       return;
     }
+    // The PC stopped remote control (■ Stop) and automatic reconnecting is
+    // off: wait for the user to tap Connect instead of signing in silently.
+    final held = StopHoldStore.isHeld(widget.prefs, saved.baseUrl);
+    const heldNotice = 'Remote control was stopped on the PC. Tap Connect to sign in again.';
+    if (held && !AppSettings.autoReconnectAfterStop(widget.prefs)) {
+      if (!mounted) return;
+      setState(() => _page = ConnectScreen(
+            prefs: widget.prefs,
+            initialUrl: saved.baseUrl,
+            initialNotice: heldNotice,
+          ));
+      return;
+    }
     final clientId = await DeviceIdentityStore.clientId(widget.prefs);
     // Silent sign-in: a device the PC remembers gets in without a password.
     // For a device remembered by an older version this also upgrades its token
@@ -65,7 +80,8 @@ class _StartGateState extends State<_StartGate> {
         setState(() => _page = ConnectScreen(
               prefs: widget.prefs,
               initialUrl: saved.baseUrl,
-              initialNeedPassword: true,
+              initialNeedPassword: !held,
+              initialNotice: held ? heldNotice : null,
             ));
         return;
       }
@@ -87,6 +103,7 @@ class _StartGateState extends State<_StartGate> {
         ),
       );
       await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+      await StopHoldStore.clear(widget.prefs, client.baseUrl);
       if (!mounted) {
         client.close();
         return;
@@ -118,13 +135,8 @@ class _SplashScreen extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(color: BColor.accent, borderRadius: BorderRadius.circular(16)),
-              child: const Icon(Icons.auto_awesome_rounded, size: 26, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
+            const BrandLogo(size: 96, radius: 24),
+            const SizedBox(height: 18),
             const SizedBox(
               width: 18,
               height: 18,

@@ -284,7 +284,7 @@ test('Gateway: SSE endpoint auth, focus and live events with the OpenAI-compatib
     const h = await api(g.base, 'GET', '/api/health', { token: g.token });
     assert.equal(h.data.events.protocol, 1);
     assert.equal(h.data.events.heartbeatMs, HEARTBEAT_MS);
-    assert.equal(h.data.version, '1.9.0');
+    assert.equal(h.data.version, '1.9.2');
 
     // Auth is required; wrong methods are rejected.
     const noAuth = await fetch(g.base + '/api/events');
@@ -310,7 +310,7 @@ test('Gateway: SSE endpoint auth, focus and live events with the OpenAI-compatib
     assert.equal(conn.res.status, 200);
     const hello = await waitForEvent(conn, (e) => e.event === 'hello');
     assert.equal(hello.data.protocol, 1);
-    assert.equal(hello.data.version, '1.9.0');
+    assert.equal(hello.data.version, '1.9.2');
     const streamId = hello.data.streamId;
 
     // New chat -> the pulse broadcasts sessions.changed and the new composer status.

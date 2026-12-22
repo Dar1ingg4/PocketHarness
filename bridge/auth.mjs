@@ -83,6 +83,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
   const data = { version: 1, password: null, devices: [] };
   const pending = new Map(); // requestId -> request record
   const sessionDevices = []; // remembered=false devices, in memory only
+  const kicks = new Map(); // deviceId -> untilMs: a temporary hold after "Stop" in the overlay
   const fails = new Map(); // ip -> { times: [ms], blockedUntil: ms }
   let mtimeMs = null;
   let lastSeenSavedAt = 0;
@@ -116,8 +117,20 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     try { mtimeMs = fs.statSync(file).mtimeMs; } catch { mtimeMs = null; }
   }
 
+  // True while the device is on hold ("Stop" in the harness overlay): its
+  // key and its silent login are refused, but its record is still there.
+  function kickActive(id) {
+    const until = kicks.get(id);
+    if (until === undefined) return false;
+    if (now() >= until) { kicks.delete(id); return false; }
+    return true;
+  }
+
   function sweep() {
     const t = now();
+    for (const [id, until] of kicks) {
+      if (t >= until) kicks.delete(id);
+    }
     for (const [id, r] of pending) {
       if (r.status === 'pending' && t > r.expiresAt) r.status = 'expired';
       if (t > r.expiresAt + 10 * 60 * 1000) pending.delete(id);
@@ -373,6 +386,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       }
     }
     if (!found) return null;
+    if (kickActive(found.id)) return null; // disconnected from the PC: the stream/API stops at once
     if (found.expiresAt && t > found.expiresAt) return null;
     found.lastSeenAt = t;
     if (found.remembered && t - lastSeenSavedAt > LAST_SEEN_SAVE_INTERVAL_MS) {
@@ -420,6 +434,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       }
     }
     if (!match) return { ok: true, status: 'password_required' };
+    if (kickActive(match.id)) return { ok: true, status: 'password_required' };
     if (match.expiresAt && t > match.expiresAt) return { ok: true, status: 'password_required' };
     // A device bound to a phone's client id is only let in for that phone.
     if (match.clientId && match.clientId !== cid) return { ok: true, status: 'password_required' };
@@ -473,9 +488,32 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     return [...data.devices, ...sessionDevices].map(publicDevice).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
 
+  // Temporary hold used by the overlay's Stop button: the device is cut off
+  // immediately (key + silent login refused) while its record stays in
+  // access.json. revokeDevice() removes it for good, unkickDevice() lets it in
+  // again, and the hold expires on its own after ttlMs (default 60 s).
+  function kickDevice(id, ttlMs = 60 * 1000) {
+    ensureLoaded();
+    sweep();
+    const d = [...data.devices, ...sessionDevices].find((x) => x.id === id);
+    if (!d) return false;
+    const ms = Number(ttlMs) > 0 ? Number(ttlMs) : 60 * 1000;
+    kicks.set(id, now() + ms);
+    return true;
+  }
+
+  function unkickDevice(id) {
+    return kicks.delete(id);
+  }
+
+  function isKicked(id) {
+    return kickActive(id);
+  }
+
   function revokeDevice(id) {
     ensureLoaded();
     sweep();
+    kicks.delete(id);
     let removed = false;
     const before = data.devices.length;
     data.devices = data.devices.filter((d) => d.id !== id);
@@ -545,6 +583,9 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     login,
     listDevices,
     revokeDevice,
+    kickDevice,
+    unkickDevice,
+    isKicked,
     setDeviceScopes,
     overview,
   };

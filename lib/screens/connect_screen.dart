@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../app_settings.dart';
 import '../device_identity.dart';
 import '../models.dart';
 import '../saved_hosts.dart';
 import '../theme.dart';
+import '../widgets/brand_logo.dart';
+import '../widgets/update_dialog.dart';
 import 'access_pending_screen.dart';
 import 'home_screen.dart';
 
@@ -18,12 +21,17 @@ class ConnectScreen extends StatefulWidget {
     required this.prefs,
     this.initialUrl,
     this.initialError,
+    this.initialNotice,
     this.initialNeedPassword = false,
   });
 
   final SharedPreferences prefs;
   final String? initialUrl;
   final String? initialError;
+
+  /// Neutral info shown above the Connect button (e.g. remote control was
+  /// stopped on the PC: tap Connect to sign in again).
+  final String? initialNotice;
 
   /// True when the PC said this device is not remembered (password required).
   final bool initialNeedPassword;
@@ -45,6 +53,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _obscure = true;
   bool _busy = false;
   String? _error;
+  String? _notice;
   List<SavedHost> _hosts = [];
 
   @override
@@ -55,6 +64,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     _nameCtrl = TextEditingController(text: widget.prefs.getString('device_name') ?? '');
     _needsPassword = widget.initialNeedPassword;
     _error = widget.initialError;
+    _notice = widget.initialNotice;
     _hosts = HostStore.load(widget.prefs);
     if (_nameCtrl.text.isEmpty) _fillDeviceName();
   }
@@ -108,6 +118,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _notice = null;
     });
     try {
       final clientId = await DeviceIdentityStore.clientId(widget.prefs);
@@ -155,6 +166,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ),
       );
       await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+      await StopHoldStore.clear(widget.prefs, client.baseUrl);
       if (!mounted) {
         client.close();
         return;
@@ -187,6 +199,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _notice = null;
     });
     try {
       final clientId = await DeviceIdentityStore.clientId(widget.prefs);
@@ -294,30 +307,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         ),
                     ],
                   ),
-                  Center(
-                    child: Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: BColor.accent,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: const Icon(Icons.auto_awesome_rounded, size: 30, color: Colors.white),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'PocketHarness',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: BColor.text),
-                  ),
-                  const SizedBox(height: 6),
+                  const Center(child: BrandWideLogo(height: 108)),
+                  const SizedBox(height: 8),
                   const Text(
                     'Your AI agent harness in your pocket',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 14, color: BColor.dim),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 22),
                   TextField(
                     controller: _urlCtrl,
                     keyboardType: TextInputType.url,
@@ -325,10 +322,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     enableSuggestions: false,
                     textInputAction: TextInputAction.next,
                     onChanged: (_) {
-                      if (_needsPassword || _error != null) {
+                      if (_needsPassword || _error != null || _notice != null) {
                         setState(() {
                           _needsPassword = false;
                           _error = null;
+                          _notice = null;
                         });
                       }
                     },
@@ -404,6 +402,34 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       ),
                     ),
                   ],
+                  if (_notice != null && _error == null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14),
+                      child: Container(
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: BColor.amber.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: BColor.amber.withValues(alpha: 0.45)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(top: 1),
+                              child: Icon(Icons.info_outline_rounded, size: 16, color: BColor.amber),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _notice!,
+                                style: const TextStyle(fontSize: 13, height: 1.35, color: BColor.amber),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 14),
@@ -548,12 +574,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               padding: const EdgeInsets.fromLTRB(18, 16, 12, 8),
               child: Row(
                 children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(color: BColor.accent, borderRadius: BorderRadius.circular(10)),
-                    child: const Icon(Icons.auto_awesome_rounded, size: 18, color: Colors.white),
-                  ),
+                  const BrandLogo(size: 34, radius: 9),
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Column(
@@ -612,15 +633,32 @@ class _ConnectScreenState extends State<ConnectScreen> {
             const Divider(height: 1, color: BColor.border),
             Padding(
               padding: const EdgeInsets.all(10),
-              child: OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () {
-                        _closeDrawer();
-                        _addHostDialog();
-                      },
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Add host'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            _closeDrawer();
+                            _addHostDialog();
+                          },
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Add host'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const Key('connect-check-updates'),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            _closeDrawer();
+                            runUpdateCheck(context, widget.prefs);
+                          },
+                    icon: const Icon(Icons.system_update_outlined, size: 18),
+                    label: const Text('Check for updates'),
+                  ),
+                ],
               ),
             ),
           ],

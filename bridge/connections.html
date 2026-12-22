@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>PocketHarness — Connections</title>
+<style>
+  :root {
+    --bg: #14191D; --panel: #1B2024; --panel-hi: #252C31; --border: #2A3238; --border-hi: #3B464E;
+    --text: #E7EBEE; --dim: #98A3AB; --muted: #68747D; --accent: #2B7FFF; --amber: #F5A524;
+    --red: #E5484D; --green: #46A758;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 18px 16px 28px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .logo { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 18px; flex: none; }
+  h1 { font-size: 18px; margin: 0; font-weight: 700; }
+  .sub { color: var(--dim); font-size: 12.5px; margin-top: 2px; }
+  .spacer { flex: 1; }
+  .btn { border: 0; border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; background: var(--panel-hi); color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .btn:hover { background: #303940; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.ghost { background: transparent; border: 1px solid var(--border-hi); color: var(--text); }
+  .btn.small { padding: 3px 9px; font-size: 12px; border-radius: 7px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px 12px; margin-bottom: 12px; }
+  .card[data-state="ok"] { border-color: rgba(70,167,88,.55); }
+  .card[data-state="unavailable"] { border-color: rgba(229,72,77,.5); }
+  .head { display: flex; align-items: center; gap: 10px; }
+  .name { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 0 3px rgba(70,167,88,.22); }
+  .dot.bad { background: var(--red); box-shadow: 0 0 0 3px rgba(229,72,77,.2); }
+  .dot.off { background: var(--muted); }
+  .spacer { flex: 1; }
+  .switch { position: relative; width: 40px; height: 22px; flex: none; cursor: pointer; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .slider { position: absolute; inset: 0; background: var(--panel-hi); border: 1px solid var(--border-hi); border-radius: 999px; transition: .15s; }
+  .slider::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; border-radius: 50%; background: var(--dim); transition: .15s; }
+  .switch input:checked + .slider { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + .slider::before { transform: translateX(18px); background: #fff; }
+  .addrrow { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-height: 26px; }
+  .addr { font: 600 17px/1.25 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .01em; }
+  .addr.ok { color: #9BE7A8; }
+  .addr.bad { color: #FF9EA0; font-size: 14px; font-weight: 600; }
+  .addr.off { color: var(--dim); font-size: 14px; font-weight: 600; }
+  .state { font-size: 12.5px; margin-top: 2px; }
+  .state.ok { color: var(--dim); }
+  .state.bad { color: #FF9EA0; }
+  .state.off { color: var(--muted); }
+  .steps { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+  .step { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 1.4; padding: 2px 0; }
+  .step .num { color: var(--muted); width: 18px; flex: none; font-variant-numeric: tabular-nums; }
+  .step .mark { flex: none; width: 14px; font-weight: 800; }
+  .step.ok .mark { color: #58C46B; }
+  .step.bad .mark { color: #FF6B70; }
+  .step.ok .txt { color: var(--dim); }
+  .step.bad .txt { color: #FFC2C4; }
+  .step .fix { margin-left: 4px; flex: none; }
+  .card[data-state="off"] .steps { opacity: .5; }
+  .notice { background: rgba(245,165,36,.1); border: 1px solid rgba(245,165,36,.45); color: #F7D28A; border-radius: 12px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; }
+  .notice[hidden] { display: none; }
+  code { background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
+  footer { margin-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  #toast { position: fixed; right: 14px; bottom: 14px; background: var(--panel-hi); border: 1px solid var(--border-hi); color: var(--text); padding: 9px 13px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.4); opacity: 0; transform: translateY(8px); transition: .18s; pointer-events: none; max-width: 360px; }
+  #toast.show { opacity: 1; transform: none; }
+  #toast.err { border-color: rgba(229,72,77,.6); color: #FFB3B5; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo">✦</div>
+    <div>
+      <h1>PocketHarness — Connections</h1>
+      <div class="sub" id="sub">Connecting to the gateway…</div>
+    </div>
+    <div class="spacer"></div>
+    <a class="btn ghost small" href="/admin" target="_blank" rel="noopener" title="Access page: pending requests and devices">Access…</a>
+  </header>
+
+  <div class="notice" id="offline" hidden>The gateway is not running (or not reachable on this PC). Start it with <code>bridge\start-bridge.cmd</code> — this window reconnects by itself.</div>
+  <div class="notice" id="legacy" hidden>The gateway was started with a fixed <code>--host</code> bind. Restart it without <code>--host</code> to switch connections here.</div>
+
+  <section id="cards"></section>
+
+  <footer>
+    Each switch opens or closes the gateway's listener on that address — the change applies at once and survives restarts.
+    On the phone open PocketHarness → Connect → type the <b>IP:port</b> (no <code>http://</code>). Both addresses can stay
+    saved as quick-connect hosts. The local address <code>127.0.0.1</code> is always on for this PC.
+  </footer>
+</main>
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var data = null;
+  var cards = {};
+  var cardsEl = document.getElementById('cards');
+  var offlineEl = document.getElementById('offline');
+  var legacyEl = document.getElementById('legacy');
+  var subEl = document.getElementById('sub');
+  var toastEl = document.getElementById('toast');
+  var toastTimer = null;
+
+  function toast(msg, err) {
+    toastEl.textContent = msg;
+    toastEl.className = 'show' + (err ? ' err' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.className = ''; }, 3400);
+  }
+  function h(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function headers(extra) {
+    var o = { 'X-PocketHarness-Admin': '1' };
+    if (extra) for (var k in extra) o[k] = extra[k];
+    return o;
+  }
+
+  function buildCard(v) {
+    var root = h('div', 'card');
+    root.dataset.variant = v.id;
+    var head = h('div', 'head');
+    var nameWrap = h('div', 'name');
+    var dot = h('span', 'dot');
+    nameWrap.appendChild(dot);
+    nameWrap.appendChild(h('b', '', v.label));
+    var sw = h('label', 'switch');
+    sw.title = 'Enable or disable the ' + v.label + ' listener';
+    var input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('aria-label', v.label + ' enabled');
+    input.addEventListener('change', function () { toggleVariant(v.id, input.checked); });
+    sw.appendChild(input);
+    sw.appendChild(h('span', 'slider'));
+    head.appendChild(nameWrap);
+    head.appendChild(h('div', 'spacer'));
+    head.appendChild(sw);
+
+    var addrRow = h('div', 'addrrow');
+    var addr = h('div', 'addr');
+    var copyBtn = h('button', 'btn ghost small', 'Copy');
+    copyBtn.title = 'Copy IP:port';
+    copyBtn.addEventListener('click', function () {
+      var c = cards[v.id];
+      if (c && c.current) copyText(c.current);
+    });
+    addrRow.appendChild(addr);
+    addrRow.appendChild(copyBtn);
+
+    var stateEl = h('div', 'state');
+    var steps = h('div', 'steps');
+
+    root.appendChild(head);
+    root.appendChild(addrRow);
+    root.appendChild(stateEl);
+    root.appendChild(steps);
+    cardsEl.appendChild(root);
+
+    cards[v.id] = { root: root, dot: dot, toggle: input, addr: addr, copy: copyBtn, state: stateEl, steps: steps, current: null };
+    return cards[v.id];
+  }
+
+  function copyText(text) {
+    function fallback() {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        toast('Copied ' + text);
+      } catch (e) { toast('Copy failed: ' + text, true); }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast('Copied ' + text); }, fallback);
+    } else fallback();
+  }
+
+  function paint() {
+    if (!data) return;
+    subEl.textContent = (data.hostname || 'this PC') + ' · port ' + data.port + (data.version ? ' · gateway v' + data.version : '');
+    var legacy = data.mode === 'legacy';
+    legacyEl.hidden = !legacy;
+    cardsEl.hidden = legacy;
+    if (legacy) return;
+    (data.variants || []).forEach(function (v) {
+      var c = cards[v.id] || buildCard(v);
+      c.toggle.checked = !!v.enabled;
+      c.root.dataset.state = v.state;
+      c.current = v.hostPort || null;
+      c.dot.className = 'dot ' + (v.state === 'ok' ? 'ok' : v.state === 'off' ? 'off' : 'bad');
+      if (v.state === 'ok') {
+        c.addr.textContent = v.hostPort;
+        c.addr.className = 'addr ok';
+      } else if (v.state === 'off') {
+        c.addr.textContent = v.hostPort ? v.hostPort + ' (turned off)' : 'Turned off';
+        c.addr.className = 'addr off';
+      } else {
+        c.addr.textContent = v.hostPort ? v.hostPort + ' — unavailable' : 'Not available';
+        c.addr.className = 'addr bad';
+      }
+      c.copy.hidden = !v.hostPort;
+      c.state.textContent = v.state === 'ok'
+        ? 'Listening — the phone can connect'
+        : v.state === 'off' ? 'Turned off on this PC' : 'Unavailable — see the steps below';
+      c.state.className = 'state ' + (v.state === 'ok' ? 'ok' : v.state === 'off' ? 'off' : 'bad');
+
+      c.steps.textContent = '';
+      (v.conditions || []).forEach(function (cond, i) {
+        var row = h('div', 'step ' + (cond.ok ? 'ok' : 'bad'));
+        row.appendChild(h('span', 'num', (i + 1) + ':'));
+        row.appendChild(h('span', 'mark', cond.ok ? '✓' : '✗'));
+        row.appendChild(h('span', 'txt', cond.text));
+        if (!cond.ok && cond.fix === 'firewall') {
+          var b = h('button', 'btn ghost small fix', 'Allow…');
+          b.title = 'Add a Windows Firewall rule for TCP ' + data.port + ' (asks for administrator rights on this PC)';
+          b.addEventListener('click', fixFirewall);
+          row.appendChild(b);
+        }
+        c.steps.appendChild(row);
+      });
+    });
+  }
+
+  async function refresh() {
+    try {
+      var r = await fetch('/api/admin/net', { headers: headers(), cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      data = await r.json();
+      offlineEl.hidden = true;
+      paint();
+    } catch (e) {
+      offlineEl.hidden = false;
+    }
+  }
+
+  async function toggleVariant(id, on) {
+    try {
+      var r = await fetch('/api/admin/net', {
+        method: 'POST',
+        headers: headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ variant: id, enabled: !!on })
+      });
+      var j = await r.json().catch(function () { return null; });
+      if (!r.ok) throw new Error((j && j.error && j.error.message) || ('HTTP ' + r.status));
+      if (j && j.variants) { data = j; paint(); } else refresh();
+      toast((id === 'wifi' ? 'Wi-Fi' : 'Tailscale') + (on ? ' turned on' : ' turned off'));
+    } catch (e) {
+      toast(e && e.message ? e.message : String(e), true);
+      refresh();
+    }
+  }
+
+  async function fixFirewall() {
+    try {
+      var r = await fetch('/api/admin/net/firewall', {
+        method: 'POST',
+        headers: headers({ 'Content-Type': 'application/json' }),
+        body: '{}'
+      });
+      var j = await r.json().catch(function () { return null; });
+      if (!r.ok) throw new Error((j && j.error && j.error.message) || ('HTTP ' + r.status));
+      toast('Confirm the Windows administrator prompt on this PC…');
+      setTimeout(refresh, 2500);
+      setTimeout(refresh, 6000);
+      setTimeout(refresh, 10000);
+    } catch (e) {
+      toast(e && e.message ? e.message : String(e), true);
+    }
+  }
+
+  refresh();
+  setInterval(function () { if (!document.hidden) refresh(); }, 1500);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+})();
+</script>
+</body>
+</html>

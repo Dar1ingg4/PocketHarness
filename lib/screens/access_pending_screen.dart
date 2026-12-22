@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../app_settings.dart';
 import '../device_identity.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -119,6 +120,7 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
     // Remember the device key for this host: next time the PC lets this phone
     // in without a password (until the access is revoked).
     await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+    await StopHoldStore.clear(widget.prefs, client.baseUrl);
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(

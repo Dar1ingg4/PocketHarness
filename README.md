@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/logo_wide.png" alt="PocketHarness" width="620">
+</p>
+
 # PocketHarness
 
 **Your AI agent harness in your pocket.** An Android app (Flutter) plus a small,
@@ -89,7 +93,12 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
   Bionic's Command approval settings (requires the `admin` permission).
 - **Voice dictation** (microphone): dictates into the composer using the
-  phone's speech recognizer; works with existing text and appends to it.
+  phone's speech recognizer; works with existing text and appends to it. When
+  the recognizer refuses with `error_permission`, the app finds out why — its
+  own microphone permission, the system microphone switch, or the speech
+  service that lacks its own Microphone permission (a known MIUI/Xiaomi case)
+  — and offers the matching fix: allow the microphone right there, open the
+  speech service's app settings or open the system *Voice input* settings.
 - **Stop** to interrupt the current turn.
 - Approval cards above the composer (choice buttons, plus free-form answer for
   "No, tell the agent to do something else").
@@ -130,9 +139,41 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - **Remote-control overlay** in the harness window: while a remote device has
   been active in the last 60 seconds, a bar in the top-left corner says
   `● Remote control: <device> — <scopes>`. It collapses to a small square with
-  `!` (click to expand). The expanded bar has a **■ Stop** button: it switches
-  the bar to `Revoke access?` with **✓** (confirm — revokes the tokens of the
-  active remote devices and disconnects them) and **✕** (cancel).
+  `!` (click to expand). The expanded bar has a **■ Stop** button that
+  disconnects the remote device immediately — its token stops working at once.
+  For a remembered device the bar then asks `Revoke access?`: **✓** removes it
+  from the remembered devices for good, **✕** keeps it remembered (the hold is
+  released and the phone can sign in silently again); an unanswered question
+  times out after 60 seconds and also keeps it remembered. A session device
+  (not remembered) is revoked right away and no question is shown.
+- **After Stop the app stays quiet:** once the PC stops remote control, the
+  app makes no requests to the PC at all — no polling, no silent sign-in, no
+  SSE reconnect — and shows *Disconnected on the PC* with a **Reconnect**
+  button. That holds even after **✕** on the PC: the device stays remembered,
+  but the app does not sign back in until you tap **Reconnect** (no password
+  needed) or reopen the app and press **Connect** on the notice shown there.
+  The switch **Settings → Auto-reconnect after Stop on the PC** (in the left
+  menu, off by default) turns automatic sign-in back on: the app then retries
+  every 2 s while the screen is in front and resumes by itself as soon as the
+  PC releases the hold (within 75 s).
+
+**PC connections window**
+
+- **`bridge\connections.cmd`** opens a small window
+  (`http://127.0.0.1:8787/connections`, local PC only) with two cards —
+  **Tailscale** and **Wi-Fi**. Each has an on/off switch (both are on by
+  default), the live address `IP:port` to type in the app (with **Copy**) and
+  the numbered checklist of conditions: ✓ green — met, ✗ red — not met
+  (adapter connected, network profile Private, Windows Firewall allows
+  incoming TCP 8787, gateway is listening). A failed firewall step has an
+  **Allow…** button that adds the Windows Firewall rule (UAC prompt on the PC).
+- The gateway always listens on `127.0.0.1:8787` (admin page and the window
+  itself) and opens a separate listener per enabled path:
+  `<Tailscale IP>:8787` and `<Wi-Fi IP>:8787`. Turning a switch off closes that
+  listener at once; the choice is saved as `listen.wifi` / `listen.tailscale`
+  in `~/.pocketharness/config.json`. When the PC's IP changes (another Wi-Fi
+  network, Tailscale reconnect), the listener moves to the new address within
+  a few seconds.
 
 **Connect screen**
 
@@ -144,14 +185,16 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - **Quick connect**: saved hosts as chips, plus **+ Add host** (IP/host, port,
   optional name). Tapping a saved host connects right away. A left-edge swipe
   (or the ☰ button) opens the hosts drawer, and the Home screen has the same
-  drawer with the connection info and Disconnect.
+  drawer with the connection info and Disconnect. In the connect screen drawer
+  **Check for updates** sits right under **Add host**.
 
 **In-app updates**
 
 - The app checks GitHub Releases on startup (silently, at most once every 6
   hours) and shows an **Update available** banner above the chats; **✕**
-  dismisses it until the next launch. The sidebar has **Check for updates**
-  with the installed version.
+  dismisses it until the next launch. **Check for updates** (with the installed
+  version) is in the Home sidebar and in the connect screen hosts drawer under
+  **Add host**.
 - Tapping **Update** downloads the release APK inside the app with a progress
   bar and byte counter (Cancel works), stores it in
   `Android/data/dev.pocketharness.app/files/Download/` and hands it to the
@@ -194,9 +237,11 @@ On first start the gateway prints its addresses (the master key is never
 printed):
 
 ```
-Listening on http://0.0.0.0:8787
-  LAN:       http://192.168.1.3:8787
+Access admin page: http://127.0.0.1:8787/admin
+Connections window: http://127.0.0.1:8787/connections  (open bridge\connections.cmd)
+Local: http://127.0.0.1:8787
   Tailscale: http://100.64.0.10:8787
+  Wi-Fi:     http://192.168.1.3:8787
 ```
 
 - The master key is generated on first start and stored in
@@ -205,13 +250,17 @@ Listening on http://0.0.0.0:8787
 - Config directory: `~/.pocketharness` (`%USERPROFILE%\.pocketharness` on
   Windows). Override with `POCKETHARNESS_HOME`. A legacy `~/.bionic-remote`
   directory is migrated automatically on first start.
-- Default port `8787` (`--port 8787`), bind address `0.0.0.0` (`--host`).
+- Default port `8787` (`--port 8787`). By default the gateway binds
+  `127.0.0.1` plus a separate listener on the Tailscale address and on the
+  Wi-Fi/LAN address (switched in the Connections window, see above);
+  `--host <addr>` (or `BRIDGE_HOST`) gives the old fixed single bind and turns
+  the Connections switches off.
 
 Options:
 
 ```
 --port <n>             Port to listen on (default 8787, env BRIDGE_PORT)
---host <addr>          Address to bind (default 0.0.0.0, env BRIDGE_HOST)
+--host <addr>          Fixed single bind (default: 127.0.0.1 + managed Tailscale and Wi-Fi listeners), env BRIDGE_HOST
 --harness <id>         Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
 --list-harnesses       Print the available harness adapters and exit
 --set-password [pw]    Set the remote-control password (asked on stdin when omitted)
@@ -335,7 +384,8 @@ revoked" screen with Retry / Change connection.
 
 1. Install Tailscale on the PC and on the phone and sign in to the same account.
 2. Restart the gateway — its output shows the `Tailscale: http://100.x.y.z:8787`
-   line.
+   line (the Connections window also shows it live, with a switch to turn the
+   tailnet listener off).
 3. In the app use that address.
 
 Tailscale is free for personal use and everything stays in your tailnet. (LM
@@ -416,6 +466,8 @@ other `/api/*` route; `403 insufficient_scope` without `view`.
 | `POST /api/auth/revoke-self` | Revoke this device ("Disconnect & revoke access" on the phone); its key stops working at once |
 | `GET /admin` (and `/`) | Local admin page (loopback only) |
 | `GET /api/admin/overview` | Password state, pending requests, devices |
+| `GET /api/admin/net` · `POST /api/admin/net` `{variant, enabled}` | Live Tailscale / Wi-Fi listeners: addresses, conditions checklist (`wifi`, `tailscale`), on/off switch (saved to `config.json`; admin API) |
+| `POST /api/admin/net/firewall` | Ask Windows to add the inbound firewall rule for the gateway port (UAC prompt on the PC) |
 | `POST /api/admin/password` `{password}` · `/password/clear` | Set / clear the remote-control password |
 | `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Approve / deny a request |
 | `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Revoke a device / change its scopes |
@@ -529,10 +581,25 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   reconnect snapshot or the Refresh button.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
-  itself. Its **Stop** asks `Revoke access?` (✓ confirm / ✕ cancel) and, when
-  confirmed, revokes *all* devices active in that window (remembered ones
-  included), so the phone has to request access again. The Stop square in
-  the app's composer is different: it interrupts the agent's current turn.
+  itself. Its **Stop** disconnects the active remote devices immediately: the
+  phone loses access at once. A remembered device is only put on hold — the
+  phone cannot sign in until the PC answers `Revoke access?`: **✓** removes it
+  from the remembered devices for good, **✕** keeps it remembered and releases
+  the hold; an unanswered question times out after 60 seconds and keeps the
+  device remembered too. Session devices (not remembered) are revoked at once
+  with no question. After Stop the app sends no requests to the PC and waits
+  for **Reconnect** (or for the *Auto-reconnect after Stop on the PC* setting);
+  a cold start then shows the connect screen with a notice instead of signing
+  in silently. The Stop square in the app's composer is different: it
+  interrupts the agent's current turn.
+- **Network listeners:** without `--host` the gateway binds `127.0.0.1`, the
+  Tailscale address and the Wi-Fi/LAN address as separate sockets, switched in
+  the Connections window (`http://127.0.0.1:8787/connections`, local PC only).
+  A variant is shown as unavailable with its conditions when the adapter has no
+  IPv4 address (Tailscale disconnected / no Wi-Fi), the network profile is
+  Public, Windows Firewall blocks the port (netsh rules are parsed without
+  administrator rights; a localized netsh output may hide the rule check) or
+  the listener could not start (port is taken). Only IPv4 addresses are used.
 - **OpenAI-compatible adapter:** plain chat — chats live in the gateway's JSON
   file, not in the server; no approvals, tools or projects. `reasoning` and the
   reasoning-effort parameter are not sent.
@@ -563,10 +630,14 @@ bridge/
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
   uploads.mjs             user storage: phone uploads (~/.pocketharness/uploads, kept 7 days, listed/removed over the API)
   hostfiles.mjs           host storage: folder listing + file reading inside the allowed PC roots (hostFiles scope)
-  indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop)
+  indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop, Revoke access? prompt)
+  kick.mjs                Stop / Revoke access flow: immediate disconnect, temporary hold of remembered devices
+  net.mjs                 PC listeners: interface detection, Windows firewall probe (netsh/PowerShell), status conditions, listener manager
+  connections.html        Connections window: Tailscale / Wi-Fi switches, live IP:port, numbered conditions (✓/✗)
+  connections.cmd         Windows launcher: opens the Connections window as a small Edge app window
   admin.html              local admin page http://127.0.0.1:8787/admin
   start-bridge.cmd        Windows launcher
-  test/                   node --test suites + mock OpenAI / CLI harnesses
+  test/                   node --test suites + mock OpenAI / CLI harnesses (net.test.mjs: listeners, netsh rules, conditions)
 scripts/
   start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
 lib/
@@ -578,14 +649,19 @@ lib/
   saved_hosts.dart        quick-connect hosts (SharedPreferences)
   control_text.dart       reasoning/model labels and error texts
   slash_commands.dart     "/" command parsing, filtering and send planning
+  platform_native.dart    Android platform channel: speech diagnosis (mic permission, AppOps, recognizer), settings shortcuts
   updater.dart            GitHub Releases check, version compare, APK download/cache, installer channel
   widgets/attachments_sheet.dart  Attach files sheet: user storage (upload/list/delete) + host storage (folder browser)
   widgets/limits_sheet.dart       Billing-style sheet: plan and weekly / 5-hour usage limits
   theme.dart              palette
   screens/                connect / access_pending / home (sidebar) / session (transcript + composer)
-  widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets
-test/                     Flutter widget tests (auth flow, update service, features, slash commands, storage, limits)
-android/, pubspec.yaml    Flutter Android project
+  widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets,
+                          voice problem dialog (fix for error_permission), brand_logo.dart (emblem + wide lockup)
+test/                     Flutter widget tests (auth flow, update service, features, slash commands, storage, limits,
+                          Stop auto-reconnect, branding)
+assets/branding/          logo.png (app emblem), logo_wide.png (README banner), logo_wide_blend.png (in-app wide lockup),
+                          logo.svg (monochrome vector trace of the emblem)
+android/, pubspec.yaml    Flutter Android project (adaptive launcher icon: mipmap-anydpi-v26/ic_launcher.xml)
 ```
 
 ## Writing an adapter
