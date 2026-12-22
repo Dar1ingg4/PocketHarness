@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auto_compact.dart';
 import '../control_text.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -166,6 +167,8 @@ class ComposerBar extends StatelessWidget {
     this.voiceListening = false,
     this.shellMode,
     this.onShellTap,
+    this.autoCompact,
+    this.onAutoCompactTap,
   });
 
   final TextEditingController controller;
@@ -195,6 +198,11 @@ class ComposerBar extends StatelessWidget {
   /// Null hides the Shell mode button (harness/gateway has no such feature).
   final String? shellMode;
   final VoidCallback? onShellTap;
+
+  /// Auto-compact setting of this session. Null hides the Auto-compact button
+  /// (harness without slash commands, or a view-only device).
+  final AutoCompactConfig? autoCompact;
+  final VoidCallback? onAutoCompactTap;
 
   @override
   Widget build(BuildContext context) {
@@ -274,6 +282,11 @@ class ComposerBar extends StatelessWidget {
                         : _ModelChip(model: modelLabel, reasoning: reasoningLabel, onTap: enabled ? onModelTap : null),
                   ),
                 ),
+                if (autoCompact != null)
+                  _AutoCompactButton(
+                    config: autoCompact!,
+                    onTap: enabled ? onAutoCompactTap : null,
+                  ),
                 if (shellMode != null)
                   _ShellModeButton(mode: shellMode!, onTap: enabled ? onShellTap : null),
                 if (onVoiceTap != null)
@@ -394,6 +407,29 @@ class _UploadingChip extends StatelessWidget {
           Text('Uploading…', style: TextStyle(fontSize: 12.5, color: BColor.dim)),
         ],
       ),
+    );
+  }
+}
+
+/// Auto-compact button (left of the Shell mode button): accent when the
+/// session compacts itself, dim when off.
+class _AutoCompactButton extends StatelessWidget {
+  const _AutoCompactButton({required this.config, this.onTap});
+
+  final AutoCompactConfig config;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = config.enabled;
+    return _ComposerIconButton(
+      key: const ValueKey('composer-auto-compact'),
+      tooltip: enabled
+          ? 'Auto-compact: on at ${formatTokens(config.threshold)} tokens'
+          : 'Auto-compact: off',
+      icon: Icons.compress_rounded,
+      color: enabled ? BColor.accent : BColor.dim,
+      onTap: onTap,
     );
   }
 }

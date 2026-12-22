@@ -7,6 +7,11 @@
     <!-- Pairing QR scan (Mobile Scanner / ML Kit) -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- Agent alerts (Android 13+ runtime permission): finished / approval needed -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Foreground service that keeps the SSE connection alive in the background -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <application
         android:label="PocketHarness"
         android:name="${applicationName}"
@@ -34,6 +39,19 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Keeps the live connection to the paired PC while the app is in the background. -->
+        <service
+            android:name=".PhConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="remote-control-connection"/>
+        </service>
+        <!-- Handles Approve / Deny / Stop buttons on agent notifications. -->
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false"/>
         <!-- Exposes the downloaded update APK to Android's package installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"

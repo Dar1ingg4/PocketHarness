@@ -8,6 +8,7 @@ import '../app_settings.dart';
 import '../control_text.dart';
 import '../events.dart';
 import '../models.dart';
+import '../notification_center.dart';
 import '../reconnect_flow.dart';
 import '../theme.dart';
 import '../update_center.dart';
@@ -60,6 +61,11 @@ class _HomeScreenState extends State<HomeScreen> {
   String _dismissedUpdateVersion = '';
   String _appVersion = '';
 
+  // Local notifications (agent finished / approval needed) live for the whole
+  // signed-in session: Home owns the center, SessionScreen shares its client.
+  NotificationCenter? _notifCenter;
+  StreamSubscription<SessionRef>? _notifOpenSub;
+
   // "Disconnected on the PC" after Stop in the overlay: no traffic to the PC
   // until the user taps Reconnect (unless auto-reconnect is enabled in settings).
   bool _revoked = false;
@@ -79,6 +85,53 @@ class _HomeScreenState extends State<HomeScreen> {
     _onEventsState();
     _updates.addListener(_onUpdateState);
     _initUpdates();
+    _startNotifications();
+  }
+
+  void _startNotifications() {
+    final host = widget.hostname?.trim();
+    final center = NotificationCenter(
+      client: widget.client,
+      prefs: widget.prefs,
+      hostname: (host != null && host.isNotEmpty)
+          ? host
+          : (Uri.tryParse(widget.client.baseUrl)?.host ?? 'PC'),
+    );
+    _notifCenter = center;
+    _notifOpenSub = center.openRequests.listen(_openSessionFromNotification);
+    unawaited(center.start());
+  }
+
+  /// A notification tap / "Open" action: find the session in the loaded lists
+  /// (refreshing them once if needed) and open its screen.
+  Future<void> _openSessionFromNotification(SessionRef ref) async {
+    if (!mounted || _revoked) return;
+    ProjectInfo? findProject() {
+      for (final p in _projects) {
+        if (p.id == ref.projectId) return p;
+      }
+      return null;
+    }
+
+    SessionMeta? findSession() {
+      final payload = _payloads[ref.projectId];
+      if (payload == null) return null;
+      for (final s in payload.sessions) {
+        if (s.id == ref.sessionId) return s;
+      }
+      return null;
+    }
+
+    var project = findProject();
+    var session = findSession();
+    if (project == null || session == null) {
+      await _load(silent: true);
+      if (!mounted) return;
+      project = findProject();
+      session = findSession();
+    }
+    if (project == null || session == null) return;
+    await _openSession(project.id, project.name, session);
   }
 
   void _onUpdateState() {
@@ -229,6 +282,10 @@ class _HomeScreenState extends State<HomeScreen> {
       s.cancel();
     }
     _eventSubs.clear();
+    _notifOpenSub?.cancel();
+    _notifOpenSub = null;
+    _notifCenter?.dispose();
+    _notifCenter = null;
     super.dispose();
   }
 

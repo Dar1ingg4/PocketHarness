@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.0.0
+ * PocketHarness gateway v2.1.0
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -66,7 +66,7 @@ import { createAuditLog, formatAuditEvent } from './audit.mjs';
 import { createDiscoveryResponder, buildDiscoveryAnswer } from './discovery.mjs';
 import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',

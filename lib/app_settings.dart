@@ -17,6 +17,64 @@ class AppSettings {
 
   static Future<void> setAutoReconnectAfterStop(SharedPreferences prefs, bool value) =>
       prefs.setBool(kAutoReconnectAfterStopKey, value);
+
+  // ---- Notifications (agent alerts) ---------------------------------------
+
+  static const kNotificationsEnabledKey = 'notifications_enabled_v1';
+  static const kNotifyWorkingKey = 'notify_working_v1';
+  static const kNotifyApprovalKey = 'notify_approval_v1';
+  static const kNotifyFinishedKey = 'notify_finished_v1';
+  static const kNotifyOnlyBackgroundKey = 'notify_only_background_v1';
+  static const kBackgroundConnectionKey = 'background_connection_v1';
+  static const kNotificationsAskedKey = 'notifications_permission_asked_v1';
+
+  /// Master switch for agent notifications. On by default; Android still asks
+  /// for the POST_NOTIFICATIONS permission once after the first sign-in.
+  static bool notificationsEnabled(SharedPreferences prefs) =>
+      prefs.getBool(kNotificationsEnabledKey) ?? true;
+
+  static Future<void> setNotificationsEnabled(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kNotificationsEnabledKey, value);
+
+  /// "Agent is working" alert (with a Stop button).
+  static bool notifyWorking(SharedPreferences prefs) => prefs.getBool(kNotifyWorkingKey) ?? true;
+
+  static Future<void> setNotifyWorking(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kNotifyWorkingKey, value);
+
+  /// "Approval needed" alert (with the approval choices as buttons).
+  static bool notifyApproval(SharedPreferences prefs) => prefs.getBool(kNotifyApprovalKey) ?? true;
+
+  static Future<void> setNotifyApproval(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kNotifyApprovalKey, value);
+
+  /// "Agent finished / stopped / error" alert.
+  static bool notifyFinished(SharedPreferences prefs) => prefs.getBool(kNotifyFinishedKey) ?? true;
+
+  static Future<void> setNotifyFinished(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kNotifyFinishedKey, value);
+
+  /// Alert only while the app is not on screen (default).
+  static bool notifyOnlyInBackground(SharedPreferences prefs) =>
+      prefs.getBool(kNotifyOnlyBackgroundKey) ?? true;
+
+  static Future<void> setNotifyOnlyInBackground(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kNotifyOnlyBackgroundKey, value);
+
+  /// Foreground service with the ongoing "Connected to PC" notification that
+  /// keeps the SSE stream alive while the app is in the background.
+  static bool backgroundConnection(SharedPreferences prefs) =>
+      prefs.getBool(kBackgroundConnectionKey) ?? true;
+
+  static Future<void> setBackgroundConnection(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kBackgroundConnectionKey, value);
+
+  /// Whether the one-time POST_NOTIFICATIONS prompt has already been shown.
+  static bool notificationsAsked(SharedPreferences prefs) =>
+      prefs.getBool(kNotificationsAskedKey) ?? false;
+
+  static Future<void> setNotificationsAsked(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kNotificationsAskedKey, value);
 }
 
 /// Remembers that the PC stopped remote control for a host (■ Stop in the

@@ -98,6 +98,11 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - **Shell mode** button (shield / robot / warning icon, colour shows the
   policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
   Bionic's Command approval settings (requires the `admin` permission).
+- **Auto-compact** button (left of Shell mode, compress icon, accent when on):
+  opens a sheet with a per-session switch and a context threshold in tokens
+  (default 100000). While it is on and the session is idle with context at or
+  above the threshold, the gateway runs `/compact` through the harness's own
+  command menu (needs the `send` scope and `slashCommands`; Bionic).
 - **Voice dictation** (microphone): dictates into the composer using the
   phone's speech recognizer; works with existing text and appends to it. When
   the recognizer refuses with `error_permission`, the app finds out why — its
@@ -161,6 +166,21 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   released and the phone can sign in silently again); an unanswered question
   times out after 60 seconds and also keeps it remembered. A session device
   (not remembered) is revoked right away and no question is shown.
+
+**Agent notifications (Android)**
+
+- While connected, the app watches the gateway's SSE stream and posts local
+  alerts: **Agent is working** (with a **Stop** button that interrupts the
+  turn), **Approval needed** (the approval choices become notification
+  buttons), **Agent finished / stopped / error**, and **Disconnected** when
+  remote control is stopped or revoked on the PC. Tapping an alert opens that
+  chat.
+- **Settings → Agent notifications** (left menu): master switch, per-event
+  switches, **Only when the app is in the background** (on by default),
+  **Keep the connection alive in the background** (a low-importance ongoing
+  *Connected to <PC>* foreground notification, on by default), the system
+  permission status with **Allow**, and **Test**. Android 13+ asks for the
+  notification permission once.
 
 **Security (2.0)**
 
@@ -709,6 +729,17 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   `projects/<id>/.internal/ng-sessions*`) and debounces the events; on a slow
   network drive the watcher may lag, and a missed event is repaired by the
   reconnect snapshot or the Refresh button.
+- **Notifications** are Android-only and driven by the SSE stream (gateway
+  1.9.0+). Approval buttons come from the Bionic adapter; other adapters
+  report working/finished from their session list. Alerts arrive while the app
+  is running or kept in the background by the foreground service; swiping the
+  app away from Recents stops the service and closes the connection until the
+  app is opened again. Android 13+ needs the notification permission — without
+  it everything else works, just without alerts.
+- **Auto-compact** needs a harness with the `slashCommands` capability
+  (Bionic) and a device with the `send` scope; the button is hidden otherwise.
+  It fires only while the session is idle and the reported context is at or
+  above the threshold, once per crossing, and waits 60 seconds after an error.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
   itself. Its **Stop** disconnects the active remote devices immediately: the
@@ -802,6 +833,9 @@ lib/
   main.dart               startup, silent login of a remembered device, saved connection
   api.dart, models.dart   HTTP client, data models, scopes, harness capabilities
   events.dart             SSE client: events, focus, reconnect with backoff, polling fallback state
+  notification_center.dart  agent notifications from SSE: working / approval / finished / disconnected, foreground service, auto-compact trigger
+  notifications.dart      Android notification channel bridge (alerts, action buttons, foreground service)
+  auto_compact.dart       per-session auto-compact config and store (SharedPreferences)
   transcript.dart         transcript items: user/text blocks, collapsible work groups (counts, durations)
   device_identity.dart    persistent clientId + per-host device keys (passwordless login)
   saved_hosts.dart        quick-connect hosts (SharedPreferences)
@@ -813,13 +847,15 @@ lib/
   platform_native.dart    Android platform channel: speech diagnosis (mic permission, AppOps, recognizer), settings shortcuts
   updater.dart            GitHub Releases check, version compare, APK download/cache, installer channel
   widgets/attachments_sheet.dart  Attach files sheet: user storage (upload/list/delete) + host storage (folder browser)
+  widgets/auto_compact_sheet.dart  Auto-compact sheet: per-session switch + context threshold
   widgets/limits_sheet.dart       Billing-style sheet: plan and weekly / 5-hour usage limits
   theme.dart              palette
   screens/                connect / qr_scan (camera QR scanner) / access_pending / home (sidebar) / session (transcript + composer)
   widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets,
                           voice problem dialog (fix for error_permission), brand_logo.dart (emblem + wide lockup)
 test/                     Flutter widget tests (auth flow, QR/discovery, drafts, session UX, update service, features,
-                          slash commands, storage, limits, Stop auto-reconnect, branding)
+                          slash commands, storage, limits, Stop auto-reconnect, notifications,
+                          auto-compact, keyboard focus, branding)
 docs/GUIDE.md, GUIDE.ru.md  short "connect any harness in 3 steps" guide (EN / RU)
 CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  release notes, contributor guide, security policy, CI + release workflow
 assets/branding/          logo.png (app emblem), logo_wide.png (README banner), logo_wide_blend.png (in-app wide lockup),

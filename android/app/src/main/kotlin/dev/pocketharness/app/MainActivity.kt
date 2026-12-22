@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Process
 import android.provider.Settings
@@ -26,16 +27,33 @@ import java.io.File
  *  - "platform": voice-dictation diagnostics (microphone permission + app-op,
  *    which speech recognition service is active and whether it holds its own
  *    microphone permission), requesting the microphone and opening the
- *    matching settings pages.
+ *    matching settings pages;
+ *  - "notifications": local alerts (agent finished / approval needed),
+ *    the foreground service that keeps the connection alive in background,
+ *    and the pending notification actions (taps / buttons).
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "dev.pocketharness.app/installer"
     private val platformChannelName = "dev.pocketharness.app/platform"
+    private val notificationsChannelName = "dev.pocketharness.app/notifications"
     private val recordAudioRequestCode = 28522
+    private val notificationPermissionRequestCode = 28523
     private var pendingRecordAudioResult: MethodChannel.Result? = null
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var notificationsChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        appContext = applicationContext
+        PhNotificationBridge.ensureChannels(applicationContext)
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // A tap on a notification that cold-started the app: keep it until Dart
+        // asks for pending actions.
+        PhNotificationBridge.queueFromIntent(intent)
+        setupNotificationsChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "downloadsDir" -> {
@@ -97,12 +115,131 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        PhNotificationBridge.queueFromIntent(intent)
+    }
+
+    override fun onDestroy() {
+        if (notificationsChannel != null && PhNotificationBridge.methodChannel === notificationsChannel) {
+            PhNotificationBridge.methodChannel = null
+        }
+        notificationsChannel = null
+        PhNotificationBridge.dartListening = false
+        // The Flutter engine dies with the activity, so the SSE stream is gone:
+        // never leave a stale "Connected" foreground notification behind.
+        PhConnectionService.stop(this)
+        super.onDestroy()
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == recordAudioRequestCode) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             pendingRecordAudioResult?.success(granted)
             pendingRecordAudioResult = null
+        } else if (requestCode == notificationPermissionRequestCode) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingNotificationPermissionResult?.success(granted)
+            pendingNotificationPermissionResult = null
+        }
+    }
+
+    // ---- Notifications channel ------------------------------------------------
+
+    @Suppress("UNCHECKED_CAST")
+    private fun setupNotificationsChannel(flutterEngine: FlutterEngine) {
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notificationsChannelName)
+        notificationsChannel = channel
+        PhNotificationBridge.methodChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "permission" -> result.success(PhNotificationBridge.hasPermission(this))
+                "requestPermission" -> requestNotificationPermission(result)
+                "openSettings" -> result.success(openNotificationSettings())
+                "setActionHandler" -> {
+                    PhNotificationBridge.dartListening = true
+                    result.success(true)
+                }
+                "consumePending" -> result.success(PhNotificationBridge.consumePending())
+                "show" -> {
+                    val id = call.argument<Int>("id")
+                    if (id == null) {
+                        result.error("bad_args", "id is required", null)
+                        return@setMethodCallHandler
+                    }
+                    val title = call.argument<String>("title") ?: ""
+                    val body = call.argument<String>("body") ?: ""
+                    val bigText = call.argument<String>("bigText")
+                    val actions = call.argument<List<Map<String, Any?>>>("actions") ?: emptyList()
+                    val payload = PhNotificationBridge.toStringMap(call.argument<Map<String, Any?>>("payload"))
+                    val ongoing = call.argument<Boolean>("ongoing") ?: false
+                    val autoCancel = call.argument<Boolean>("autoCancel") ?: true
+                    val silent = call.argument<Boolean>("silentUpdate") ?: false
+                    result.success(
+                        PhNotificationBridge.showAlert(
+                            this, id, title, body, bigText, actions, payload, ongoing, autoCancel, silent
+                        )
+                    )
+                }
+                "cancel" -> {
+                    val id = call.argument<Int>("id")
+                    if (id != null) PhNotificationBridge.cancelAlert(this, id)
+                    result.success(true)
+                }
+                "cancelAllAlerts" -> {
+                    PhNotificationBridge.cancelAllAlerts(this)
+                    result.success(true)
+                }
+                "startService" -> {
+                    val title = call.argument<String>("title") ?: "PocketHarness"
+                    val body = call.argument<String>("body") ?: ""
+                    result.success(PhConnectionService.start(this, title, body))
+                }
+                "updateService" -> {
+                    val title = call.argument<String>("title") ?: "PocketHarness"
+                    val body = call.argument<String>("body") ?: ""
+                    PhConnectionService.update(this, title, body)
+                    result.success(PhConnectionService.running)
+                }
+                "stopService" -> {
+                    PhConnectionService.stop(this)
+                    result.success(true)
+                }
+                "serviceRunning" -> result.success(PhConnectionService.running)
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || PhNotificationBridge.hasPermission(this)) {
+            result.success(true)
+            return
+        }
+        if (pendingNotificationPermissionResult != null) {
+            pendingNotificationPermissionResult?.success(false)
+            pendingNotificationPermissionResult = null
+        }
+        pendingNotificationPermissionResult = result
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            notificationPermissionRequestCode
+        )
+    }
+
+    private fun openNotificationSettings(): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            openAppDetails(null)
         }
     }
 
@@ -235,5 +372,11 @@ class MainActivity : FlutterActivity() {
                 false
             }
         }
+    }
+
+    companion object {
+        /** Application context for launching the activity from a notification action. */
+        @Volatile
+        var appContext: Context? = null
     }
 }

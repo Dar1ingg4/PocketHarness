@@ -4,8 +4,48 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
-## Unreleased
+## 2.1.0
 
+### Notifications (Android)
+
+- **Agent notifications** driven by the gateway's SSE stream: **Agent is
+  working** (ongoing alert with a **Stop** button that interrupts the current
+  turn), **Approval needed** (the approval choices become notification buttons
+  — Approve / Deny / free-form choices reported by the harness), **Agent
+  finished** / **stopped** / **error**, and **Disconnected** when the PC stops
+  or revokes remote control. Tapping an alert opens that chat.
+- **Settings → Agent notifications**: master switch, per-event switches
+  (**Agent is working**, **Approval needed**, **Agent finished**), **Only when
+  the app is in the background** (on by default), **Keep the connection alive
+  in the background** (a low-importance ongoing *Connected to <PC>* foreground
+  notification, on by default), a live status of the system notification
+  permission with an **Allow** button, and **Test** to send a sample alert.
+  Android 13+ asks for `POST_NOTIFICATIONS` once; the app keeps working
+  without it (no alerts until allowed).
+- Foreground service `PhConnectionService` (`specialUse`, subtype
+  `remote-control-connection`) keeps the SSE connection and notifications alive
+  while PocketHarness is in the background. Swiping the app away from Recents
+  stops the service and closes the connection; alerts are cancelled on
+  disconnect/revoke.
+
+### Auto-compact
+
+- **Auto-compact** button in the composer, left of **Shell mode**. It opens a
+  sheet like Shell mode with a per-session switch and a context threshold
+  (tokens, default 100000; range 1000–10000000). While the switch is on, the
+  gateway sends `/compact` through the harness's own slash-command menu as soon
+  as the session is **idle** and its context reaches the threshold. It runs
+  once per crossing (until the context drops below the threshold or the
+  setting changes); after a failed attempt it waits 60 seconds before retrying.
+  Stored per host/project/session; requires the `send` scope and a harness
+  with `slashCommands` (Bionic) — the button is hidden otherwise.
+
+### Fixes
+
+- **Keyboard stays down after closing menus**: closing the swipe / burger
+  menu, or the Shell mode, Auto-compact, Attachments and Model sheets, no
+  longer puts focus back into the composer, so the keyboard only appears when
+  you tap the input field.
 - **Update indicator and automatic startup check**: the app now checks GitHub
   Releases once on every launch (in the background, not skipped because of the
   previous check timestamp). When a newer release exists, **Check for updates**
@@ -14,6 +54,14 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
   new and installed versions are shown in the subtitle). Home also shows the
   **Update available** banner. Manual checks refresh the same shared state; a
   network error keeps an already found update visible.
+
+### Gateway
+
+- Version 2.1.0. Behaviour is unchanged from 2.0.0: `/api/health`, the SSE
+  `hello` event and LAN discovery replies now report `2.1.0`. Restart the
+  gateway with the new `bridge/bridge.mjs` to pick up the version string.
+- Upgrading the app from 2.0.0 to 2.1.0 works as an in-app update. The
+  uninstall-first note applies only to 1.9.0 (and older) → 2.0.0.
 
 ## 2.0.0
 

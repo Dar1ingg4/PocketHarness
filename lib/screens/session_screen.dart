@@ -8,10 +8,12 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../api.dart';
 import '../app_settings.dart';
+import '../auto_compact.dart';
 import '../control_text.dart';
 import '../drafts.dart';
 import '../events.dart';
 import '../models.dart';
+import '../notification_center.dart';
 import '../platform_native.dart';
 import '../reconnect_flow.dart';
 import '../slash_commands.dart';
@@ -19,6 +21,7 @@ import '../theme.dart';
 import '../transcript.dart';
 import '../updater.dart';
 import '../widgets/attachments_sheet.dart';
+import '../widgets/auto_compact_sheet.dart';
 import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
 import '../widgets/limits_sheet.dart';
@@ -129,6 +132,10 @@ class _SessionScreenState extends State<SessionScreen> {
   // Shell-command approval policy change in flight
   bool _shellBusy = false;
 
+  // Per-session auto-compact: the sheet edits it, NotificationCenter sends the
+  // /compact command once the session context reaches the threshold.
+  AutoCompactConfig _autoCompact = AutoCompactConfig.disabled;
+
   // Harness slash commands (Bionic's "/" menu) loaded on the first "/" typed
   List<SlashCommand> _slashCommands = const [];
   bool _slashLoaded = false;
@@ -143,6 +150,7 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void initState() {
     super.initState();
+    _autoCompact = AutoCompactStore.load(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
     _load();
     _bindEvents();
     _pollControl();
@@ -559,7 +567,18 @@ class _SessionScreenState extends State<SessionScreen> {
   // device key (no password). Only on an explicit tap or with the setting on.
   // ---------------------------------------------------------------------------
 
+  /// Drops the composer focus (and closes the keyboard) before a menu, sheet or
+  /// dialog opens. Otherwise the route remembers the composer as the
+  /// "previously focused" child and focuses it again when the overlay closes,
+  /// popping the keyboard up on its own.
+  void _dismissKeyboard() {
+    if (_composerFocus.hasFocus) {
+      _composerFocus.unfocus(disposition: UnfocusDisposition.scope);
+    }
+  }
+
   void _openAppSettings() {
+    _dismissKeyboard();
     showAppSettingsSheet(context, prefs: widget.prefs, onChanged: _onSettingsChanged);
   }
 
@@ -648,6 +667,7 @@ class _SessionScreenState extends State<SessionScreen> {
   bool get _canSend => !_accessLost && widget.client.can('send') && widget.client.harnessCan('send');
   bool get _canModels => !_accessLost && widget.client.can('models') && widget.client.harnessCan('models');
   bool get _canShellMode => !_accessLost && widget.client.harnessCan('shellMode') && _meta?.shellMode != null;
+  bool get _canAutoCompact => _canSend && widget.client.harnessCan('slashCommands');
   bool get _slashEnabled => _canSend && _slashSupported && widget.client.harnessCan('slashCommands');
 
   bool get _activeInHarness =>
@@ -993,6 +1013,7 @@ class _SessionScreenState extends State<SessionScreen> {
 
   Future<void> _queueSendNow(QueueItem item) async {
     if (_working) {
+      _dismissKeyboard();
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -1017,6 +1038,7 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   Future<void> _queueEdit(QueueItem item) async {
+    _dismissKeyboard();
     final ctrl = TextEditingController(text: item.text);
     final res = await showDialog<String>(
       context: context,
@@ -1065,6 +1087,7 @@ class _SessionScreenState extends State<SessionScreen> {
       _toast('Up to $_maxAttachments attachments per message');
       return;
     }
+    _dismissKeyboard();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1207,6 +1230,38 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   // ---------------------------------------------------------------------------
+  // Auto-compact (per session)
+  // ---------------------------------------------------------------------------
+
+  Future<void> _openAutoCompactSheet() async {
+    if (!_canAutoCompact) {
+      _toast('This device is not allowed to send tasks');
+      return;
+    }
+    _dismissKeyboard();
+    final saved = await showModalBottomSheet<AutoCompactConfig>(
+      context: context,
+      backgroundColor: BColor.panel,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (_) => AutoCompactSheet(config: _autoCompact, currentTokens: _meta?.contextTokens),
+    );
+    if (saved == null || !mounted) return;
+    setState(() => _autoCompact = saved);
+    if (saved.enabled) {
+      await AutoCompactStore.save(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId, saved);
+    } else {
+      await AutoCompactStore.clear(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
+    }
+    NotificationCenter.current?.autoCompactChanged(widget.projectId, widget.sessionId);
+    if (!mounted) return;
+    _toast(saved.enabled
+        ? 'Auto-compact: on at ${formatTokens(saved.threshold)} tokens'
+        : 'Auto-compact: off');
+  }
+
+  // ---------------------------------------------------------------------------
   // Shell-command approval policy
   // ---------------------------------------------------------------------------
 
@@ -1217,6 +1272,7 @@ class _SessionScreenState extends State<SessionScreen> {
     }
     if (_shellBusy) return;
     final current = _meta?.shellMode ?? 'autoReview';
+    _dismissKeyboard();
     final chosen = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: BColor.panel,
@@ -1293,6 +1349,7 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   Future<String?> _askFreeForm() async {
+    _dismissKeyboard();
     final ctrl = TextEditingController();
     final res = await showDialog<String>(
       context: context,
@@ -1325,6 +1382,7 @@ class _SessionScreenState extends State<SessionScreen> {
       _toast('This device is not allowed to change the model');
       return;
     }
+    _dismissKeyboard();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1380,15 +1438,29 @@ class _SessionScreenState extends State<SessionScreen> {
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) _scaffoldKey.currentState!.closeDrawer();
   }
 
+  void _onDrawerChanged(bool isOpen) {
+    if (isOpen) return;
+    // Closing the menu: the drawer's FocusScope would hand focus back to the
+    // composer (the "previously focused" child) and pop the keyboard up on its
+    // own. Drop the drawer's focus with the scope disposition so the route
+    // keeps focus itself and nothing is restored to the text field.
+    final f = FocusManager.instance.primaryFocus;
+    if (f != null && f != _composerFocus) {
+      f.unfocus(disposition: UnfocusDisposition.scope);
+    }
+  }
+
   void _goToConnect({String? url}) {
     openConnectScreen(context, widget.prefs, widget.client, url: url);
   }
 
   Future<void> _disconnect() async {
+    _dismissKeyboard();
     await handleDisconnect(context, client: widget.client, prefs: widget.prefs);
   }
 
   void _openConnectionInfo() {
+    _dismissKeyboard();
     showConnectionSheet(
       context,
       client: widget.client,
@@ -1424,13 +1496,20 @@ class _SessionScreenState extends State<SessionScreen> {
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
         onShowSettings: _openAppSettings,
-        onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
-        onShowLimits: () => showLimitsSheet(context, client: widget.client),
+        onCheckUpdates: () {
+          _dismissKeyboard();
+          runUpdateCheck(context, widget.prefs);
+        },
+        onShowLimits: () {
+          _dismissKeyboard();
+          showLimitsSheet(context, client: widget.client);
+        },
         appVersion: _appVersion,
       ),
       // Android gesture navigation owns the innermost ~20dp from the edge, so
       // widen the drag zone past it to keep swipe-to-open working.
       drawerEdgeDragWidth: 64,
+      onDrawerChanged: _onDrawerChanged,
       appBar: AppBar(
         toolbarHeight: 60,
         leadingWidth: 96,
@@ -1558,6 +1637,8 @@ class _SessionScreenState extends State<SessionScreen> {
               onVoiceTap: _toggleVoice,
               voiceBusy: _speechStarting,
               voiceListening: _voiceListening,
+              autoCompact: _canAutoCompact ? _autoCompact : null,
+              onAutoCompactTap: _openAutoCompactSheet,
               shellMode: _canShellMode ? (meta?.shellMode ?? 'autoReview') : null,
               onShellTap: _openShellSheet,
               onChanged: _onComposerChanged,
