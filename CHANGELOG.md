@@ -60,8 +60,13 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 - Version 2.1.0. Behaviour is unchanged from 2.0.0: `/api/health`, the SSE
   `hello` event and LAN discovery replies now report `2.1.0`. Restart the
   gateway with the new `bridge/bridge.mjs` to pick up the version string.
-- Upgrading the app from 2.0.0 to 2.1.0 works as an in-app update. The
-  uninstall-first note applies only to 1.9.0 (and older) → 2.0.0.
+- **Release signing:** official APKs are now signed with the project's
+  release key (stored in GitHub Actions secrets), so every release from 2.1.0
+  on installs over the previous one and the in-app updater works. The 2.0.0
+  assets were built with a temporary CI key, so **coming to 2.1.0 from 1.9.0
+  or 2.0.0 needs a one-time fresh install**: uninstall PocketHarness first,
+  then install 2.1.0 (Android otherwise reports “conflicts with another
+  package”).
 
 ## 2.0.0
 

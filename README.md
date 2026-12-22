@@ -784,12 +784,15 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 - **In-app updates** are Android-only and follow the release GitHub marks as
   *Latest* that carries an `.apk` asset; a release without an APK shows a note
   to download it manually. Pre-releases are not offered.
-- **Coming from 1.9.0 or older to 2.0.0: install the app fresh.** Android
-  rejects installing 2.0.0 over 1.9.0 with the “conflicts with another
-  package” error (the new APK conflicts with the older copy of itself).
-  Uninstall PocketHarness first, then install the 2.0.0 APK. Uninstalling
-  clears local app data — the phone will have to request access on the PC
-  again (remote-control password + approval).
+- **Fresh install once when coming from 1.9.0 or older, or from 2.0.0:**
+  Android rejects installing 2.1.0 over 1.9.0 or 2.0.0 with the “conflicts
+  with another package” error, because those releases were signed with
+  different keys (2.0.0 was built with a temporary CI key). Uninstall
+  PocketHarness first, then install the 2.1.0 APK. Uninstalling clears local
+  app data — the phone will have to request access on the PC again
+  (remote-control password + approval). Starting with 2.1.0 every release is
+  signed with the same project release key, so later in-app updates install
+  in place.
 - One harness per gateway process: restart the gateway with another `--harness`
   to switch (the phone just reconnects to the same address — or run several
   gateways on different ports and save each as a quick-connect host).
@@ -912,6 +915,14 @@ CI runs the gateway tests and `flutter analyze` / `flutter test` on every push
 (`.github/workflows/ci.yml`). Pushing a `v*` tag runs the same checks and
 publishes a GitHub Release with the built APK (`release.yml`); the release
 workflow can also be started by hand from the Actions tab.
+
+**Release signing.** Official APKs are signed with the PocketHarness release
+key: `release.yml` restores it from the repository secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+and `ANDROID_KEY_PASSWORD` into `android/key.properties` (git-ignored).
+A local build uses its own `android/key.properties` pointing at a keystore,
+or falls back to the debug key — fine for testing, but such an APK will not
+install over an official release.
 
 ## License
 
