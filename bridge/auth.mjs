@@ -5,6 +5,13 @@
  *   - device tokens bound to a set of permission scopes
  *   - "remember this device" (persisted) vs. session-only devices (in memory)
  *
+ * The master key (config.json on the PC) is never a login by itself: it is only
+ * the root secret for remembered devices. Each remembered device gets its own
+ * key derived from it: HMAC-SHA256(master, DEVICE_KEY_CONTEXT + deviceId), so
+ * the key is different for every device and nothing secret (not even a hash of
+ * the key) has to be stored in access.json. Rotating the master key therefore
+ * invalidates every remembered device.
+ *
  * State lives in ~/.pocketharness/access.json (devices + password hash).
  * Pending requests and session-only devices live in memory only.
  */
@@ -29,6 +36,16 @@ const BLOCK_MS = 5 * 60 * 1000;
 const MIN_PASSWORD_LEN = 6;
 const MAX_PASSWORD_LEN = 200;
 const LAST_SEEN_SAVE_INTERVAL_MS = 60 * 1000;
+export const DEVICE_KEY_CONTEXT = 'pocketharness-device-key-v1:';
+
+function deviceKeyFor(masterToken, deviceId) {
+  return 'phd_' + crypto.createHmac('sha256', String(masterToken)).update(DEVICE_KEY_CONTEXT + String(deviceId)).digest('hex');
+}
+
+function cleanClientId(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  return /^[a-f0-9]{16,64}$/.test(s) ? s : '';
+}
 
 function sha256Hex(s) {
   return crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -55,7 +72,9 @@ function cleanLabel(v, max, fallback) {
 }
 
 function isDevice(d) {
-  return !!d && typeof d === 'object' && typeof d.id === 'string' && typeof d.tokenHash === 'string' && Array.isArray(d.scopes);
+  if (!d || typeof d !== 'object' || typeof d.id !== 'string' || !Array.isArray(d.scopes)) return false;
+  if (d.keyVersion === 2) return true; // remembered device: key derived from the master key
+  return typeof d.tokenHash === 'string'; // session device or device remembered by an older version
 }
 
 export function createAuth({ file, getMasterToken, log = () => {}, now = () => Date.now() }) {
@@ -199,7 +218,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
 
   // ---- pending requests ---------------------------------------------------
 
-  function createRequest({ deviceName, platform, ip }) {
+  function createRequest({ deviceName, platform, ip, clientId }) {
     const t = now();
     const id = crypto.randomBytes(12).toString('hex');
     const pollToken = crypto.randomBytes(24).toString('hex');
@@ -208,6 +227,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       deviceName: cleanLabel(deviceName, 64, 'Remote device'),
       platform: cleanLabel(platform, 24, 'unknown'),
       ip: cleanLabel(ip, 48, ''),
+      clientId: cleanClientId(clientId),
       pollTokenHash: sha256Hex(pollToken),
       createdAt: t,
       expiresAt: t + REQUEST_TTL_MS,
@@ -266,22 +286,38 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     if (sc.length === 0) return { ok: false, error: 'scopes_required' };
 
     const t = now();
-    const token = `phd_${crypto.randomBytes(30).toString('hex')}`;
+    const remembered = !!remember;
     const device = {
       id: `dev_${crypto.randomBytes(6).toString('hex')}`,
       name: rec.deviceName,
       platform: rec.platform,
       scopes: sc,
-      remembered: !!remember,
+      remembered,
+      clientId: rec.clientId || null,
       createdAt: t,
       lastSeenAt: null,
-      expiresAt: remember ? null : t + SESSION_DEVICE_TTL_MS,
-      tokenHash: sha256Hex(token),
+      expiresAt: remembered ? null : t + SESSION_DEVICE_TTL_MS,
     };
-    if (device.remembered) {
+    let token;
+    let replacedId = null;
+    if (remembered) {
+      const master = getMasterToken();
+      if (!master) return { ok: false, error: 'master_unavailable' };
+      token = deviceKeyFor(master, device.id);
+      device.keyVersion = 2;
+      // One remembered record per phone: replacing a stale record also replaces its key.
+      if (device.clientId) {
+        const old = data.devices.find((d) => d.clientId === device.clientId);
+        if (old) {
+          replacedId = old.id;
+          data.devices = data.devices.filter((d) => d !== old);
+        }
+      }
       data.devices.push(device);
       persist();
     } else {
+      token = `phd_${crypto.randomBytes(30).toString('hex')}`;
+      device.tokenHash = sha256Hex(token);
       sessionDevices.push(device);
     }
     rec.status = 'approved';
@@ -289,8 +325,15 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     rec.scopes = sc;
     rec.deviceId = device.id;
     rec.remembered = device.remembered;
-    emit(`[auth] approved "${device.name}" — scopes: ${sc.join(', ')}; ${device.remembered ? 'remembered' : 'session only'}`);
-    return { ok: true, deviceId: device.id, scopes: sc, remembered: device.remembered, deviceName: device.name };
+    emit(`[auth] approved "${device.name}" — scopes: ${sc.join(', ')}; ${device.remembered ? 'remembered (own key derived from the master key)' : 'session only'}`);
+    return {
+      ok: true,
+      deviceId: device.id,
+      scopes: sc,
+      remembered: device.remembered,
+      deviceName: device.name,
+      ...(replacedId ? { replacedId } : {}),
+    };
   }
 
   function denyRequest(id) {
@@ -306,37 +349,105 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
 
   // ---- device tokens ------------------------------------------------------
 
+  // Bearer authentication for API requests: device tokens only. The master key
+  // itself is NOT accepted here — it never leaves the PC and only derives the
+  // keys of remembered devices.
   function authenticate(tokenStr) {
     if (typeof tokenStr !== 'string' || !tokenStr) return null;
-    const master = getMasterToken();
-    if (master && tokenEquals(tokenStr, master)) {
-      return { kind: 'master', isMaster: true, id: null, name: 'PC admin', platform: 'desktop', scopes: [...ALL_SCOPES], remembered: true, expiresAt: null };
-    }
     ensureLoaded();
     sweep();
-    const h = sha256Hex(tokenStr);
+    const master = getMasterToken();
     const t = now();
     const all = [...data.devices, ...sessionDevices];
+    let found = null;
     for (const d of all) {
-      if (!hexEquals(d.tokenHash, h)) continue;
-      if (d.expiresAt && t > d.expiresAt) return null;
-      d.lastSeenAt = t;
-      if (d.remembered && t - lastSeenSavedAt > LAST_SEEN_SAVE_INTERVAL_MS) {
-        lastSeenSavedAt = t;
-        try { persist(); } catch (e) { emit(`[auth] could not save lastSeen: ${e.message}`); }
+      if (d.keyVersion === 2) {
+        if (master && tokenEquals(tokenStr, deviceKeyFor(master, d.id))) { found = d; break; }
+      } else if (typeof d.tokenHash === 'string' && hexEquals(d.tokenHash, sha256Hex(tokenStr))) {
+        found = d;
+        break;
       }
-      return {
-        kind: 'device',
-        isMaster: false,
-        id: d.id,
-        name: d.name,
-        platform: d.platform,
-        scopes: [...d.scopes],
-        remembered: !!d.remembered,
-        expiresAt: d.expiresAt || null,
-      };
     }
-    return null;
+    if (!found) return null;
+    if (found.expiresAt && t > found.expiresAt) return null;
+    found.lastSeenAt = t;
+    if (found.remembered && t - lastSeenSavedAt > LAST_SEEN_SAVE_INTERVAL_MS) {
+      lastSeenSavedAt = t;
+      try { persist(); } catch (e) { emit(`[auth] could not save lastSeen: ${e.message}`); }
+    }
+    return {
+      kind: 'device',
+      isMaster: false,
+      id: found.id,
+      name: found.name,
+      platform: found.platform,
+      scopes: [...found.scopes],
+      remembered: !!found.remembered,
+      expiresAt: found.expiresAt || null,
+    };
+  }
+
+  // Silent sign-in tried by the app before it asks for the password:
+  // the phone presents its client id and the device key it was given when the
+  // PC remembered it. A remembered device (or a live session device) is let in
+  // without a password; anything else gets status "password_required".
+  // The answer never reveals whether a device exists.
+  function login({ clientId, token } = {}) {
+    ensureLoaded();
+    sweep();
+    const cid = cleanClientId(clientId);
+    if (typeof token !== 'string' || !token) return { ok: true, status: 'password_required' };
+    const t = now();
+    const master = getMasterToken();
+    let match = null;
+    let legacy = false;
+    for (const d of data.devices) {
+      if (d.keyVersion === 2) {
+        if (master && tokenEquals(token, deviceKeyFor(master, d.id))) { match = d; break; }
+      } else if (typeof d.tokenHash === 'string' && hexEquals(d.tokenHash, sha256Hex(token))) {
+        match = d;
+        legacy = true;
+        break;
+      }
+    }
+    if (!match) {
+      for (const d of sessionDevices) {
+        if (typeof d.tokenHash === 'string' && hexEquals(d.tokenHash, sha256Hex(token))) { match = d; break; }
+      }
+    }
+    if (!match) return { ok: true, status: 'password_required' };
+    if (match.expiresAt && t > match.expiresAt) return { ok: true, status: 'password_required' };
+    // A device bound to a phone's client id is only let in for that phone.
+    if (match.clientId && match.clientId !== cid) return { ok: true, status: 'password_required' };
+    let outToken = token;
+    let changed = false;
+    if (!match.clientId && cid) {
+      match.clientId = cid;
+      changed = true;
+    }
+    if (match.remembered && legacy && master) {
+      // Device remembered by an older version (random token): switch it to a
+      // key derived from the master key and hand the new key to the phone.
+      match.keyVersion = 2;
+      delete match.tokenHash;
+      outToken = deviceKeyFor(master, match.id);
+      changed = true;
+      emit(`[auth] device ${match.id} ("${match.name}") switched to a key derived from the master key`);
+    }
+    match.lastSeenAt = t;
+    if (match.remembered && (changed || t - lastSeenSavedAt > LAST_SEEN_SAVE_INTERVAL_MS)) {
+      lastSeenSavedAt = t;
+      try { persist(); } catch (e) { emit(`[auth] could not save: ${e.message}`); }
+    }
+    return {
+      ok: true,
+      status: 'approved',
+      token: outToken,
+      scopes: [...match.scopes],
+      deviceId: match.id,
+      deviceName: match.name,
+      remembered: !!match.remembered,
+    };
   }
 
   function publicDevice(d) {
@@ -427,6 +538,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     approveRequest,
     denyRequest,
     authenticate,
+    login,
     listDevices,
     revokeDevice,
     setDeviceScopes,

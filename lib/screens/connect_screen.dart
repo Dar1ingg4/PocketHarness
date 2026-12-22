@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../device_identity.dart';
+import '../models.dart';
 import '../saved_hosts.dart';
 import '../theme.dart';
 import 'access_pending_screen.dart';
@@ -15,14 +17,16 @@ class ConnectScreen extends StatefulWidget {
     super.key,
     required this.prefs,
     this.initialUrl,
-    this.initialToken,
     this.initialError,
+    this.initialNeedPassword = false,
   });
 
   final SharedPreferences prefs;
   final String? initialUrl;
-  final String? initialToken;
   final String? initialError;
+
+  /// True when the PC said this device is not remembered (password required).
+  final bool initialNeedPassword;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
@@ -31,12 +35,13 @@ class ConnectScreen extends StatefulWidget {
 class _ConnectScreenState extends State<ConnectScreen> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   late final TextEditingController _urlCtrl;
-  late final TextEditingController _tokenCtrl;
   late final TextEditingController _passwordCtrl;
   late final TextEditingController _nameCtrl;
   final _passwordFocus = FocusNode();
-  final _tokenFocus = FocusNode();
-  int _mode = 0; // 0 = request access with the password, 1 = master token
+
+  /// True once the PC answered that it does not remember this device: the
+  /// remote-control password field is shown and "Request access" is offered.
+  bool _needsPassword = false;
   bool _obscure = true;
   bool _busy = false;
   String? _error;
@@ -46,10 +51,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
   void initState() {
     super.initState();
     _urlCtrl = TextEditingController(text: prettyBridgeAddress(widget.initialUrl ?? ''));
-    _tokenCtrl = TextEditingController(text: widget.initialToken ?? '');
     _passwordCtrl = TextEditingController();
     _nameCtrl = TextEditingController(text: widget.prefs.getString('device_name') ?? '');
-    _mode = (widget.initialToken ?? '').isNotEmpty ? 1 : 0;
+    _needsPassword = widget.initialNeedPassword;
     _error = widget.initialError;
     _hosts = HostStore.load(widget.prefs);
     if (_nameCtrl.text.isEmpty) _fillDeviceName();
@@ -58,11 +62,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
   @override
   void dispose() {
     _urlCtrl.dispose();
-    _tokenCtrl.dispose();
     _passwordCtrl.dispose();
     _nameCtrl.dispose();
     _passwordFocus.dispose();
-    _tokenFocus.dispose();
     super.dispose();
   }
 
@@ -96,6 +98,82 @@ class _ConnectScreenState extends State<ConnectScreen> {
     return url;
   }
 
+  /// First step of every connection: ask the PC whether it remembers this
+  /// device. A remembered device gets in without a password; otherwise the
+  /// password field is shown.
+  Future<void> _connect() async {
+    FocusScope.of(context).unfocus();
+    final url = _validatedBaseUrl();
+    if (url.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final clientId = await DeviceIdentityStore.clientId(widget.prefs);
+      final cred = DeviceIdentityStore.load(widget.prefs, url);
+      final res = await ApiClient.login(baseUrl: url, clientId: clientId, token: cred?.token);
+      if (!mounted) return;
+      if (res.status == 'approved' && res.token != null) {
+        await _completeLogin(url, res);
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _needsPassword = true;
+      });
+      _passwordFocus.requestFocus();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  /// Saves the connection + the device key for this host and opens Home.
+  Future<void> _completeLogin(String url, AccessPollResult res) async {
+    final token = res.token!;
+    final name = _nameCtrl.text.trim().isEmpty ? 'Android phone' : _nameCtrl.text.trim();
+    final client = ApiClient(baseUrl: url, token: token, scopes: res.scopes, isMaster: false);
+    try {
+      final health = await client.health();
+      try {
+        client.applyAccess(await client.authMe());
+      } catch (_) {}
+      await widget.prefs.setString('device_name', name);
+      await ConnectionStore.save(
+        widget.prefs,
+        SavedConnection(
+          baseUrl: client.baseUrl,
+          token: token,
+          hostname: health.hostname,
+          scopes: res.scopes,
+          deviceName: name,
+          isMaster: false,
+        ),
+      );
+      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+      if (!mounted) {
+        client.close();
+        return;
+      }
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname),
+        ),
+      );
+    } catch (e) {
+      client.close();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.toString();
+      });
+    }
+  }
+
   Future<void> _requestAccess() async {
     FocusScope.of(context).unfocus();
     final url = _validatedBaseUrl();
@@ -111,11 +189,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _error = null;
     });
     try {
+      final clientId = await DeviceIdentityStore.clientId(widget.prefs);
       final req = await ApiClient.requestAccess(
         baseUrl: url,
         password: pw,
         deviceName: name,
         platform: Platform.isAndroid ? 'android' : Platform.operatingSystem,
+        clientId: clientId,
       );
       await widget.prefs.setString('device_name', name);
       if (!mounted) return;
@@ -133,58 +213,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (!mounted) return;
       if (result != null && result.isNotEmpty) setState(() => _error = result);
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.toString();
-      });
-    }
-  }
-
-  Future<void> _connectWithToken() async {
-    FocusScope.of(context).unfocus();
-    final url = _validatedBaseUrl();
-    if (url.isEmpty) return;
-    final token = _tokenCtrl.text.trim();
-    if (token.isEmpty) {
-      setState(() => _error = 'Enter the master token');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    final client = ApiClient(baseUrl: url, token: token);
-    try {
-      final health = await client.health();
-      List<String>? scopes;
-      var isMaster = false;
-      try {
-        final me = await client.authMe();
-        client.applyAccess(me);
-        scopes = me.scopes;
-        isMaster = me.isMaster;
-      } catch (_) {
-        // Older gateway: full access with the master token.
-      }
-      await ConnectionStore.save(
-        widget.prefs,
-        SavedConnection(
-          baseUrl: client.baseUrl,
-          token: token,
-          hostname: health.hostname,
-          scopes: scopes,
-          isMaster: isMaster,
-        ),
-      );
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname),
-        ),
-      );
-    } catch (e) {
-      client.close();
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -217,18 +245,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() => _hosts = list);
   }
 
-  /// Fills the address from a saved host and connects right away when the
-  /// password / token is already typed; otherwise focuses the missing field.
+  /// Fills the address from a saved host and immediately asks the PC whether
+  /// it remembers this device (remembered -> straight in, no password).
   void _useHost(SavedHost h) {
     _urlCtrl.text = h.address;
-    setState(() => _error = null);
-    if (_mode == 0 && _passwordCtrl.text.trim().isNotEmpty) {
-      _requestAccess();
-    } else if (_mode == 1 && _tokenCtrl.text.trim().isNotEmpty) {
-      _connectWithToken();
-    } else {
-      (_mode == 0 ? _passwordFocus : _tokenFocus).requestFocus();
-    }
+    setState(() {
+      _error = null;
+      _needsPassword = false;
+    });
+    _connect();
   }
 
   void _closeDrawer() {
@@ -299,6 +324,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     autocorrect: false,
                     enableSuggestions: false,
                     textInputAction: TextInputAction.next,
+                    onChanged: (_) {
+                      if (_needsPassword || _error != null) {
+                        setState(() {
+                          _needsPassword = false;
+                          _error = null;
+                        });
+                      }
+                    },
                     style: const TextStyle(fontSize: 15),
                     decoration: const InputDecoration(
                       labelText: 'PC address',
@@ -311,16 +344,32 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   const SizedBox(height: 10),
                   _buildQuickConnect(context),
                   const SizedBox(height: 14),
-                  _ModeSwitch(
-                    mode: _mode,
-                    enabled: !_busy,
-                    onChanged: (m) => setState(() {
-                      _mode = m;
-                      _error = null;
-                    }),
-                  ),
-                  const SizedBox(height: 14),
-                  if (_mode == 0) ...[
+                  if (_needsPassword) ...[
+                    Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: BColor.panel,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: BColor.border),
+                      ),
+                      child: const Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: EdgeInsets.only(top: 1),
+                            child: Icon(Icons.lock_outline_rounded, size: 16, color: BColor.amber),
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'The PC does not remember this device yet. Enter the remote-control password set on the PC to send an access request.',
+                              style: TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: _passwordCtrl,
                       focusNode: _passwordFocus,
@@ -340,7 +389,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: _nameCtrl,
                       textInputAction: TextInputAction.done,
@@ -354,21 +403,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         helperStyle: TextStyle(color: BColor.muted, fontSize: 12),
                       ),
                     ),
-                  ] else
-                    TextField(
-                      controller: _tokenCtrl,
-                      focusNode: _tokenFocus,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _busy ? null : _connectWithToken(),
-                      style: const TextStyle(fontSize: 14, fontFamily: 'monospace'),
-                      decoration: const InputDecoration(
-                        labelText: 'Master token',
-                        hintText: 'from the gateway console',
-                        prefixIcon: Icon(Icons.key_outlined),
-                      ),
-                    ),
+                  ],
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 14),
@@ -399,14 +434,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   const SizedBox(height: 18),
                   FilledButton(
-                    onPressed: _busy ? null : (_mode == 0 ? _requestAccess : _connectWithToken),
+                    onPressed: _busy ? null : (_needsPassword ? _requestAccess : _connect),
                     child: _busy
                         ? const SizedBox(
                             width: 18,
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
-                        : Text(_mode == 0 ? 'Request access' : 'Connect'),
+                        : Text(_needsPassword ? 'Request access' : 'Connect'),
                   ),
                   const SizedBox(height: 22),
                   Container(
@@ -416,42 +451,26 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: BColor.border),
                     ),
-                    child: _mode == 0
-                        ? const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'How access works',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim),
-                              ),
-                              SizedBox(height: 6),
-                              Text(
-                                '1. On the PC set a remote-control password: node bridge/bridge.mjs --set-password '
-                                '(or set it at http://127.0.0.1:8787/admin).\n'
-                                '2. Tap “Request access” — the PC gets a pending request.\n'
-                                '3. On the PC open http://127.0.0.1:8787/admin, choose permissions '
-                                '(View / Control / Model), tick “Remember this device” and press Approve.\n'
-                                '4. For access outside home Wi-Fi install Tailscale on the PC and phone (free).',
-                                style: TextStyle(fontSize: 12.5, height: 1.5, color: BColor.muted),
-                              ),
-                            ],
-                          )
-                        : const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Master token',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim),
-                              ),
-                              SizedBox(height: 6),
-                              Text(
-                                'The master token is printed by the gateway on the PC '
-                                '(node bridge/bridge.mjs --print-token) and gives full access without approval.\n'
-                                'For a phone it is better to use “Request access” with the remote-control password.',
-                                style: TextStyle(fontSize: 12.5, height: 1.5, color: BColor.muted),
-                              ),
-                            ],
-                          ),
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'How access works',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim),
+                        ),
+                        SizedBox(height: 6),
+                        Text(
+                          '1. Enter the PC address and tap Connect.\n'
+                          '2. If the PC remembers this device, you are in — no password needed.\n'
+                          '3. Otherwise enter the remote-control password (set on the PC: '
+                          'node bridge/bridge.mjs --set-password).\n'
+                          '4. On the PC open http://127.0.0.1:8787/admin, choose permissions and press Approve. '
+                          'With “Remember this device” ticked the phone connects without a password next time.\n'
+                          '5. For access outside home Wi-Fi install Tailscale on the PC and phone (free).',
+                          style: TextStyle(fontSize: 12.5, height: 1.5, color: BColor.muted),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -726,74 +745,3 @@ class _HostEditorDialogState extends State<_HostEditorDialog> {
   }
 }
 
-class _ModeSwitch extends StatelessWidget {
-  const _ModeSwitch({required this.mode, required this.enabled, required this.onChanged});
-
-  final int mode;
-  final bool enabled;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: BColor.panel,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: BColor.border),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _tab(
-              index: 0,
-              label: 'Request access',
-              icon: Icons.lock_open_rounded,
-            ),
-          ),
-          Expanded(
-            child: _tab(
-              index: 1,
-              label: 'Access token',
-              icon: Icons.key_outlined,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tab({required int index, required String label, required IconData icon}) {
-    final selected = mode == index;
-    return Material(
-      color: selected ? BColor.panelHi : Colors.transparent,
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: enabled ? () => onChanged(index) : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: selected ? BColor.text : BColor.muted),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? BColor.text : BColor.muted,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}

@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v1.4.0
+ * PocketHarness gateway v1.6.0
  *
  * A tiny zero-dependency HTTP gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
  *
  * It handles everything that does not depend on the harness:
- *   - access control: master token, remote-control password, pending access
- *     requests, per-device permission scopes (view/send/models/admin),
- *     "remember this device", rate limiting, the local admin page;
+ *   - access control: remote-control password, pending access requests,
+ *     per-device permission scopes (view/send/models/admin), "remember this
+ *     device" with per-device keys derived from the PC-only master key, rate
+ *     limiting, the local admin page;
  *   - the HTTP API the phone talks to (/api/auth/*, /api/admin/*, /api/projects,
  *     /api/projects/:pid/sessions/:sid/blocks, /api/control/*, ...);
  *   - the "Remote control" overlay inside the harness window (via CDP) with
@@ -22,19 +23,21 @@
  * Usage:
  *   node bridge.mjs [--port 8787] [--host 0.0.0.0] [--harness bionic|openai|cli]
  *   node bridge.mjs --list-harnesses
- *   node bridge.mjs --print-token
  *   node bridge.mjs --set-password [password]
  *   node bridge.mjs --clear-password
  *   node bridge.mjs --list-devices
  *   node bridge.mjs --revoke-device <id>
  *
  * Access:
- *   - master token (generated on first start, ~/.pocketharness/config.json):
- *     full access, "Authorization: Bearer <token>"
- *   - remote devices: request access with the remote-control password set on
- *     this PC (--set-password or the admin page http://127.0.0.1:8787/admin);
- *     the PC user approves the request, picks permission scopes and whether to
- *     remember the device, and the device gets its own bearer token.
+ *   - remote devices: the app asks the gateway to sign in using the device key
+ *     it received when the PC remembered it; a remembered device gets in with
+ *     no password. New devices enter the remote-control password set on this
+ *     PC (--set-password or the admin page http://127.0.0.1:8787/admin), the
+ *     PC user approves the request, picks permission scopes and whether to
+ *     remember the device.
+ *   - the master key (generated on first start, ~/.pocketharness/config.json)
+ *     is never a login: it never leaves the PC and is only the root secret for
+ *     the keys of remembered devices (HMAC-SHA256, one key per device).
  */
 
 import http from 'node:http';
@@ -50,7 +53,7 @@ import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const DEFAULT_PORT = 8787;
 const APP_NAME = 'pocketharness-gateway';
 const CONFIG_DIR_NAME = '.pocketharness';
@@ -62,17 +65,16 @@ const LEGACY_CONFIG_DIR_NAME = '.bionic-remote';
 
 function parseArgs(argv) {
   const out = {
-    port: null, host: null, token: null, bionicHome: null, cdpPort: null,
+    port: null, host: null, bionicHome: null, cdpPort: null,
     harness: null, openaiBase: null, openaiKey: null,
     cliCommand: null, cliCwd: null, cliTimeout: null,
-    printToken: false, help: false, listHarnesses: false,
+    help: false, listHarnesses: false, removedFlag: null,
     setPassword: undefined, clearPassword: false, listDevices: false, revokeDevice: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--port') out.port = Number(argv[++i]);
     else if (a === '--host') out.host = argv[++i];
-    else if (a === '--token') out.token = argv[++i];
     else if (a === '--bionic-home') out.bionicHome = argv[++i];
     else if (a === '--cdp-port') out.cdpPort = Number(argv[++i]);
     else if (a === '--harness') out.harness = argv[++i];
@@ -81,8 +83,8 @@ function parseArgs(argv) {
     else if (a === '--cli-command') out.cliCommand = argv[++i];
     else if (a === '--cli-cwd') out.cliCwd = argv[++i];
     else if (a === '--cli-timeout') out.cliTimeout = Number(argv[++i]);
-    else if (a === '--print-token') out.printToken = true;
     else if (a === '--list-harnesses') out.listHarnesses = true;
+    else if (a === '--token' || a === '--print-token') out.removedFlag = a;
     else if (a === '--set-password') {
       const next = argv[i + 1];
       if (next !== undefined && !next.startsWith('--')) { out.setPassword = next; i++; }
@@ -107,8 +109,6 @@ Options:
   --host <addr>        Address to bind (default 0.0.0.0, env BRIDGE_HOST)
   --harness <id>       Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
   --list-harnesses     Print the available harness adapters and exit
-  --token <token>      Use this token instead of the one in config.json
-  --print-token        Print the saved master token and exit
   --set-password [pw]  Set the remote-control password (asked on stdin when omitted)
   --clear-password     Remove the remote-control password
   --list-devices       Print approved remote devices and exit
@@ -128,8 +128,9 @@ Generic CLI adapter options:
   --cli-cwd <dir>      Working directory for the command (env POCKETHARNESS_CLI_CWD)
   --cli-timeout <sec>  Timeout per prompt in seconds (default 600, env POCKETHARNESS_CLI_TIMEOUT)
 
-The master token is generated on first start and stored in ~/.pocketharness/config.json.
-Remote devices, the password hash and their permission scopes live in
+The master key is generated on first start and stored in ~/.pocketharness/config.json.
+It never leaves this PC and is only the root secret for the keys of remembered
+devices. Remote devices, the password hash and their permission scopes live in
 ~/.pocketharness/access.json. The admin page for approving requests is at
 http://127.0.0.1:8787/admin (local browser on this PC only).
 `;
@@ -157,10 +158,9 @@ function migrateLegacyConfig() {
   } catch {}
 }
 
-function loadOrCreateConfig(explicitToken) {
+function loadOrCreateConfig() {
   migrateLegacyConfig();
   const { dir, file } = configPaths();
-  if (explicitToken) return { token: explicitToken, file };
   let cfg = null;
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
   if (cfg && typeof cfg.token === 'string' && cfg.token.length >= 16) return { token: cfg.token, file };
@@ -274,7 +274,8 @@ async function handle(req, res) {
 
   try {
     // ---- Public auth endpoints (no bearer token) ---------------------------
-    if (segments.length === 3 && segments[1] === 'auth' && segments[2] !== 'me') {
+    if (segments.length === 3 && segments[1] === 'auth' &&
+        ['info', 'request', 'poll', 'login'].includes(segments[2])) {
       await handlePublicAuth(req, res, method, segments[2]);
       return;
     }
@@ -303,6 +304,17 @@ async function handle(req, res) {
     if (segments.length === 3 && segments[1] === 'auth' && segments[2] === 'me') {
       if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
       sendJson(req, res, 200, { ok: true, ...principalPayload(principal) });
+      return;
+    }
+
+    // POST /api/auth/revoke-self — a device revokes itself ("Disconnect & revoke
+    // access" on the phone). Its key stops working immediately.
+    if (segments.length === 3 && segments[1] === 'auth' && segments[2] === 'revoke-self') {
+      if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+      const ok = !!principal.id && state.auth.revokeDevice(principal.id);
+      if (principal.id) state.remoteActivity.delete(principal.id);
+      if (ok) console.log(`[auth] device ${principal.id} ("${principal.name}") revoked its own access from the phone`);
+      sendJson(req, res, 200, { ok });
       return;
     }
 
@@ -606,13 +618,13 @@ function authenticateReq(req) {
   const bearer = bearerFromReq(req);
   if (!bearer || !state.auth) return null;
   const p = state.auth.authenticate(bearer);
-  if (p && !p.isMaster) noteRemoteActivity(p);
+  if (p) noteRemoteActivity(p);
   return p;
 }
 
-// Called when the PC user presses Stop (■) in the overlay inside Bionic: the
-// tokens of all currently active remote devices are revoked (remembered ones
-// included), so the phone has to request access again.
+// Called when the PC user confirms "Revoke access?" (✓) in the overlay inside
+// Bionic: the tokens of all currently active remote devices are revoked
+// (remembered ones included), so the phone has to request access again.
 function stopActiveRemoteDevices() {
   const t = Date.now();
   const ids = [];
@@ -624,7 +636,7 @@ function stopActiveRemoteDevices() {
     if (state.auth && state.auth.revokeDevice(id)) revoked.push(id);
   }
   state.remoteActivity.clear();
-  console.log(`[auth] Stop pressed in the harness overlay — disconnected: ${revoked.length ? revoked.join(', ') : 'none'}`);
+  console.log(`[auth] Revoke confirmed in the harness overlay — disconnected: ${revoked.length ? revoked.join(', ') : 'none'}`);
   return revoked.length;
 }
 
@@ -637,16 +649,16 @@ function clientIp(req) {
   return a.replace(/^::ffff:/, '');
 }
 
-// Admin API: master token, a device with the "admin" scope, or the local admin
-// page (loopback + a custom header that cross-origin pages cannot send).
+// Admin API: a device with the "admin" scope, or the local admin page
+// (loopback + a custom header that cross-origin pages cannot send).
 function isAdminAllowed(req, principal) {
-  if (principal && (principal.isMaster || (principal.scopes || []).includes('admin'))) return true;
+  if (principal && (principal.scopes || []).includes('admin')) return true;
   const h = req.headers[ADMIN_HEADER];
   return isLoopback(req) && (h === '1' || (Array.isArray(h) && h.includes('1')));
 }
 
 function hasScope(principal, scope) {
-  return !!(principal && (principal.isMaster || (principal.scopes || []).includes(scope)));
+  return !!(principal && (principal.scopes || []).includes(scope));
 }
 
 function denyScope(req, res, scope) {
@@ -758,7 +770,7 @@ function authInfoPayload() {
   };
 }
 
-// /api/auth/info, /api/auth/request, /api/auth/poll — no bearer token needed.
+// /api/auth/info, /api/auth/request, /api/auth/poll, /api/auth/login — no bearer token needed.
 async function handlePublicAuth(req, res, method, action) {
   if (action === 'info') {
     if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
@@ -771,6 +783,17 @@ async function handlePublicAuth(req, res, method, action) {
     body = await readJsonBody(req);
   } catch (e) {
     sendError(req, res, 400, 'bad_request', e.message);
+    return;
+  }
+  if (action === 'login') {
+    // Silent sign-in for a device the PC already remembers (or a live session
+    // device): the phone sends its client id + device key and gets the token
+    // back, or status "password_required" so the app asks for the password.
+    const r = state.auth.login({ clientId: body.clientId, token: body.token });
+    if (r.status === 'approved') {
+      console.log(`[auth] ${r.deviceId} ("${r.deviceName}") signed in with its device key — no password needed`);
+    }
+    sendJson(req, res, 200, r);
     return;
   }
   if (action === 'request') {
@@ -790,7 +813,7 @@ async function handlePublicAuth(req, res, method, action) {
       sendError(req, res, 401, 'bad_password', 'Wrong password');
       return;
     }
-    const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip });
+    const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip, clientId: body.clientId });
     console.log(`[auth] approve the request from "${body.deviceName || 'Remote device'}" at http://127.0.0.1:${state.port}/admin`);
     sendJson(req, res, 200, { ok: true, ...out });
     return;
@@ -841,9 +864,13 @@ async function handleAdmin(req, res, method, segments) {
     const r = state.auth.approveRequest(body.id, { scopes: body.scopes, remember: body.remember !== false });
     if (!r.ok) {
       const status = r.error === 'unknown_request' ? 404 : 400;
-      sendError(req, res, status, r.error, r.error === 'scopes_required' ? 'Pick at least one permission' : 'Request is no longer pending');
+      const msg = r.error === 'scopes_required' ? 'Pick at least one permission'
+        : r.error === 'master_unavailable' ? 'Master key is not available on this gateway'
+          : 'Request is no longer pending';
+      sendError(req, res, status, r.error, msg);
       return;
     }
+    if (r.replacedId) state.remoteActivity.delete(r.replacedId);
     sendJson(req, res, 200, r);
     return;
   }
@@ -931,9 +958,14 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { console.log(usage()); return; }
   if (args.listHarnesses) { console.log(printHarnesses()); return; }
+  if (args.removedFlag) {
+    console.error(`${args.removedFlag} was removed: the master key is no longer shown or accepted as a login.\n` +
+      'It stays in ~/.pocketharness/config.json and only derives the keys of remembered devices.');
+    process.exitCode = 1;
+    return;
+  }
 
-  const cfg = loadOrCreateConfig(args.token);
-  if (args.printToken) { console.log(cfg.token); return; }
+  const cfg = loadOrCreateConfig();
 
   state.token = cfg.token;
   state.auth = createAuth({
@@ -1032,14 +1064,13 @@ async function main() {
     if (adapter.dataInfo) console.log(adapter.dataInfo);
     if (Number.isFinite(extra.projects)) console.log(`Collections: ${extra.projects}`);
     console.log('');
-    console.log(`Master token: ${cfg.token}`);
     console.log(`Remote-control password: ${state.auth.passwordSet() ? 'set' : 'not set (node bridge.mjs --set-password)'}`);
     console.log(`Access admin page: http://127.0.0.1:${port}/admin`);
     console.log(`Listening on http://${host}:${port}`);
     for (const u of urls) console.log(`  ${u.label}: ${u.url}`);
     console.log('');
-    console.log('Phone: enter the PC address (IP:port) + the remote-control password and request access, then approve it in the admin page.');
-    console.log('Or enter the address + the master token (full access).');
+    console.log('Phone: enter the PC address (IP:port) and tap Connect. A remembered device signs in without a password;');
+    console.log('a new device asks for the remote-control password, then approve it in the admin page.');
     if (state.indicator) state.indicator.start();
   });
 

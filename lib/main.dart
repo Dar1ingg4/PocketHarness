@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'device_identity.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
 import 'theme.dart';
@@ -53,35 +54,50 @@ class _StartGateState extends State<_StartGate> {
       setState(() => _page = ConnectScreen(prefs: widget.prefs));
       return;
     }
-    final client = ApiClient(
-      baseUrl: saved.baseUrl,
-      token: saved.token,
-      scopes: saved.scopes,
-      isMaster: saved.isMaster,
-    );
+    final clientId = await DeviceIdentityStore.clientId(widget.prefs);
+    // Silent sign-in: a device the PC remembers gets in without a password.
+    // For a device remembered by an older version this also upgrades its token
+    // to a key derived from the PC's master key.
     try {
+      final res = await ApiClient.login(baseUrl: saved.baseUrl, clientId: clientId, token: saved.token);
+      if (res.status != 'approved' || res.token == null) {
+        if (!mounted) return;
+        setState(() => _page = ConnectScreen(
+              prefs: widget.prefs,
+              initialUrl: saved.baseUrl,
+              initialNeedPassword: true,
+            ));
+        return;
+      }
+      final token = res.token!;
+      final client = ApiClient(baseUrl: saved.baseUrl, token: token, scopes: res.scopes, isMaster: false);
       final health = await client.health();
       try {
         client.applyAccess(await client.authMe());
-      } catch (_) {
-        // Older bridge without /api/auth/me: keep the saved/master scopes.
-      }
+      } catch (_) {}
+      await ConnectionStore.save(
+        widget.prefs,
+        SavedConnection(
+          baseUrl: client.baseUrl,
+          token: token,
+          hostname: health.hostname,
+          scopes: res.scopes,
+          deviceName: saved.deviceName,
+          isMaster: false,
+        ),
+      );
+      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
       if (!mounted) {
         client.close();
         return;
       }
       setState(() => _page = HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname));
     } catch (e) {
-      client.close();
       if (!mounted) return;
-      final msg = e is ApiException && e.statusCode == 401
-          ? 'This device lost access (revoked or expired). Request access again or enter a token.'
-          : e.toString();
       setState(() => _page = ConnectScreen(
             prefs: widget.prefs,
             initialUrl: saved.baseUrl,
-            initialToken: saved.isMaster ? saved.token : '',
-            initialError: msg,
+            initialError: e.toString(),
           ));
     }
   }

@@ -13,7 +13,8 @@ import { startMockOpenAi } from './mock-openai.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE = path.resolve(HERE, '..', 'bridge.mjs');
 const MOCK_CLI = path.join(HERE, 'mock-cli.mjs');
-const MASTER = 'test-master-token-0123456789abcdef';
+const TEST_CLIENT_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const defaultTokens = new Map(); // gateway base URL -> provisioned device token
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function freePort() {
@@ -27,10 +28,10 @@ function freePort() {
   });
 }
 
-async function startGateway({ harness, extraArgs = [], env = {} }) {
+async function startGateway({ harness, extraArgs = [], env = {}, provision = true }) {
   const port = await freePort();
   const home = env.POCKETHARNESS_HOME || fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-test-'));
-  const args = [BRIDGE, '--port', String(port), '--host', '127.0.0.1', '--harness', harness, '--token', MASTER, ...extraArgs];
+  const args = [BRIDGE, '--port', String(port), '--host', '127.0.0.1', '--harness', harness, ...extraArgs];
   const child = spawn(process.execPath, args, {
     env: { ...process.env, POCKETHARNESS_HOME: home, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -43,13 +44,38 @@ async function startGateway({ harness, extraArgs = [], env = {} }) {
   while (Date.now() - started < 8000) {
     try {
       const r = await fetch(`${base}/api/auth/info`);
-      if (r.ok) return { child, base, home, port, log: () => out };
+      if (r.ok) {
+        const g = { child, base, home, port, log: () => out, token: null };
+        if (provision) g.token = await provisionDevice(base);
+        return g;
+      }
     } catch {}
     if (child.exitCode !== null) throw new Error(`gateway exited early (${child.exitCode}): ${out}`);
     await sleep(100);
   }
   child.kill();
   throw new Error(`gateway did not start: ${out}`);
+}
+
+// There is no master-token login anymore: every test device is paired through
+// the real flow (password -> request -> approve on the PC -> remembered device).
+async function provisionDevice(base) {
+  const hdr = { 'X-PocketHarness-Admin': '1' };
+  let r = await api(base, 'POST', '/api/admin/password', { token: null, headers: hdr, body: { password: 'secret-1214' } });
+  if (r.status !== 200) throw new Error('could not set password: ' + JSON.stringify(r));
+  r = await api(base, 'POST', '/api/auth/request', {
+    token: null, body: { password: 'secret-1214', deviceName: 'Test runner', platform: 'test', clientId: TEST_CLIENT_ID },
+  });
+  if (r.status !== 200) throw new Error('could not request access: ' + JSON.stringify(r));
+  const req = r.data;
+  r = await api(base, 'POST', '/api/admin/approve', {
+    token: null, headers: hdr, body: { id: req.requestId, scopes: ['view', 'send', 'models', 'admin'], remember: true },
+  });
+  if (r.status !== 200) throw new Error('could not approve: ' + JSON.stringify(r));
+  r = await api(base, 'POST', '/api/auth/poll', { token: null, body: req });
+  if (r.status !== 200 || !r.data.token) throw new Error('could not get the device token: ' + JSON.stringify(r));
+  defaultTokens.set(base, r.data.token);
+  return r.data.token;
 }
 
 function stopGateway(g) {
@@ -63,9 +89,10 @@ function stopGateway(g) {
   });
 }
 
-async function api(base, method, p, { body, token = MASTER, headers = {} } = {}) {
+async function api(base, method, p, { body, token, headers = {} } = {}) {
   const h = { ...headers };
-  if (token) h.Authorization = `Bearer ${token}`;
+  const tok = token === undefined ? defaultTokens.get(base) : token;
+  if (tok) h.Authorization = `Bearer ${tok}`;
   if (body !== undefined) h['Content-Type'] = 'application/json';
   const r = await fetch(base + p, { method, headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
   let j = null;
@@ -224,7 +251,7 @@ test('CLI adapter: prompt via stdin, failed command, interrupt, no models', asyn
 
 test('Gateway access: password, pending request, scopes, admin header, remember, revoke', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-auth-'));
-  const g = await startGateway({ harness: 'cli', env: { POCKETHARNESS_HOME: home } });
+  const g = await startGateway({ harness: 'cli', env: { POCKETHARNESS_HOME: home }, provision: false });
   try {
     // 1. no password set yet
     let info = await api(g.base, 'GET', '/api/auth/info', { token: null });

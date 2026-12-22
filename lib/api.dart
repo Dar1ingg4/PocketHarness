@@ -244,6 +244,28 @@ class ApiClient {
     }
   }
 
+  /// `POST /api/auth/login` — silent sign-in tried before asking for a password.
+  /// The phone sends its client id and the device key it was given when the PC
+  /// remembered it. Returns status `approved` (with token/scopes/deviceId) for
+  /// a remembered (or still-alive session) device, or `password_required` —
+  /// then the app asks for the remote-control password.
+  static Future<AccessPollResult> login({
+    required String baseUrl,
+    required String clientId,
+    String? token,
+  }) async {
+    final url = '${normalizeBaseUrl(baseUrl)}/api/auth/login';
+    final res = await _publicPost(url, {
+      'clientId': clientId,
+      if (token != null && token.isNotEmpty) 'token': token,
+    });
+    if (res.statusCode == 200 && res.json['ok'] == true) {
+      return AccessPollResult.fromJson(res.json);
+    }
+    final message = _errorMessage(res.json);
+    throw ApiException(message.isNotEmpty ? message : 'Could not reach the PC (${res.statusCode})', res.statusCode, res.code);
+  }
+
   /// Ask the PC for access using the remote-control password set on the PC.
   /// The PC user approves or denies the request in the admin page.
   static Future<AccessRequestInfo> requestAccess({
@@ -251,12 +273,14 @@ class ApiClient {
     required String password,
     required String deviceName,
     required String platform,
+    required String clientId,
   }) async {
     final url = '${normalizeBaseUrl(baseUrl)}/api/auth/request';
     final res = await _publicPost(url, {
       'password': password,
       'deviceName': deviceName,
       'platform': platform,
+      'clientId': clientId,
     });
     if (res.statusCode == 200 && res.json['ok'] == true) {
       return AccessRequestInfo(
@@ -289,6 +313,15 @@ class ApiClient {
       throw ApiException('Bridge error ${res.statusCode}', res.statusCode, res.code);
     }
     return AccessPollResult.fromJson(res.json);
+  }
+
+  /// `POST /api/auth/revoke-self` — revoke this device on the PC
+  /// ("Disconnect & revoke access"). Its key stops working immediately.
+  Future<void> revokeSelf() async {
+    final j = await _post('/api/auth/revoke-self', body: const <String, dynamic>{});
+    if (j['ok'] != true) {
+      throw ApiException('Could not revoke access on the PC');
+    }
   }
 
   // ---- Control --------------------------------------------------------------

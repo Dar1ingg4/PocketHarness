@@ -10,12 +10,14 @@ import '../api.dart';
 import '../control_text.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../updater.dart';
 import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
 import '../widgets/queue_panel.dart';
 import '../widgets/shell_mode_sheet.dart';
+import '../widgets/update_dialog.dart';
 
 class SessionScreen extends StatefulWidget {
   const SessionScreen({
@@ -93,12 +95,18 @@ class _SessionScreenState extends State<SessionScreen> {
   // Shell-command approval policy change in flight
   bool _shellBusy = false;
 
+  // App version shown in the drawer next to "Check for updates".
+  String _appVersion = '';
+
   @override
   void initState() {
     super.initState();
     _load();
     _pollControl();
     _pollQueue();
+    UpdateService.currentVersion().then((v) {
+      if (mounted) setState(() => _appVersion = v);
+    });
     _composerFocus.addListener(_onFocusChanged);
     _timer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
       _poll();
@@ -897,9 +905,7 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   Future<void> _disconnect() async {
-    await ConnectionStore.clear(widget.prefs);
-    if (!mounted) return;
-    _goToConnect();
+    await handleDisconnect(context, client: widget.client, prefs: widget.prefs);
   }
 
   void _openConnectionInfo() {
@@ -936,6 +942,8 @@ class _SessionScreenState extends State<SessionScreen> {
         onConnectionInfo: _openConnectionInfo,
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
+        onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
+        appVersion: _appVersion,
       ),
       // Android gesture navigation owns the innermost ~20dp from the edge, so
       // widen the drag zone past it to keep swipe-to-open working.

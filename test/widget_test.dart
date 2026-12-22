@@ -9,7 +9,12 @@ void main() {
     await tester.pumpWidget(PocketHarnessApp(prefs: prefs));
     await tester.pumpAndSettle();
     expect(find.text('PocketHarness'), findsOneWidget);
-    expect(find.text('Request access'), findsWidgets);
+    // One flow only: the address + Connect. No master-token tab anymore and
+    // no password field until the PC says the device is not remembered.
+    expect(find.text('Connect'), findsOneWidget);
     expect(find.text('Quick connect'), findsOneWidget);
+    expect(find.text('Access token'), findsNothing);
+    expect(find.text('Master token'), findsNothing);
+    expect(find.text('Remote-control password'), findsNothing);
   });
 }

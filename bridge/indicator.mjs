@@ -6,9 +6,10 @@
  * harness is being used remotely; the overlay can be collapsed into a small
  * square with an exclamation mark and expanded back by clicking it.
  *
- * The expanded overlay has a Stop button (■): it sets a flag that the bridge
- * reads on the next tick, revokes the active remote device tokens (the phone
- * has to request access again) and hides the overlay.
+ * The expanded overlay has a Stop button (■): it switches the overlay to a
+ * confirmation — "Revoke access?" with ✓ (confirm) and ✕ (cancel). Confirm
+ * sets a flag that the bridge reads on the next tick, revokes the active remote
+ * device tokens (the phone has to request access again) and hides the overlay.
  *
  * The element lives in a shadow root (#pocketharness-indicator) so the
  * harness's own styles and React tree are not affected.
@@ -32,7 +33,7 @@ export function indicatorExpression(devices) {
   return `(function(devices){
   var ID = 'pocketharness-indicator';
   var st = window.__pocketHarnessIndicator;
-  if (!st) { st = window.__pocketHarnessIndicator = { collapsed: false, key: '', stopping: false, stopRequested: false }; }
+  if (!st) { st = window.__pocketHarnessIndicator = { collapsed: false, key: '', stopping: false, stopRequested: false, confirming: false }; }
   var stopRequested = false;
   if (st.stopRequested) { st.stopRequested = false; stopRequested = true; }
   st.devices = devices;
@@ -42,6 +43,7 @@ export function indicatorExpression(devices) {
     st.key = '';
     st.collapsed = false;
     st.stopping = false;
+    st.confirming = false;
     st.text = '';
     return { present: false, collapsed: false, stopping: false, stop: stopRequested };
   }
@@ -68,6 +70,10 @@ export function indicatorExpression(devices) {
     '#stop:hover { background: rgba(229,72,77,0.32); color: #FFFFFF; }',
     '#mini { width: 22px; height: 22px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #98A3AB; font-size: 16px; line-height: 1; background: rgba(255,255,255,0.06); flex: none; }',
     '#mini:hover { color: #E7EBEE; background: rgba(255,255,255,0.14); }',
+    '#ok { width: 22px; height: 22px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #9BE7A8; font-size: 12px; line-height: 1; background: rgba(60,190,100,0.18); border: 1px solid rgba(60,190,100,0.55); flex: none; }',
+    '#ok:hover { background: rgba(60,190,100,0.34); color: #FFFFFF; }',
+    '#no { width: 22px; height: 22px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #98A3AB; font-size: 12px; line-height: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); flex: none; }',
+    '#no:hover { color: #E7EBEE; background: rgba(255,255,255,0.14); }',
     '#sq { width: 30px; height: 30px; border-radius: 8px; background: #1B2024; color: #F5A524; border: 1px solid rgba(245,165,36,0.75); box-shadow: 0 4px 16px rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; font: 800 16px/1 system-ui, -apple-system, "Segoe UI", sans-serif; }',
     '#sq:hover { background: #252C31; }'
   ].join(' ');
@@ -100,22 +106,35 @@ export function indicatorExpression(devices) {
           '<div class="txt"><div class="t">Disconnecting…</div><div class="s">' + esc(nameList) + '</div></div>' +
         '</div>';
       st.text = 'Disconnecting…';
+    } else if (st.confirming) {
+      root.innerHTML = '<style>' + css + '</style>' +
+        '<div class="pill" role="alertdialog" aria-label="Revoke access?" aria-live="assertive">' +
+          '<span class="dot"></span>' +
+          '<div class="txt"><div class="t">Revoke access?</div><div class="s">' + esc(nameList) + '</div></div>' +
+          '<button id="ok" type="button" title="Yes — revoke access and disconnect" aria-label="Yes: revoke access">✓</button>' +
+          '<button id="no" type="button" title="No — keep access" aria-label="No: keep access">✕</button>' +
+        '</div>';
+      var okBtn = root.getElementById('ok');
+      okBtn.addEventListener('click', function () { st.confirming = false; st.stopping = true; st.stopRequested = true; render(); });
+      var noBtn = root.getElementById('no');
+      noBtn.addEventListener('click', function () { st.confirming = false; render(); });
+      st.text = 'Revoke access? — ' + nameList;
     } else {
       root.innerHTML = '<style>' + css + '</style>' +
         '<div class="pill" role="status" aria-live="polite">' +
           '<span class="dot"></span>' +
           '<div class="txt"><div class="t">' + esc(title) + '</div><div class="s">' + esc(sub) + '</div></div>' +
-          '<button id="stop" type="button" title="Stop — disconnect the remote device" aria-label="Stop: disconnect the remote device">■</button>' +
+          '<button id="stop" type="button" title="Stop — revoke access of the remote device" aria-label="Stop: revoke access of the remote device">■</button>' +
           '<button id="mini" type="button" title="Collapse to a small square">–</button>' +
         '</div>';
       var stopBtn = root.getElementById('stop');
-      stopBtn.addEventListener('click', function () { st.stopRequested = true; st.stopping = true; render(); });
+      stopBtn.addEventListener('click', function () { st.confirming = true; render(); });
       var mini = root.getElementById('mini');
-      mini.addEventListener('click', function () { st.collapsed = true; render(); });
+      mini.addEventListener('click', function () { st.collapsed = true; st.confirming = false; render(); });
       st.text = title + ' — ' + sub;
     }
   }
-  var key = JSON.stringify([devices, st.collapsed, st.stopping]);
+  var key = JSON.stringify([devices, st.collapsed, st.stopping, st.confirming]);
   if (key !== st.key) { st.key = key; render(); }
   return { present: true, collapsed: !!st.collapsed, stopping: !!st.stopping, text: st.text || '', stop: stopRequested };
 })(${payload})`;

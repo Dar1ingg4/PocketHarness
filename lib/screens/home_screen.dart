@@ -7,7 +7,9 @@ import '../api.dart';
 import '../control_text.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../updater.dart';
 import '../widgets/menu_drawer.dart';
+import '../widgets/update_dialog.dart';
 import 'session_screen.dart';
 
 const String kNoProject = 'No Project';
@@ -40,6 +42,11 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _pendingSessionId;
   bool _creatingChat = false;
 
+  // In-app updates: newer release found by the silent check + app version.
+  ReleaseInfo? _update;
+  bool _updateDismissed = false;
+  String _appVersion = '';
+
   @override
   void initState() {
     super.initState();
@@ -47,6 +54,28 @@ class _HomeScreenState extends State<HomeScreen> {
     _load();
     _pollControl();
     _controlTimer = Timer.periodic(const Duration(seconds: 5), (_) => _pollControl());
+    _initUpdates();
+  }
+
+  Future<void> _initUpdates() async {
+    final ver = await UpdateService.currentVersion();
+    if (!mounted) return;
+    setState(() => _appVersion = ver);
+    final rel = await silentUpdateCheck(widget.prefs, currentVersion: ver);
+    if (!mounted || rel == null) return;
+    setState(() {
+      _update = rel;
+      _updateDismissed = false;
+    });
+  }
+
+  Future<void> _openUpdateFlow() async {
+    final rel = _update;
+    if (rel != null) {
+      await showUpdateAvailable(context, release: rel, currentVersion: _appVersion);
+    } else {
+      await runUpdateCheck(context, widget.prefs);
+    }
   }
 
   @override
@@ -79,9 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _disconnect() async {
-    await ConnectionStore.clear(widget.prefs);
-    if (!mounted) return;
-    _goToConnect();
+    await handleDisconnect(context, client: widget.client, prefs: widget.prefs);
   }
 
   Future<void> _newChat() async {
@@ -277,6 +304,8 @@ class _HomeScreenState extends State<HomeScreen> {
         onConnectionInfo: _openSettings,
         onGoToConnect: _goToConnect,
         onDisconnect: _disconnect,
+        onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
+        appVersion: _appVersion,
       ),
       // Android gesture navigation owns the innermost ~20dp from the edge, so
       // widen the drag zone past it to keep swipe-to-open working.
@@ -417,6 +446,47 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final children = <Widget>[];
+
+    // Update banner (shown when the silent check found a newer release)
+    final update = _update;
+    if (update != null && !_updateDismissed) {
+      children.add(Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 6, 2, 6),
+          decoration: BoxDecoration(
+            color: BColor.accentSoft.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: BColor.accent.withValues(alpha: 0.55)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.system_update_rounded, size: 18, color: BColor.accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Update available: v${update.version}'
+                  '${_appVersion.isNotEmpty ? ' (you have $_appVersion)' : ''}',
+                  style: const TextStyle(fontSize: 13, color: BColor.text),
+                ),
+              ),
+              TextButton(
+                onPressed: _openUpdateFlow,
+                style: TextButton.styleFrom(
+                  textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                ),
+                child: const Text('Update'),
+              ),
+              IconButton(
+                tooltip: 'Dismiss',
+                icon: const Icon(Icons.close_rounded, size: 18, color: BColor.dim),
+                onPressed: () => setState(() => _updateDismissed = true),
+              ),
+            ],
+          ),
+        ),
+      ));
+    }
 
     // New Chat (same action as the sidebar button in Bionic)
     if (_canSend) {

@@ -56,32 +56,65 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 **Remote access with a password**
 
-- **Request access** on the phone: address, remote-control password (set on the
-  PC) and device name → a pending request appears on the PC.
+- One sign-in flow: enter the PC address and tap **Connect**. The app asks the
+  PC whether it remembers this device.
+- **Remembered device** → it just signs in: no password, no approval on the PC.
+  The phone sends its client id and its own device key, the PC verifies them.
+- **New device** → the app shows the remote-control password field (the
+  password is set on the PC). Enter it with a device name → a pending request
+  appears on the PC.
 - The PC owner approves it in the local admin page `http://127.0.0.1:8787/admin`:
-  tick permissions, optionally **Remember this device**, press Approve.
+  tick permissions, keep **Remember this device** ticked, press Approve.
+- **Device keys come from the master key.** The master key lives only on the
+  PC in `~/.pocketharness/config.json`: it is never shown, never printed and is
+  not accepted as a login. When the PC remembers a device it derives a key for
+  it — `HMAC-SHA256(masterKey, "pocketharness-device-key-v1:" + deviceId)`.
+  Every device gets its own key, nothing secret is stored in `access.json`, and
+  rotating the master key invalidates every remembered device.
 - **Permissions (scopes):** `view` (projects, sessions, transcripts), `send`
   (prompts, Stop, approvals, New Chat), `models` (model and reasoning), `admin`
   (administration, debug `eval`). The app hides actions a device may not use and
   the gateway answers `403 insufficient_scope`.
-- **Remembered devices** get their own token (`phd_…`) that survives gateway
-  restarts until revoked; session devices expire after 24 h or a gateway restart.
+- **Remembered devices** survive gateway restarts and reconnect without a
+  password until revoked; session devices expire after 24 h or a gateway restart.
+- **Disconnect** in the app asks whether to revoke access: *Disconnect* keeps
+  the device remembered (reconnect without a password); *Revoke access* calls
+  the PC and revokes this device immediately — its key stops working at once.
 - **Remote-control overlay** in the harness window: while a remote device has
   been active in the last 60 seconds, a bar in the top-left corner says
   `● Remote control: <device> — <scopes>`. It collapses to a small square with
-  `!` (click to expand). The expanded bar has a **■ Stop** button that revokes
-  the tokens of active remote devices and disconnects them immediately.
-- The **master token** still works (full access, no approval) for personal
-  devices.
+  `!` (click to expand). The expanded bar has a **■ Stop** button: it switches
+  the bar to `Revoke access?` with **✓** (confirm — revokes the tokens of the
+  active remote devices and disconnects them) and **✕** (cancel).
 
 **Connect screen**
 
 - Enter only **IP and port** — `100.64.0.10:8787`, no `http://` needed
   (`http://` and `https://` are also accepted; the default port is `8787`).
+- **Connect**: if the PC remembers this phone, one tap signs in without a
+  password; otherwise the remote-control password field appears and the
+  request goes to the PC for approval.
 - **Quick connect**: saved hosts as chips, plus **+ Add host** (IP/host, port,
-  optional name). A left-edge swipe (or the ☰ button) opens the hosts drawer,
-  and the Home screen has the same drawer with the connection info and
-  Disconnect.
+  optional name). Tapping a saved host connects right away. A left-edge swipe
+  (or the ☰ button) opens the hosts drawer, and the Home screen has the same
+  drawer with the connection info and Disconnect.
+
+**In-app updates**
+
+- The app checks GitHub Releases on startup (silently, at most once every 6
+  hours) and shows an **Update available** banner above the chats; **✕**
+  dismisses it until the next launch. The sidebar has **Check for updates**
+  with the installed version.
+- Tapping **Update** downloads the release APK inside the app with a progress
+  bar and byte counter (Cancel works), stores it in
+  `Android/data/dev.pocketharness.app/files/Download/` and hands it to the
+  Android package installer. A second attempt reuses the already downloaded
+  APK.
+- The first in-app update asks for the Android **Install unknown apps**
+  permission: the app opens the system *Install unknown apps → PocketHarness*
+  screen, you enable *Allow from this source*, come back and tap **Update**
+  again. If Google Play Protect offers to scan the app, choose *Install without
+  scanning*.
 
 **Harness adapters**
 
@@ -110,17 +143,18 @@ node bridge/bridge.mjs
 # or on Windows: bridge\start-bridge.cmd
 ```
 
-On first start the gateway prints its master token and addresses:
+On first start the gateway prints its addresses (the master key is never
+printed):
 
 ```
-Token: 1de3f914d0b3f41ac0b4ecfa3297a5128...
 Listening on http://0.0.0.0:8787
   LAN:       http://192.168.1.3:8787
   Tailscale: http://100.64.0.10:8787
 ```
 
-- The token is stored in `~/.pocketharness/config.json` (print it again with
-  `node bridge/bridge.mjs --print-token`).
+- The master key is generated on first start and stored in
+  `~/.pocketharness/config.json` (mode 0600). It never leaves the PC and is not
+  a login: it only derives the individual keys of remembered devices.
 - Config directory: `~/.pocketharness` (`%USERPROFILE%\.pocketharness` on
   Windows). Override with `POCKETHARNESS_HOME`. A legacy `~/.bionic-remote`
   directory is migrated automatically on first start.
@@ -133,8 +167,6 @@ Options:
 --host <addr>          Address to bind (default 0.0.0.0, env BRIDGE_HOST)
 --harness <id>         Harness adapter: bionic | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
 --list-harnesses       Print the available harness adapters and exit
---token <token>        Use this token instead of the one in config.json
---print-token          Print the saved master token and exit
 --set-password [pw]    Set the remote-control password (asked on stdin when omitted)
 --clear-password       Remove the remote-control password
 --list-devices         Print approved remote devices and exit
@@ -204,12 +236,14 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
 ### 3. Phone — install the app
 
 - Build it yourself (below) or download the APK from GitHub
-  [Releases](https://github.com/Dar1ingg4/PocketHarness/releases).
+  [Releases](https://github.com/Dar1ingg4/PocketHarness/releases). After the
+  first install the app keeps itself up to date: it checks for new releases
+  and installs the APK in-app (see *In-app updates* above).
 - On the connect screen enter `IP:port` of the PC, for example
   `100.64.0.10:8787` (Tailscale) or `192.168.1.50:8787` (home Wi-Fi).
   Save it with **+ Add host** to reconnect with one tap later.
-- Then either **Request access** (recommended) or paste the **Access token**
-  (master token).
+- Tap **Connect**: a remembered device signs in at once; a new device asks for
+  the remote-control password and waits for approval on the PC.
 
 ### 4. Remote access (recommended for phones)
 
@@ -224,13 +258,18 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
    (opens in a browser on the PC only). The password is stored as a scrypt hash
    in `~/.pocketharness/access.json`.
 
-2. On the phone open the connect screen → **Request access** → enter the
-   password and a device name → tap **Request access**. The phone waits for
-   approval.
+2. On the phone open the connect screen, enter the PC address and tap
+   **Connect**. The PC checks whether it remembers this device: if it does, the
+   phone is in without a password. Otherwise the app shows the password field —
+   enter the password and a device name → **Request access**. The phone waits
+   for approval.
 
 3. On the PC open `http://127.0.0.1:8787/admin`: tick permissions (View /
-   Control / Model / Admin, or a preset), optionally tick **Remember this
-   device**, press **Approve**. The phone connects automatically.
+   Control / Model / Admin, or a preset), keep **Remember this device** ticked,
+   press **Approve**. The phone connects automatically and gets its own device
+   key derived from the PC's master key — the next time it signs in without a
+   password. **Disconnect** on the phone asks whether to keep that trust or
+   revoke the device.
 
 In the same admin page you can change a device's permissions or **Revoke** it;
 CLI equivalents:
@@ -262,9 +301,10 @@ Studio's LM Link can coexist with Tailscale — their FAQ says so.)
 ## API
 
 Everything except the public auth endpoints requires
-`Authorization: Bearer <token>` (master token, or a device token). Errors use
-JSON `{"error": {"code": "...", "message": "..."}}`; an action that is not
-possible returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
+`Authorization: Bearer <device token>` (the key of a remembered device or a
+live session device; the master key is **not** accepted). Errors use JSON
+`{"error": {"code": "...", "message": "..."}}`; an action that is not possible
+returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 
 **View**
 
@@ -305,9 +345,11 @@ possible returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/auth/info` | Public: is a password set, gateway version |
-| `POST /api/auth/request` `{password, deviceName, platform}` | Public: create an access request (401 `bad_password`, 409 `password_not_set`, 429 `too_many_attempts`) |
+| `POST /api/auth/login` `{clientId, token?}` | Public: silent sign-in for a remembered (or live session) device → `{status: "approved", token, scopes, deviceId, remembered}`; anything else → `{status: "password_required"}` |
+| `POST /api/auth/request` `{password, deviceName, platform, clientId}` | Public: create an access request (401 `bad_password`, 409 `password_not_set`, 429 `too_many_attempts`) |
 | `POST /api/auth/poll` `{requestId, pollToken}` | Public: poll a request; after approval returns the device `token` |
-| `GET /api/auth/me` | Who am I: `{isMaster, scopes, device, …}` |
+| `GET /api/auth/me` | Who am I: `{deviceId, isMaster: false, scopes, name, platform, remembered, expiresAt}` |
+| `POST /api/auth/revoke-self` | Revoke this device ("Disconnect & revoke access" on the phone); its key stops working at once |
 | `GET /admin` (and `/`) | Local admin page (loopback only) |
 | `GET /api/admin/overview` | Password state, pending requests, devices |
 | `POST /api/admin/password` `{password}` · `/password/clear` | Set / clear the remote-control password |
@@ -316,7 +358,7 @@ possible returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 
 Scopes: `view`, `send`, `models`, `admin`. The admin API accepts a loopback
 request with the `X-PocketHarness-Admin: 1` header (which a third-party web page
-cannot send), the master token, or a device with the `admin` scope.
+cannot send) or a device with the `admin` scope.
 
 Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 `no_api_key`, `model_required`, `command_failed`, `command_timeout`,
@@ -329,18 +371,30 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 
 ## Security
 
-- All `/api/*` endpoints require a bearer token: the master token (192 random
-  bits, stored only on the PC in `config.json`) or a device token (`phd_…`)
-  handed out only after approval on the PC. Device tokens are stored in
-  `access.json` as SHA-256 hashes only.
-- The only public endpoints are `/api/auth/info`, `/api/auth/request` and
-  `/api/auth/poll`. Passwords are checked against a scrypt hash; 8 failures in
-  10 minutes lock the endpoint for 5 minutes (`429 too_many_attempts`).
+- The master key (192 random bits, stored only on the PC in `config.json`,
+  mode 0600) is never printed, never shown and never accepted as a login. It
+  is only the root secret for remembered devices: each one gets its own key
+  `phd_… = HMAC-SHA256(masterKey, "pocketharness-device-key-v1:" + deviceId)`.
+  `access.json` stores no token hashes for them (nothing to steal), and
+  replacing the master key revokes every remembered device.
+- All `/api/*` endpoints require `Authorization: Bearer <device key>`: a key
+  derived from the master key for a remembered device, or a random key for a
+  session device (kept in memory only, SHA-256 hash).
+- A remembered device is bound to the phone's `clientId`: `POST /api/auth/login`
+  lets it in only when the client id and the device key belong to the same
+  device; any other answer is just `password_required`, so the endpoint does
+  not reveal whether a device exists.
+- The only public endpoints are `/api/auth/info`, `/api/auth/login`,
+  `/api/auth/request` and `/api/auth/poll`. Passwords are checked against a
+  scrypt hash; 8 failures in 10 minutes lock the endpoint for 5 minutes
+  (`429 too_many_attempts`).
 - Scopes are checked on every route; missing scope → `403 insufficient_scope`.
+  A device can always revoke itself (`/api/auth/revoke-self`).
 - Pending requests expire after 5 minutes; session devices after 24 hours or a
-  gateway restart.
+  gateway restart. Approving a remembered device again from the same phone
+  replaces its old record and key.
 - The admin page is served on loopback only. `/api/admin/*` allows loopback with
-  `X-PocketHarness-Admin: 1`, the master token, or an `admin` device.
+  `X-PocketHarness-Admin: 1` or a device with the `admin` scope.
 - Viewing Bionic never writes to its files (SQLite is opened read-only). Control
   uses Bionic's UI over CDP, which listens on loopback (`127.0.0.1:9222`) only.
 - The gateway is not meant for the public internet: use home Wi-Fi or
@@ -348,6 +402,9 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 - The gateway speaks plain HTTP. Over Tailscale traffic is encrypted by the
   tunnel; on untrusted Wi-Fi put a reverse proxy with TLS in front or use
   Tailscale.
+- In-app updates come from the GitHub Releases feed over HTTPS and are handed
+  to Android's package installer, which refuses an APK signed with a different
+  key — an update installs only over a build signed with the same key.
 
 ## Limitations
 
@@ -367,14 +424,18 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   needs the `admin` permission; a `send`-only device gets a clear message.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
-  itself. Its **Stop** revokes *all* devices active in that window (remembered
-  ones included), so the phone has to request access again. The Stop square in
+  itself. Its **Stop** asks `Revoke access?` (✓ confirm / ✕ cancel) and, when
+  confirmed, revokes *all* devices active in that window (remembered ones
+  included), so the phone has to request access again. The Stop square in
   the app's composer is different: it interrupts the agent's current turn.
 - **OpenAI-compatible adapter:** plain chat — chats live in the gateway's JSON
   file, not in the server; no approvals, tools or projects. `reasoning` and the
   reasoning-effort parameter are not sent.
 - **CLI adapter:** one process per prompt; conversation memory depends on the
   command you run. No approvals or model list.
+- **In-app updates** are Android-only and follow the release GitHub marks as
+  *Latest* that carries an `.apk` asset; a release without an APK shows a note
+  to download it manually. Pre-releases are not offered.
 - One harness per gateway process: restart the gateway with another `--harness`
   to switch (the phone just reconnects to the same address — or run several
   gateways on different ports and save each as a quick-connect host).
@@ -392,7 +453,7 @@ bridge/
     openai.mjs            OpenAI-compatible /v1/chat/completions adapter
     cli.mjs               generic command-line adapter
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
-  auth.mjs                password (scrypt), access requests, devices, scopes, rate limit
+  auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode)
   uploads.mjs             temporary storage for phone attachments (~/.pocketharness/uploads)
   indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop)
@@ -402,14 +463,16 @@ bridge/
 scripts/
   start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
 lib/
-  main.dart               startup, saved connection, access check
+  main.dart               startup, silent login of a remembered device, saved connection
   api.dart, models.dart   HTTP client, data models, scopes, harness capabilities
+  device_identity.dart    persistent clientId + per-host device keys (passwordless login)
   saved_hosts.dart        quick-connect hosts (SharedPreferences)
   control_text.dart       reasoning/model labels and error texts
+  updater.dart            GitHub Releases check, version compare, APK download/cache, installer channel
   theme.dart              palette
   screens/                connect / access_pending / home (sidebar) / session (transcript + composer)
-  widgets/                transcript blocks, Markdown, composer, model sheet
-test/                     Flutter widget test
+  widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs
+test/                     Flutter widget tests (auth flow, update service, features)
 android/, pubspec.yaml    Flutter Android project
 ```
 
@@ -450,6 +513,9 @@ flutter pub get
 flutter analyze
 flutter test
 flutter build apk --release   # → build/app/outputs/flutter-apk/app-release.apk
+
+# local update-feed test: point the app at another Releases JSON
+flutter build apk --release --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 ```
 
 CI runs the gateway tests and `flutter analyze` / `flutter test` on every push

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../device_identity.dart';
 import '../saved_hosts.dart';
 import '../screens/connect_screen.dart';
 import '../theme.dart';
@@ -15,20 +16,73 @@ void openConnectScreen(BuildContext context, SharedPreferences prefs, ApiClient 
       builder: (_) => ConnectScreen(
         prefs: prefs,
         initialUrl: url ?? saved?.baseUrl ?? client.baseUrl,
-        initialToken: saved?.isMaster == true ? saved?.token : '',
       ),
     ),
     (_) => false,
   );
 }
 
+/// "Disconnect" in the menu: asks whether to just disconnect (the PC keeps
+/// remembering this device, so it can reconnect without a password) or to also
+/// revoke this device's access on the PC, then clears the connection and
+/// returns to the connect screen.
+Future<void> handleDisconnect(
+  BuildContext context, {
+  required ApiClient client,
+  required SharedPreferences prefs,
+}) async {
+  final host = Uri.tryParse(client.baseUrl)?.host ?? client.baseUrl;
+  final choice = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: BColor.panel,
+      title: const Text('Disconnect', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+      content: Text(
+        'Disconnect from $host?\n\n'
+        'This device is remembered on the PC, so you can reconnect without a password. '
+        '“Revoke access” also removes this device on the PC: next time you will need the remote-control password and approval.',
+        style: const TextStyle(fontSize: 14, height: 1.4),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop('cancel'), child: const Text('Cancel')),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: BColor.red),
+          onPressed: () => Navigator.of(ctx).pop('revoke'),
+          child: const Text('Revoke access'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(110, 42)),
+          onPressed: () => Navigator.of(ctx).pop('disconnect'),
+          child: const Text('Disconnect'),
+        ),
+      ],
+    ),
+  );
+  if (choice == null || choice == 'cancel') return;
+  if (!context.mounted) return;
+  if (choice == 'revoke') {
+    try {
+      await client.revokeSelf();
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not revoke access on the PC: $e')),
+        );
+      }
+      return;
+    }
+    await DeviceIdentityStore.remove(prefs, client.baseUrl);
+  }
+  await ConnectionStore.clear(prefs);
+  if (!context.mounted) return;
+  openConnectScreen(context, prefs, client);
+}
+
 String _deviceSummary(ApiClient client, SharedPreferences prefs) {
-  if (client.isMaster) return 'PC admin (master token)';
   return prefs.getString('device_name') ?? 'Paired device';
 }
 
 String _accessSummary(ApiClient client) {
-  if (client.isMaster) return 'Master token · full access';
   final s = client.scopes;
   final parts = <String>[
     if (s.contains('view')) 'View',
@@ -108,6 +162,8 @@ class AppMenuDrawer extends StatelessWidget {
     required this.onConnectionInfo,
     required this.onGoToConnect,
     required this.onDisconnect,
+    this.onCheckUpdates,
+    this.appVersion,
   });
 
   final ApiClient client;
@@ -117,6 +173,10 @@ class AppMenuDrawer extends StatelessWidget {
   final VoidCallback onConnectionInfo;
   final void Function({String? url}) onGoToConnect;
   final VoidCallback onDisconnect;
+
+  /// Opens the in-app update check (null hides the entry).
+  final VoidCallback? onCheckUpdates;
+  final String? appVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -247,6 +307,20 @@ class AppMenuDrawer extends StatelessWidget {
                     ),
             ),
             const Divider(height: 1, color: BColor.border),
+            if (onCheckUpdates != null)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.system_update_outlined, size: 20, color: BColor.dim),
+                title: const Text('Check for updates', style: TextStyle(fontSize: 14, color: BColor.text)),
+                subtitle: Text(
+                  (appVersion ?? '').isNotEmpty ? 'PocketHarness $appVersion' : 'PocketHarness',
+                  style: const TextStyle(fontSize: 11.5, color: BColor.dim),
+                ),
+                onTap: () {
+                  onClose();
+                  onCheckUpdates!();
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.logout_rounded, size: 20, color: BColor.red),
               title: const Text('Disconnect', style: TextStyle(fontSize: 14, color: BColor.red)),
