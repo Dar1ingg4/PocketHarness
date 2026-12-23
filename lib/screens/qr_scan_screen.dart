@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../widgets/l10n_text.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../qr_payload.dart';
@@ -67,12 +68,12 @@ class _QrScanScreenState extends State<QrScanScreen> {
         title: const Text('Scan pairing QR'),
         actions: [
           IconButton(
-            tooltip: 'Torch',
+            tooltip: tr(context, 'Torch'),
             icon: const Icon(Icons.flashlight_on_outlined),
             onPressed: () => _controller.toggleTorch(),
           ),
           IconButton(
-            tooltip: 'Switch camera',
+            tooltip: tr(context, 'Switch camera'),
             icon: const Icon(Icons.cameraswitch_outlined),
             onPressed: () => _controller.switchCamera(),
           ),

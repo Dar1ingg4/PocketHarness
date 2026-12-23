@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_settings.dart';
@@ -70,6 +71,15 @@ Future<void> showAppSettingsSheet(
                   padding: EdgeInsets.fromLTRB(10, 0, 10, 6),
                   child: Text('Settings', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
                 ),
+                const _SectionLabel('Language'),
+                _LanguageTile(
+                  prefs: prefs,
+                  onChanged: () {
+                    if (ctx.mounted) setSheetState(() {});
+                    onChanged?.call();
+                  },
+                ),
+                const _SectionLabel('Connection'),
                 switchTile(
                   key: const ValueKey('settings-auto-reconnect'),
                   value: auto,
@@ -149,9 +159,71 @@ class _SectionLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 2),
       child: Text(
-        text.toUpperCase(),
+        tr(context, text).toUpperCase(),
         style: const TextStyle(fontSize: 11, letterSpacing: 0.6, fontWeight: FontWeight.w700, color: BColor.dim),
       ),
+    );
+  }
+}
+
+/// UI language picker: System (follows the phone) or one of the bundled languages.
+class _LanguageTile extends StatelessWidget {
+  const _LanguageTile({required this.prefs, required this.onChanged});
+
+  final SharedPreferences prefs;
+  final VoidCallback onChanged;
+
+  Future<void> _pick(BuildContext context) async {
+    final current = L10n.preference;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(tr(ctx, 'Language'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        children: [
+          for (final entry in L10n.nativeNames.entries)
+            SimpleDialogOption(
+              key: ValueKey('language-${entry.key}'),
+              onPressed: () => Navigator.of(ctx).pop(entry.key),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(
+                    entry.key == current ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                    size: 18,
+                    color: entry.key == current ? BColor.accent : BColor.dim,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    entry.key == 'system' ? tr(ctx, 'System') : entry.value,
+                    style: const TextStyle(fontSize: 14.5, color: BColor.text),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (chosen == null || chosen == current) return;
+    await L10n.setPreference(prefs, chosen);
+    onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pref = L10n.preference;
+    final resolved = L10n.resolve(pref);
+    final label = pref == 'system'
+        ? '${tr(context, 'System')} · ${L10n.nativeNames[resolved] ?? 'English'}'
+        : (L10n.nativeNames[resolved] ?? resolved);
+    return ListTile(
+      key: const ValueKey('settings-language'),
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+      leading: const Icon(Icons.language_rounded, size: 20, color: BColor.dim),
+      title: Text('Language', style: const TextStyle(fontSize: 14.5, color: BColor.text)),
+      subtitle: Text(label, style: const TextStyle(fontSize: 12, color: BColor.dim)),
+      trailing: const Icon(Icons.chevron_right_rounded, size: 20, color: BColor.dim),
+      onTap: () => _pick(context),
     );
   }
 }

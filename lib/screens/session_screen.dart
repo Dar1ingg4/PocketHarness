@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../widgets/l10n_text.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_recognition_error.dart' show SpeechRecognitionError;
@@ -1050,7 +1051,7 @@ class _SessionScreenState extends State<SessionScreen> {
           autofocus: true,
           minLines: 2,
           maxLines: 6,
-          decoration: const InputDecoration(hintText: 'Message text'),
+          decoration: InputDecoration(hintText: tr(ctx, 'Message text')),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
@@ -1361,7 +1362,7 @@ class _SessionScreenState extends State<SessionScreen> {
           autofocus: true,
           minLines: 1,
           maxLines: 4,
-          decoration: const InputDecoration(hintText: 'Tell the agent what to do instead…'),
+          decoration: InputDecoration(hintText: tr(ctx, 'Tell the agent what to do instead…')),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
@@ -1516,12 +1517,12 @@ class _SessionScreenState extends State<SessionScreen> {
         leading: Row(
           children: [
             IconButton(
-              tooltip: 'Back',
+              tooltip: tr(context, 'Back'),
               icon: const Icon(Icons.arrow_back_rounded, color: BColor.dim),
               onPressed: () => Navigator.of(context).maybePop(),
             ),
             IconButton(
-              tooltip: 'Menu',
+              tooltip: tr(context, 'Menu'),
               icon: const Icon(Icons.menu_rounded, color: BColor.dim),
               onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             ),
@@ -1557,7 +1558,7 @@ class _SessionScreenState extends State<SessionScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: tr(context, 'Refresh'),
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _accessLost ? _reconnect : _load,
           ),
@@ -1977,7 +1978,7 @@ class _StatusBar extends StatelessWidget {
                   ),
                 ),
               Tooltip(
-                message: live ? 'Live updates' : 'Polling',
+                message: tr(context, live ? 'Live updates' : 'Polling'),
                 child: Container(
                   width: 7,
                   height: 7,

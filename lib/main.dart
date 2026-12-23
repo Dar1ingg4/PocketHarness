@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'app_settings.dart';
 import 'device_identity.dart';
+import 'l10n.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
 import 'theme.dart';
@@ -15,6 +16,7 @@ import 'widgets/brand_logo.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
+  await L10n.load(prefs);
   // Automatic update check on every app start. It runs in the background,
   // never blocks the UI, and feeds the "Update available" indicator in the
   // menus and the banner on Home.
@@ -33,6 +35,10 @@ class PocketHarnessApp extends StatelessWidget {
       title: 'PocketHarness',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      builder: (context, child) => L10nScope(
+        notifier: L10n.language,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: _StartGate(prefs: prefs),
     );
   }

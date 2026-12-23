@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 
 import '../models.dart';
 import '../theme.dart';
@@ -191,20 +192,20 @@ class _QueueTile extends StatelessWidget {
                   ),
                 _QueueIconButton(
                   key: ValueKey('queue-steer-${item.id}'),
-                  tooltip: item.isSteering ? 'Cancel steering' : 'Steer after tools',
+                  tooltip: tr(context, item.isSteering ? 'Cancel steering' : 'Steer after tools'),
                   icon: item.isSteering ? Icons.bolt_rounded : Icons.bolt_outlined,
                   color: item.isSteering ? BColor.accent : BColor.dim,
                   onTap: locked ? null : (onSteer == null ? null : () => onSteer!(item)),
                 ),
                 _QueueIconButton(
                   key: ValueKey('queue-edit-${item.id}'),
-                  tooltip: item.hasAttachments ? 'Edit from the PC (message has attachments)' : 'Edit queued message',
+                  tooltip: tr(context, item.hasAttachments ? 'Edit from the PC (message has attachments)' : 'Edit queued message'),
                   icon: Icons.edit_outlined,
                   onTap: locked || item.hasAttachments ? null : (onEdit == null ? null : () => onEdit!(item)),
                 ),
                 _QueueIconButton(
                   key: ValueKey('queue-delete-${item.id}'),
-                  tooltip: 'Remove from queue',
+                  tooltip: tr(context, 'Remove from queue'),
                   icon: Icons.delete_outline_rounded,
                   onTap: locked ? null : (onRemove == null ? null : () => onRemove!(item)),
                 ),

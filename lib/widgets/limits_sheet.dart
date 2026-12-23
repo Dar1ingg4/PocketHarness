@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 
 import '../api.dart';
 import '../models.dart';
@@ -16,7 +17,7 @@ String formatLimitReset(String? iso) {
   var h12 = h24 % 12;
   if (h12 == 0) h12 = 12;
   final mm = dt.minute.toString().padLeft(2, '0');
-  return '${months[dt.month - 1]} ${dt.day}, $h12:$mm $ampm';
+  return '${L10n.t(months[dt.month - 1])} ${dt.day}, $h12:$mm $ampm';
 }
 
 /// 7330 -> "73.3% remaining", 10000 -> "100% remaining" (Bionic divides the
@@ -69,13 +70,13 @@ class _LimitsSheetState extends State<LimitsSheet> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool fresh = false}) async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final info = await widget.client.billing();
+      final info = await widget.client.billing(fresh: fresh);
       if (!mounted) return;
       setState(() {
         _info = info;
@@ -130,12 +131,12 @@ class _LimitsSheetState extends State<LimitsSheet> {
                   ),
                   IconButton(
                     key: const ValueKey('limits-refresh'),
-                    tooltip: 'Refresh',
+                    tooltip: tr(context, 'Refresh'),
                     icon: const Icon(Icons.refresh_rounded, size: 20, color: BColor.dim),
-                    onPressed: _loading ? null : _load,
+                    onPressed: _loading ? null : () => _load(fresh: true),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: tr(context, 'Close'),
                     icon: const Icon(Icons.close_rounded, size: 21, color: BColor.dim),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -159,7 +160,7 @@ class _LimitsSheetState extends State<LimitsSheet> {
         title: _error!,
         subtitle: 'The usage limits come from the PC gateway (view permission).',
         actionLabel: 'Retry',
-        onAction: _load,
+        onAction: () => _load(fresh: true),
       );
     }
     final info = _info;
@@ -177,7 +178,7 @@ class _LimitsSheetState extends State<LimitsSheet> {
         title: 'No billing data yet',
         subtitle: 'The harness has not cached the account usage. Open Billing once in the harness on the PC, then refresh.',
         actionLabel: 'Refresh',
-        onAction: _load,
+        onAction: () => _load(fresh: true),
       );
     }
     final limits = info.visibleLimits;

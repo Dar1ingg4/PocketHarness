@@ -306,7 +306,7 @@ test('Gateway 2.0.0: /pair, one-time code, security headers, audit, master rotat
     });
     assert.equal(probeReply.app, 'pocketharness');
     assert.equal(probeReply.port, port);
-    assert.equal(probeReply.version, '2.1.0');
+    assert.equal(probeReply.version, '2.1.1');
     assert.equal(probeReply.harness, 'cli');
     assert.deepEqual(probeReply.addresses, [{ kind: 'wifi', address: '127.0.0.1' }]);
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'l10n.dart';
 import 'theme.dart';
 
 /// Builds the display list of a session transcript from the raw bridge blocks.
@@ -98,10 +99,10 @@ WorkCounts _countWork(List<WorkEntry> entries) {
 
 /// "Called 3 tools, read 2 files, edited 1 file" — the Bionic wording.
 String workCountsLabel(WorkCounts c) {
-  if (c.tools == 0) return 'Worked';
-  final parts = <String>['Called ${c.tools} ${c.tools == 1 ? 'tool' : 'tools'}'];
-  if (c.readFiles > 0) parts.add('read ${c.readFiles} ${c.readFiles == 1 ? 'file' : 'files'}');
-  if (c.editedFiles > 0) parts.add('edited ${c.editedFiles} ${c.editedFiles == 1 ? 'file' : 'files'}');
+  if (c.tools == 0) return L10n.t('Worked');
+  final parts = <String>[L10n.t('Called ${c.tools} ${c.tools == 1 ? 'tool' : 'tools'}')];
+  if (c.readFiles > 0) parts.add(L10n.t('read ${c.readFiles} ${c.readFiles == 1 ? 'file' : 'files'}'));
+  if (c.editedFiles > 0) parts.add(L10n.t('edited ${c.editedFiles} ${c.editedFiles == 1 ? 'file' : 'files'}'));
   return parts.join(', ');
 }
 
@@ -160,7 +161,7 @@ class WorkGroupItem extends TranscriptItem {
 /// Label of a work-trace group header.
 String workGroupLabel(WorkGroupItem g) {
   final ms = g.durationMs;
-  if (ms != null) return 'Worked for ${formatDuration(ms.toDouble())}';
+  if (ms != null) return L10n.t('Worked for ${formatDuration(ms.toDouble())}');
   return workCountsLabel(g.counts);
 }
 

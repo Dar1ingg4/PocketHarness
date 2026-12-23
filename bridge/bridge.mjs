@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.1.0
+ * PocketHarness gateway v2.1.1
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -66,7 +66,7 @@ import { createAuditLog, formatAuditEvent } from './audit.mjs';
 import { createDiscoveryResponder, buildDiscoveryAnswer } from './discovery.mjs';
 import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -657,7 +657,8 @@ async function handle(req, res) {
           return;
         }
         try {
-          sendJson(req, res, 200, await adapter.billing());
+          const fresh = url.searchParams.get('fresh') === '1' || url.searchParams.get('fresh') === 'true';
+          sendJson(req, res, 200, await adapter.billing({ fresh }));
         } catch (e) {
           if (e && typeof e.status === 'number' && e.code) sendAdapterError(req, res, e);
           else sendJson(req, res, 502, { ok: false, error: e.message || String(e) });
@@ -1657,6 +1658,9 @@ async function main() {
     console.log(`Access admin page:  ${scheme}://127.0.0.1:${port}/admin`);
     console.log(`Connections window: ${scheme}://127.0.0.1:${port}/connections  (open bridge\\connections.cmd)`);
     console.log(`Phone pairing QR:   ${scheme}://127.0.0.1:${port}/pair  (one-time code, 5 minutes)`);
+    if (process.platform === 'win32') {
+      console.log('Tray icon:          bridge\\tray.cmd  (Windows: status, Tailscale / Wi-Fi switches, pairing requests)');
+    }
     console.log(`LAN discovery:      ${state.discoveryEnabled ? `on (UDP ${port})` : 'off'}`);
     if (legacyHost) {
       console.log(`Listening on ${scheme}://${legacyHost}:${port} (fixed bind: Tailscale / Wi-Fi switching is off)`);

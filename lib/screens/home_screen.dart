@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../widgets/l10n_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
@@ -612,7 +613,7 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         toolbarHeight: 60,
         leading: IconButton(
-          tooltip: 'Menu',
+          tooltip: tr(context, 'Menu'),
           icon: const Icon(Icons.menu_rounded, color: BColor.dim),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
@@ -655,7 +656,7 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           if (_canSend)
             IconButton(
-              tooltip: 'New chat',
+              tooltip: tr(context, 'New chat'),
               icon: const Icon(Icons.add_rounded),
               onPressed: _creatingChat ? null : _newChat,
             ),
@@ -666,12 +667,12 @@ class _HomeScreenState extends State<HomeScreen> {
             )
           else
             IconButton(
-              tooltip: 'Refresh',
+              tooltip: tr(context, 'Refresh'),
               icon: const Icon(Icons.refresh_rounded),
               onPressed: _accessRevoked ? _reconnect : () => _load(silent: _projects.isNotEmpty),
             ),
           IconButton(
-            tooltip: 'Connection',
+            tooltip: tr(context, 'Connection'),
             icon: const Icon(Icons.settings_outlined),
             onPressed: _openSettings,
           ),
@@ -780,7 +781,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: const Text('Update'),
               ),
               IconButton(
-                tooltip: 'Dismiss',
+                tooltip: tr(context, 'Dismiss'),
                 icon: const Icon(Icons.close_rounded, size: 18, color: BColor.dim),
                 onPressed: () => setState(() => _dismissedUpdateVersion = update.version),
               ),

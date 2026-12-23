@@ -1410,6 +1410,53 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
   state.uploads = uploads;
 
   let slashCache = null;
+  let billingRefresh = null;
+
+  // Bionic only refreshes its cloud-account cache (plan + usage limits) when
+  // the Billing tab of the settings is opened. The cache file itself can be
+  // hours old, so when the phone asks for limits and the snapshot is stale we
+  // open that tab through CDP for a second (Bionic fetches fresh numbers and
+  // rewrites the file) and return to the route the user was on.
+  const BILLING_TTL_MS = 60 * 1000;
+  const BILLING_REFRESH_TIMEOUT_MS = 6000;
+  const billingFile = () => path.join(state.bionicHome, 'apps', 'bionic', '.internal', 'cloud-account.json');
+  const readBillingCache = () => {
+    try {
+      const raw = JSON.parse(fs.readFileSync(billingFile(), 'utf8'));
+      const gen = raw && raw.payload && typeof raw.payload.generatedAtIso === 'string' ? raw.payload.generatedAtIso : '';
+      return { raw, gen };
+    } catch {
+      return { raw: null, gen: '' };
+    }
+  };
+  const billingIsFresh = (gen) => {
+    const t = Date.parse(gen || '');
+    return Number.isFinite(t) && Date.now() - t < BILLING_TTL_MS;
+  };
+  const refreshBillingViaUi = async (beforeGen) => {
+    if (!cdp) return;
+    const st = await cdp.status();
+    if (!st.available || !st.target) return;
+    const prev = await cdp.evaluate('location.hash', { timeoutMs: 4000 });
+    if (typeof prev !== 'string') return;
+    // The Billing tab fetches on open; if it is already open, don't reopen it.
+    if (prev.startsWith('#/settings/cloud')) return;
+    let navigated = false;
+    try {
+      await cdp.evaluate("location.hash = '#/settings/cloud'", { timeoutMs: 4000 });
+      navigated = true;
+      const deadline = Date.now() + BILLING_REFRESH_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 180));
+        const cur = readBillingCache();
+        if (cur.gen && cur.gen !== beforeGen) return;
+      }
+    } finally {
+      if (navigated) {
+        try { await cdp.evaluate(`location.hash = ${JSON.stringify(prev)}`, { timeoutMs: 4000 }); } catch {}
+      }
+    }
+  };
 
   return {
     id: 'bionic',
@@ -1472,15 +1519,21 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
     },
 
     // Plan and usage limits from the cloud account cache Bionic writes.
-    async billing() {
-      const file = path.join(state.bionicHome, 'apps', 'bionic', '.internal', 'cloud-account.json');
-      let raw;
-      try {
-        raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      } catch {
-        return { ok: true, supported: true, available: false, limits: [] };
+    // `fresh` forces a refresh even when the cached snapshot is still young.
+    async billing({ fresh = false } = {}) {
+      let cur = readBillingCache();
+      if (fresh || !billingIsFresh(cur.gen)) {
+        if (!billingRefresh) {
+          const beforeGen = cur.gen;
+          billingRefresh = (async () => {
+            try { await refreshBillingViaUi(beforeGen); } catch { /* fall back to the cached file */ }
+          })().finally(() => { billingRefresh = null; });
+        }
+        await billingRefresh;
+        cur = readBillingCache();
       }
-      return billingPayload(raw);
+      if (!cur.raw) return { ok: true, supported: true, available: false, limits: [] };
+      return billingPayload(cur.raw);
     },
 
     async controlStatus() {

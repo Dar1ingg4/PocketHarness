@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'l10n.dart';
+
 /// Dark palette tuned to look at home next to desktop agent harnesses.
 abstract final class BColor {
   static const bg = Color(0xFF14191D);
@@ -111,13 +113,13 @@ String formatTokens(int? n) {
 String formatAgo(int? ms) {
   if (ms == null || ms <= 0) return '';
   final d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
-  if (d.inSeconds < 60) return 'now';
+  if (d.inSeconds < 60) return L10n.t('now');
   if (d.inMinutes < 60) return '${d.inMinutes}m';
   if (d.inHours < 24) return '${d.inHours}h';
   if (d.inDays < 7) return '${d.inDays}d';
   final dt = DateTime.fromMillisecondsSinceEpoch(ms);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return '${months[dt.month - 1]} ${dt.day}';
+  return '${L10n.t(months[dt.month - 1])} ${dt.day}';
 }
 
 String formatDuration(double? ms) {

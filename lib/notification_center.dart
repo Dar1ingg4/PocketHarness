@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'l10n.dart';
+
 import 'api.dart';
 import 'app_settings.dart';
 import 'auto_compact.dart';
@@ -499,11 +501,11 @@ class NotificationCenter with WidgetsBindingObserver {
     _workingNotified.add(key);
     final actions = <PhNotificationAction>[];
     if (client.can('send') && client.harnessCan('interrupt')) {
-      actions.add(const PhNotificationAction(id: 'stop', label: 'Stop', payload: {'kind': 'working'}));
+      actions.add(PhNotificationAction(id: 'stop', label: L10n.t('Stop'), payload: const {'kind': 'working'}));
     }
     unawaited(_notif.show(
       id: sessionNotificationId(s.sessionId),
-      title: 'Agent is working',
+      title: L10n.t('Agent is working'),
       body: s.title,
       bigText: s.title,
       actions: actions,
@@ -524,7 +526,7 @@ class NotificationCenter with WidgetsBindingObserver {
     final projectId = snap?.projectId ?? _projectOf(sessionId);
     if (projectId == null || projectId.isEmpty) return;
     final sessionTitle = snap?.title ?? '';
-    final headline = (p != null && p.title.isNotEmpty) ? p.title : 'The agent is waiting for your approval';
+    final headline = (p != null && p.title.isNotEmpty) ? p.title : L10n.t('The agent is waiting for your approval');
     final details = <String>[];
     if (p != null) {
       if (p.question.isNotEmpty) {
@@ -553,7 +555,7 @@ class NotificationCenter with WidgetsBindingObserver {
     _workingNotified.remove(sessionKey(projectId, sessionId));
     unawaited(_notif.show(
       id: sessionNotificationId(sessionId),
-      title: 'Approval needed',
+      title: L10n.t('Approval needed'),
       body: headline,
       bigText: big,
       actions: actions,
@@ -628,13 +630,13 @@ class NotificationCenter with WidgetsBindingObserver {
     final host = hostname.trim().isNotEmpty
         ? hostname.trim()
         : (Uri.tryParse(client.baseUrl)?.host ?? client.baseUrl);
-    var s = 'Connected to $host';
+    var s = L10n.t('Connected to $host');
     final c = _control;
     if (c != null && c.usable) {
       if (c.pending != null) {
-        s += ' · approval needed';
+        s += L10n.t(' · approval needed');
       } else if (c.composer?.isInterrupt == true) {
-        s += ' · agent is working';
+        s += L10n.t(' · agent is working');
       }
     }
     return s;

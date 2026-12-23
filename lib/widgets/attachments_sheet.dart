@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 
 import '../api.dart';
 import '../control_text.dart';
@@ -249,7 +250,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                       ),
                     ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: tr(context, 'Close'),
                     icon: const Icon(Icons.close_rounded, size: 21, color: BColor.dim),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -361,7 +362,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
           trailing: _removingId == f.id
               ? const SizedBox(width: 36, height: 36, child: Padding(padding: EdgeInsets.all(9), child: CircularProgressIndicator(strokeWidth: 2)))
               : IconButton(
-                  tooltip: 'Delete from storage',
+                  tooltip: tr(context, 'Delete from storage'),
                   icon: const Icon(Icons.delete_outline_rounded, size: 19, color: BColor.muted),
                   onPressed: _removingId != null ? null : () => _removeUserFile(f),
                 ),
@@ -382,7 +383,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
             children: [
               IconButton(
                 key: const ValueKey('attach-host-up'),
-                tooltip: 'Up one folder',
+                tooltip: tr(context, 'Up one folder'),
                 icon: const Icon(Icons.arrow_upward_rounded, size: 20, color: BColor.dim),
                 onPressed: (l?.parent != null && !_hostLoading) ? () => _loadHost(l!.parent) : null,
               ),
@@ -396,7 +397,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                 ),
               ),
               IconButton(
-                tooltip: 'Refresh',
+                tooltip: tr(context, 'Refresh'),
                 icon: const Icon(Icons.refresh_rounded, size: 20, color: BColor.dim),
                 onPressed: _hostLoading ? null : () => _loadHost(l?.path),
               ),

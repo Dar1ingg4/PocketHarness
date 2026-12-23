@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 import 'package:flutter/services.dart';
 
 import '../auto_compact.dart';

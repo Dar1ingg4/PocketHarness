@@ -4,6 +4,59 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.1.1
+
+### Windows tray icon (`bridge\tray.cmd`)
+
+- New optional **system tray icon** for the PC (Windows, PowerShell + WinForms,
+  no dependencies): `bridge\tray.cmd` (or `powershell -ExecutionPolicy Bypass
+  -File bridge\tray.ps1`). The icon colour shows the gateway state — blue:
+  listening, amber: a device is waiting for approval, gray: no listeners,
+  red: gateway not running.
+- **Left click** opens a dark popup styled like the Connections window:
+  gateway status and address, pending access requests with device name,
+  platform, IP, countdown and the **Allow / Deny** buttons (with the
+  “Remember this device” checkbox, on by default), and the **Tailscale** /
+  **Wi-Fi** cards with a switch, the live `IP:port`, the numbered ✓/✗
+  conditions and the **Allow…** firewall button when needed. Footer buttons:
+  **Pair phone…**, **Connections**, **Admin** (in an Edge app window when
+  Edge is installed).
+- **Right click** opens a menu: gateway status, pending access request,
+  Tailscale / Wi‑Fi toggles with their unmet conditions as a tooltip, Pair a
+  phone, Open Connections, Open admin page, Refresh now, Quit.
+- A **new access request** plays a sound and pops the popup open; a single
+  instance is enforced (mutex), activity is logged to `~/.pocketharness/tray.log`.
+  The gateway banner now mentions the tray launcher.
+- `tray.ps1 -SelfTest [-Port N] [-RenderOut file.png]` prints the live state
+  and the popup hit boxes as JSON and can render the popup to a PNG (used for
+  automated checks without showing a window).
+
+### Usage limits refresh
+
+- The **Billing / Usage limits** sheet now shows fresh numbers: Bionic only
+  refreshes its `cloud-account.json` cache when its Billing settings tab is
+  opened, so the gateway opens that tab briefly through CDP (about a second),
+  waits for the cache to update and returns to the route the user was on. The
+  live app state (open tabs, current chat) is preserved. Cached data younger
+  than 60 s is reused; the **Refresh** button in the sheet forces a refresh
+  (`GET /api/control/billing?fresh=1`).
+
+### UI localization
+
+- The app is now localized: **English, Русский, Deutsch, Español, Polski,
+  日本語, 中文 (简体)**. Language picker: **Settings → Language** — System
+  (follows the phone) or an explicit language; the UI switches instantly
+  without restarting.
+- Everything is translated through a lightweight table keyed by the English
+  source text (`lib/l10n.dart` + `lib/l10n/<lang>.dart`, placeholders `{0}`,
+  `{1}`); every `Text` widget goes through `lib/widgets/l10n_text.dart`, and
+  tooltips, input hints, Android notifications, voice-problem dialogs, update
+  errors and the transcript labels (“Worked for …”, “Called N tools, read M
+  files”) are translated too. Unknown strings fall back to English; agent
+  output is never translated. Month names in relative times are localized.
+- Adding another language = one new `lib/l10n/<code>.dart` file + an entry in
+  `L10n.tables` and `L10n.nativeNames`.
+
 ## 2.1.0
 
 ### Notifications (Android)

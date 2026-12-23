@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 
 import '../api.dart';
 import '../control_text.dart';
@@ -168,7 +169,7 @@ class _ModelSheetState extends State<ModelSheet> {
                       child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                     ),
                   IconButton(
-                    tooltip: 'Refresh models',
+                    tooltip: tr(context, 'Refresh models'),
                     icon: const Icon(Icons.refresh_rounded),
                     onPressed: _loading || _busy ? null : _load,
                   ),
@@ -181,7 +182,7 @@ class _ModelSheetState extends State<ModelSheet> {
                 onChanged: (v) => setState(() => _query = v),
                 style: const TextStyle(fontSize: 14.5, color: BColor.text),
                 decoration: InputDecoration(
-                  hintText: 'Filter models',
+                  hintText: tr(context, 'Filter models'),
                   prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                   isDense: true,

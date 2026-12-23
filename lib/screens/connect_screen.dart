@@ -1,7 +1,8 @@
 import 'dart:io' show Platform;
 
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../widgets/l10n_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
@@ -393,7 +394,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   Row(
                     children: [
                       IconButton(
-                        tooltip: 'Menu',
+                        tooltip: tr(context, 'Menu'),
                         icon: const Icon(Icons.menu_rounded, color: BColor.dim),
                         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                       ),
@@ -430,12 +431,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       }
                     },
                     style: const TextStyle(fontSize: 15),
-                    decoration: const InputDecoration(
-                      labelText: 'PC address',
+                    decoration: InputDecoration(
+                      labelText: tr(context, 'PC address'),
                       hintText: '100.64.0.10:8787',
-                      prefixIcon: Icon(Icons.lan_outlined),
-                      helperText: 'IP or host:port — no http:// needed.',
-                      helperStyle: TextStyle(color: BColor.muted, fontSize: 12),
+                      prefixIcon: const Icon(Icons.lan_outlined),
+                      helperText: tr(context, 'IP or host:port — no http:// needed.'),
+                      helperStyle: const TextStyle(color: BColor.muted, fontSize: 12),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -480,11 +481,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       textInputAction: TextInputAction.next,
                       style: const TextStyle(fontSize: 15),
                       decoration: InputDecoration(
-                        labelText: 'Remote-control password',
-                        hintText: 'set on the PC',
+                        labelText: tr(context, 'Remote-control password'),
+                        hintText: tr(context, 'set on the PC'),
                         prefixIcon: const Icon(Icons.lock_outline_rounded),
                         suffixIcon: IconButton(
-                          tooltip: _obscure ? 'Show password' : 'Hide password',
+                          tooltip: tr(context, _obscure ? 'Show password' : 'Hide password'),
                           icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                           onPressed: () => setState(() => _obscure = !_obscure),
                         ),
@@ -496,12 +497,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => _busy ? null : _requestAccess(),
                       style: const TextStyle(fontSize: 15),
-                      decoration: const InputDecoration(
-                        labelText: 'Device name',
+                      decoration: InputDecoration(
+                        labelText: tr(context, 'Device name'),
                         hintText: 'Pixel 8',
-                        prefixIcon: Icon(Icons.phone_android_rounded),
-                        helperText: 'Shown on the PC in the approval request',
-                        helperStyle: TextStyle(color: BColor.muted, fontSize: 12),
+                        prefixIcon: const Icon(Icons.phone_android_rounded),
+                        helperText: tr(context, 'Shown on the PC in the approval request'),
+                        helperStyle: const TextStyle(color: BColor.muted, fontSize: 12),
                       ),
                     ),
                   ],
@@ -678,7 +679,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
             ),
             IconButton(
-              tooltip: 'Forget the QR code',
+              tooltip: tr(context, 'Forget the QR code'),
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -716,7 +717,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: tr(context, 'Close'),
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
@@ -737,7 +738,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   style: const TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
                 ),
                 trailing: IconButton(
-                  tooltip: 'Save to Quick connect',
+                  tooltip: tr(context, 'Save to Quick connect'),
                   icon: const Icon(Icons.add_circle_outline_rounded, size: 20, color: BColor.dim),
                   onPressed: _busy ? null : () => _saveFound(h),
                 ),
@@ -757,11 +758,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
           children: [
             const Icon(Icons.bolt_rounded, size: 16, color: BColor.amber),
             const SizedBox(width: 4),
-            const Text(
-              'Quick connect',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim),
+            const Expanded(
+              child: Text(
+                'Quick connect',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim),
+              ),
             ),
-            const Spacer(),
             TextButton.icon(
               onPressed: _busy ? null : () => _addHostDialog(),
               icon: const Icon(Icons.add_rounded, size: 17),
@@ -858,7 +862,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                               style: const TextStyle(fontSize: 12, color: BColor.dim, fontFamily: 'monospace'),
                             ),
                             trailing: IconButton(
-                              tooltip: 'Remove',
+                              tooltip: tr(context, 'Remove'),
                               icon: const Icon(Icons.delete_outline_rounded, size: 19, color: BColor.muted),
                               onPressed: _busy ? null : () => _removeHost(h),
                             ),
@@ -1019,10 +1023,10 @@ class _HostEditorDialogState extends State<_HostEditorDialog> {
               autocorrect: false,
               enableSuggestions: false,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'IP address or host',
+              decoration: InputDecoration(
+                labelText: tr(context, 'IP address or host'),
                 hintText: '100.64.0.10',
-                prefixIcon: Icon(Icons.lan_outlined),
+                prefixIcon: const Icon(Icons.lan_outlined),
               ),
             ),
             const SizedBox(height: 12),
@@ -1030,10 +1034,10 @@ class _HostEditorDialogState extends State<_HostEditorDialog> {
               controller: _portCtrl,
               keyboardType: TextInputType.number,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Port',
+              decoration: InputDecoration(
+                labelText: tr(context, 'Port'),
                 hintText: '8787',
-                prefixIcon: Icon(Icons.numbers_rounded),
+                prefixIcon: const Icon(Icons.numbers_rounded),
               ),
             ),
             const SizedBox(height: 12),
@@ -1041,10 +1045,10 @@ class _HostEditorDialogState extends State<_HostEditorDialog> {
               controller: _nameCtrl,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submit(),
-              decoration: const InputDecoration(
-                labelText: 'Name (optional)',
-                hintText: 'Home PC',
-                prefixIcon: Icon(Icons.label_outline_rounded),
+              decoration: InputDecoration(
+                labelText: tr(context, 'Name (optional)'),
+                hintText: tr(context, 'Home PC'),
+                prefixIcon: const Icon(Icons.label_outline_rounded),
               ),
             ),
             if (_error != null)

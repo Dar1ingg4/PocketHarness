@@ -400,9 +400,16 @@ class ApiClient {
 
   /// `GET /api/control/billing` — plan and usage limits of the harness
   /// account (Bionic: the Billing tab of the settings).
-  Future<BillingInfo> billing() async {
+  ///
+  /// [fresh] asks the gateway to refresh a stale harness cache right now
+  /// (Bionic: the gateway briefly opens the Billing tab for it).
+  Future<BillingInfo> billing({bool fresh = false}) async {
     try {
-      final j = await _get('/api/control/billing', timeout: const Duration(seconds: 15));
+      final j = await _get(
+        '/api/control/billing',
+        query: fresh ? const {'fresh': '1'} : null,
+        timeout: const Duration(seconds: 25),
+      );
       return BillingInfo.fromJson(j);
     } on ApiException catch (e) {
       if (e.statusCode == 404) return BillingInfo.unsupported;

@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_text.dart';
 
 import '../auto_compact.dart';
 import '../control_text.dart';
@@ -250,7 +251,7 @@ class ComposerBar extends StatelessWidget {
             onChanged: onChanged,
             style: const TextStyle(fontSize: 15, height: 1.4, color: BColor.text),
             decoration: InputDecoration(
-              hintText: hint,
+              hintText: tr(context, hint),
               hintStyle: const TextStyle(fontSize: 15, color: BColor.muted),
               filled: false,
               isDense: true,
@@ -268,7 +269,7 @@ class ComposerBar extends StatelessWidget {
                 if (onAttachTap != null)
                   _ComposerIconButton(
                     key: const ValueKey('composer-attach'),
-                    tooltip: 'Attach files',
+                    tooltip: tr(context, 'Attach files'),
                     icon: Icons.attach_file_rounded,
                     busy: uploading,
                     onTap: enabled && !uploading ? onAttachTap : null,
@@ -292,7 +293,7 @@ class ComposerBar extends StatelessWidget {
                 if (onVoiceTap != null)
                   _ComposerIconButton(
                     key: const ValueKey('composer-voice'),
-                    tooltip: voiceListening ? 'Stop dictation' : 'Dictate a message',
+                    tooltip: tr(context, voiceListening ? 'Stop dictation' : 'Dictate a message'),
                     icon: voiceListening ? Icons.stop_circle_rounded : Icons.mic_none_rounded,
                     color: voiceListening ? BColor.red : BColor.dim,
                     busy: voiceBusy,
@@ -302,7 +303,7 @@ class ComposerBar extends StatelessWidget {
                 if (showStop)
                   _RoundButton(
                     key: const ValueKey('composer-stop'),
-                    tooltip: 'Stop',
+                    tooltip: tr(context, 'Stop'),
                     icon: Icons.stop_rounded,
                     background: BColor.panelHi,
                     foreground: BColor.text,
@@ -312,7 +313,7 @@ class ComposerBar extends StatelessWidget {
                 else
                   _RoundButton(
                     key: const ValueKey('composer-send'),
-                    tooltip: working ? 'Add to send queue' : 'Send',
+                    tooltip: tr(context, working ? 'Add to send queue' : 'Send'),
                     icon: working ? Icons.playlist_add_rounded : Icons.arrow_upward_rounded,
                     background: canSend ? BColor.accent : BColor.panelHi,
                     foreground: canSend ? Colors.white : BColor.muted,
@@ -425,8 +426,8 @@ class _AutoCompactButton extends StatelessWidget {
     return _ComposerIconButton(
       key: const ValueKey('composer-auto-compact'),
       tooltip: enabled
-          ? 'Auto-compact: on at ${formatTokens(config.threshold)} tokens'
-          : 'Auto-compact: off',
+          ? tr(context, 'Auto-compact: on at ${formatTokens(config.threshold)} tokens')
+          : tr(context, 'Auto-compact: off'),
       icon: Icons.compress_rounded,
       color: enabled ? BColor.accent : BColor.dim,
       onTap: onTap,
@@ -462,7 +463,7 @@ class _ShellModeButton extends StatelessWidget {
     }
     return _ComposerIconButton(
       key: const ValueKey('composer-shell'),
-      tooltip: 'Shell mode: ${info.label}',
+      tooltip: tr(context, 'Shell mode: ${info.label}'),
       icon: icon,
       color: color,
       onTap: onTap,

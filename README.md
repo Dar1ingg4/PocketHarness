@@ -231,6 +231,21 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   network, Tailscale reconnect), the listener moves to the new address within
   a few seconds.
 
+**Windows tray icon**
+
+- **`bridge\tray.cmd`** starts a tray icon for the PC (PowerShell + WinForms,
+  nothing to install). Its colour is the state: blue — listening, amber — a
+  device is waiting for approval, gray — no listeners, red — gateway not
+  running. **Left click** opens a popup in the Connections style: gateway
+  status, pending access requests (device, platform, IP, countdown, **Allow /
+  Deny**, “Remember this device” on by default), Tailscale / Wi-Fi cards with
+  a switch, the live `IP:port`, the ✓/✗ conditions and the firewall **Allow…**
+  button; footer: **Pair phone…**, **Connections**, **Admin** (Edge app window
+  when Edge is installed). **Right click** opens a quick menu with the same
+  switches (unmet conditions in the tooltip), Refresh now and Quit. A new
+  access request plays a sound and pops the popup open. Log:
+  `~/.pocketharness/tray.log`; single instance.
+
 **Connect screen**
 
 - Enter only **IP and port** — `100.64.0.10:8787`, no `http://` needed
@@ -823,6 +838,8 @@ bridge/
   net.mjs                 PC listeners: interface detection, Windows firewall probe (netsh/PowerShell), status conditions, listener manager
   connections.html        Connections window: Tailscale / Wi-Fi switches, live IP:port, numbered conditions (✓/✗)
   connections.cmd         Windows launcher: opens the Connections window as a small Edge app window
+  tray.ps1                Windows tray icon: state, pending access requests (Allow/Deny), Tailscale / Wi-Fi switches, menu, notifications
+  tray.cmd                Windows launcher: starts the tray icon hidden (powershell -File tray.ps1)
   pair.html               pairing page http://127.0.0.1:8787/pair: QR code, one-time code, addresses (loopback only)
   qr.mjs                  pairing URI, QR module matrix and SVG (vendored MIT qrcode-generator, vendor/)
   discovery.mjs           UDP LAN discovery responder (probe → hostname/addresses/harness)
@@ -852,6 +869,9 @@ lib/
   widgets/attachments_sheet.dart  Attach files sheet: user storage (upload/list/delete) + host storage (folder browser)
   widgets/auto_compact_sheet.dart  Auto-compact sheet: per-session switch + context threshold
   widgets/limits_sheet.dart       Billing-style sheet: plan and weekly / 5-hour usage limits
+  l10n.dart               UI localization engine (English source keys, {0} placeholders, System + per-language picker)
+  l10n/*.dart             translation tables: ru, de, es, pl, ja, zh (add a file + a table entry for a new language)
+  widgets/l10n_text.dart  drop-in Text widget that translates its string at build time
   theme.dart              palette
   screens/                connect / qr_scan (camera QR scanner) / access_pending / home (sidebar) / session (transcript + composer)
   widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets,
