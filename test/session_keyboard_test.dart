@@ -227,11 +227,15 @@ void main() {
     expect(_composerFocused(tester), isFalse);
     expect(tester.testTextInput.isVisible, isFalse);
 
-    // Same for the auto-compact sheet (opened while typing).
+    // Same for the packed actions menu → auto-compact sheet (opened while typing).
     await tester.tap(find.byType(TextField).first);
     await tester.pump();
     await _pumpFor(tester, 250);
     expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.byKey(const ValueKey('composer-more-actions')));
+    await _pumpFor(tester, 600);
+    expect(find.byKey(const ValueKey('composer-auto-compact')), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
     await tester.tap(find.byKey(const ValueKey('composer-auto-compact')));
     await _pumpFor(tester, 600);
     expect(find.text('Auto-compact'), findsOneWidget);

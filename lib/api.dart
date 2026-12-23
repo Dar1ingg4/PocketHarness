@@ -84,6 +84,13 @@ class ApiClient {
   String token;
   final http.Client _http;
 
+  bool _closed = false;
+
+  /// True after [close]: the session is over and in-flight requests fail with
+  /// a "connection closed" [ApiException] (code `client_closed`) that screens
+  /// must ignore instead of showing it to the user.
+  bool get isClosed => _closed;
+
   /// Optional factory for the SSE transport (tests inject a fake stream).
   final http.Client Function()? sseClientFactory;
 
@@ -165,11 +172,14 @@ class ApiClient {
     return '';
   }
 
+  ApiException _closedError() => ApiException('Connection closed', 0, 'client_closed');
+
   Future<Map<String, dynamic>> _get(
     String path, {
     Map<String, String>? query,
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (_closed) throw _closedError();
     http.Response res;
     try {
       res = await _http.get(_uri(path, query), headers: authHeaders).timeout(timeout);
@@ -181,6 +191,9 @@ class ApiClient {
       throw ApiException('TLS handshake failed');
     } on HttpException catch (e) {
       throw ApiException('HTTP error: ${e.message}');
+    } on http.ClientException catch (e) {
+      if (_closed) throw _closedError();
+      throw ApiException('HTTP request failed: ${e.message}');
     }
     Map<String, dynamic>? j;
     try {
@@ -207,6 +220,7 @@ class ApiClient {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 45),
   }) async {
+    if (_closed) throw _closedError();
     http.Response res;
     try {
       res = await _http
@@ -222,6 +236,9 @@ class ApiClient {
       throw ApiException('Cannot reach bridge (${e.message})');
     } on HttpException catch (e) {
       throw ApiException('HTTP error: ${e.message}');
+    } on http.ClientException catch (e) {
+      if (_closed) throw _closedError();
+      throw ApiException('HTTP request failed: ${e.message}');
     }
     Map<String, dynamic>? j;
     try {
@@ -654,6 +671,7 @@ class ApiClient {
   }
 
   void close() {
+    _closed = true;
     try {
       _events?.dispose();
     } catch (_) {}

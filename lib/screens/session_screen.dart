@@ -22,6 +22,7 @@ import '../reconnect_flow.dart';
 import '../slash_commands.dart';
 import '../theme.dart';
 import '../transcript.dart';
+import '../update_center.dart';
 import '../updater.dart';
 import '../widgets/attachments_sheet.dart';
 import '../widgets/auto_compact_sheet.dart';
@@ -1770,7 +1771,12 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   void _onDrawerChanged(bool isOpen) {
-    if (isOpen) return;
+    if (isOpen) {
+      // Opening the swipe menu: light the "Update available" row right away
+      // from the cache and refresh a stale answer silently.
+      unawaited(UpdateCenter.instance.refreshIfStale(widget.prefs));
+      return;
+    }
     // Closing the menu: the drawer's FocusScope would hand focus back to the
     // composer (the "previously focused" child) and pop the keyboard up on its
     // own. Drop the drawer's focus with the scope disposition so the route

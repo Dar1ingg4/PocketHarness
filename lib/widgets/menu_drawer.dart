@@ -18,6 +18,9 @@ import 'brand_logo.dart';
 void openConnectScreen(BuildContext context, SharedPreferences prefs, ApiClient client, {String? url}) {
   final saved = ConnectionStore.load(prefs);
   final target = url ?? saved?.baseUrl ?? client.baseUrl;
+  // Do not let a snackbar from the screen we are leaving land on the connect
+  // screen (e.g. a request that failed because the client is being closed).
+  ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
   client.close();
   Navigator.of(context).pushAndRemoveUntil(
     MaterialPageRoute(
@@ -289,12 +292,6 @@ class AppMenuDrawer extends StatelessWidget {
                 dense: true,
                 leading: Icon(Icons.tune_rounded, size: 20, color: BColor.dim),
                 title: Text('Settings', style: TextStyle(fontSize: 14, color: BColor.text)),
-                subtitle: Text(
-                  AppSettings.autoReconnectAfterStop(prefs)
-                      ? 'Auto-reconnect after Stop: on'
-                      : 'Auto-reconnect after Stop: off',
-                  style: TextStyle(fontSize: 11.5, color: BColor.dim),
-                ),
                 onTap: () {
                   onClose();
                   onShowSettings!();

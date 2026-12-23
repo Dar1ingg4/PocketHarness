@@ -583,7 +583,8 @@ void main() {
         ),
       ));
       expect(find.byKey(const ValueKey('menu-settings')), findsOneWidget);
-      expect(find.text('Auto-reconnect after Stop: off'), findsOneWidget);
+      expect(find.text('Auto-reconnect after Stop: off'), findsNothing,
+          reason: 'the Settings row in the swipe menu has no secondary line');
 
       await tester.tap(find.byKey(const ValueKey('menu-settings')));
       await tester.pumpAndSettle();

@@ -49,7 +49,8 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   meanwhile; gateways older than 1.9.0 (no `/api/events`) are polled silently.
 - Status bar with entry count and context tokens, **Load older messages**
   paging for huge sessions, images shown inline (loaded from the gateway with
-  the device token) and file chips.
+  the device token; tap an image to open it full screen — pinch to zoom, drag
+  to pan, double-tap to zoom) and file chips.
 - Any existing session can be opened.
 - **Phone-friendly transcript UX:** the composer keeps a **draft per session**
   (survives switching chats and app restarts), a **N new messages / Jump to
@@ -98,11 +99,20 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - **Shell mode** button (shield / robot / warning icon, colour shows the
   policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
   Bionic's Command approval settings (requires the `admin` permission).
-- **Auto-compact** button (left of Shell mode, compress icon, accent when on):
-  opens a sheet with a per-session switch and a context threshold in tokens
-  (default 100000). While it is on and the session is idle with context at or
-  above the threshold, the gateway runs `/compact` through the harness's own
-  command menu (needs the `send` scope and `slashCommands`; Bionic).
+- **Composer actions menu** (⋯ button left of Shell mode, accent while
+  auto-compact is on): expands the three compact buttons that used to sit in
+  the row — **Paste image from clipboard**, **Auto-compact** and **Send later**
+  (shown when there is text or an attachment). **Auto-compact** opens a sheet
+  with a per-session switch and a context threshold in tokens (default 100000);
+  while it is on and the session is idle with context at or above the
+  threshold, the gateway runs `/compact` through the harness's own command menu
+  (needs the `send` scope and `slashCommands`; Bionic).
+- **Custom accent colour** (Settings → Appearance → Accent colour): next to the
+  five presets there is a rainbow **Custom colour** slot; tapping it opens a
+  palette pop-up with a saturation/brightness field, a hue bar and a live
+  preview (sample button, link text, dot, hex value). **Apply** recolours the
+  whole app (buttons, links, selection, indicators); **Cancel** keeps the
+  previous colour.
 - **Voice dictation** (microphone): dictates into the composer using the
   phone's speech recognizer; works with existing text and appends to it. When
   the recognizer refuses with `error_permission`, the app finds out why — its
@@ -269,14 +279,20 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 **In-app updates**
 
-- On every app launch the app quietly checks GitHub Releases once in the
-  background for a newer release. If one exists, **Check for updates** in the
-  Home sidebar and in the connect screen hosts drawer under **Add host** changes
-  to **Update available** (accent icon, title and dot; the installed and new
-  versions are shown in the subtitle), and Home also shows an **Update
-  available** banner above the chats. **✕** dismisses the banner until the next
-  launch. Tapping either entry always runs a fresh check; a network error
-  never hides an update that was already found.
+- **Automatic checks**: on every app launch (unless **Settings → Updates →
+  Check for updates at startup** is turned off) the app quietly asks GitHub
+  Releases once in the background, and opening the swipe/burger menu refreshes
+  a stale answer silently (a failed check is retried after 10 s; a successful
+  answer is reused for 5 minutes). The last found release is cached on the
+  phone, so if one exists **Check for updates** in the Home sidebar and in the
+  connect screen hosts drawer under **Add host** turns into **Update
+  available** (accent icon, title and dot; installed and new versions in the
+  subtitle) the moment the menu opens — even before the network answers or
+  when the check fails — and Home also shows an **Update available** banner
+  above the chats. **✕** dismisses the banner until the next launch. Tapping
+  either entry runs a fresh check; a network error never hides an update that
+  was already found. With the startup check off, only the manual button asks
+  the release feed.
 - Tapping **Update** downloads the release APK inside the app with a progress
   bar and byte counter (Cancel works), stores it in
   `Android/data/dev.pocketharness.app/files/Download/` and hands it to the

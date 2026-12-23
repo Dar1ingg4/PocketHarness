@@ -1,11 +1,19 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_settings.dart';
 import 'updater.dart';
 
 /// Timestamp of the last successful or failed check (kept for diagnostics and
 /// backward compatibility with older app versions).
 const String kUpdateLastCheckKey = 'update_checked_at';
+
+/// Last release found to be newer than the installed app, cached so the
+/// "Update available" highlight appears the moment the swipe menu opens —
+/// even before a network check finishes (or when it fails).
+const String kUpdateCachedReleaseKey = 'update_available_v1';
 
 typedef UpdateCheckFn = Future<UpdateCheckResult> Function({String? currentVersion});
 typedef CurrentVersionFn = Future<String> Function();
@@ -19,15 +27,40 @@ typedef CurrentVersionFn = Future<String> Function();
 /// silent: network errors keep the previous state and are never shown as a
 /// blocking error. A manual **Check for updates** goes through [checkNow] and
 /// refreshes the same state.
+///
+/// Opening a swipe menu calls [refreshIfStale]: the cached release lights the
+/// indicator immediately and a stale answer is silently re-checked (after a
+/// failure the retry happens much sooner than after a successful check).
 class UpdateCenter extends ChangeNotifier {
-  UpdateCenter({UpdateCheckFn? check, CurrentVersionFn? currentVersion})
-      : _check = check ?? checkForUpdates,
-        _currentVersionFn = currentVersion ?? UpdateService.currentVersion;
+  UpdateCenter({
+    UpdateCheckFn? check,
+    CurrentVersionFn? currentVersion,
+    this.freshFor = defaultFreshFor,
+    this.retryAfterError = defaultRetryAfterError,
+  })  : _defaultCheck = check ?? checkForUpdates,
+        _defaultCurrentVersion = currentVersion ?? UpdateService.currentVersion {
+    _check = _defaultCheck;
+    _currentVersionFn = _defaultCurrentVersion;
+  }
 
   static final UpdateCenter instance = UpdateCenter();
 
-  final UpdateCheckFn _check;
-  final CurrentVersionFn _currentVersionFn;
+  /// A successful check is reused for this long when the menu is opened.
+  static const Duration defaultFreshFor = Duration(minutes: 5);
+
+  /// After a failed check the next menu open retries much sooner.
+  static const Duration defaultRetryAfterError = Duration(seconds: 10);
+
+  final UpdateCheckFn _defaultCheck;
+  final CurrentVersionFn _defaultCurrentVersion;
+
+  /// How long a successful check is reused when the menu is opened.
+  final Duration freshFor;
+
+  /// How soon the next menu open retries after a failed check.
+  final Duration retryAfterError;
+  late UpdateCheckFn _check;
+  late CurrentVersionFn _currentVersionFn;
 
   String _currentVersion = '';
   ReleaseInfo? _available;
@@ -59,6 +92,26 @@ class UpdateCenter extends ChangeNotifier {
     final f = checkNow(prefs).then<void>((_) {});
     _startupFuture = f;
     return f;
+  }
+
+  /// Called when a menu with the update row opens (swipe menu / burger menu).
+  /// Puts the cached release on screen right away and silently refreshes the
+  /// state when the previous answer is stale. Automatic network checks only
+  /// run while "Check for updates at startup" is enabled in Settings.
+  Future<void> refreshIfStale(SharedPreferences prefs) async {
+    await _applyCachedReleaseIfVersionKnown(prefs);
+    if (!AppSettings.updateCheckOnStartup(prefs)) return;
+    final running = _inFlight;
+    if (running != null) {
+      await running;
+      return;
+    }
+    final last = _lastCheckedAt;
+    if (last != null) {
+      final wait = _lastError == null ? freshFor : retryAfterError;
+      if (DateTime.now().difference(last) < wait) return;
+    }
+    await checkNow(prefs);
   }
 
   /// Runs a fresh check now and updates [available]/[currentVersion].
@@ -95,6 +148,9 @@ class UpdateCenter extends ChangeNotifier {
         notifyListeners();
       }
     }
+    // Show the last found update immediately while the network request is
+    // still in flight (or if it is going to fail).
+    _applyCachedRelease(prefs, ver);
     UpdateCheckResult r;
     try {
       r = await _check(currentVersion: ver);
@@ -108,13 +164,69 @@ class UpdateCenter extends ChangeNotifier {
     _lastCheckedAt = DateTime.now();
     _lastError = r.error;
     // A network error must not hide an update that was already found; a
-    // successful "up to date" answer clears the indicator.
-    if (r.error == null) _available = r.release;
+    // successful "up to date" answer clears the indicator and the cache.
+    if (r.error == null) {
+      _available = r.release;
+      await _writeCache(prefs, r.release);
+    }
     try {
       await prefs.setInt(kUpdateLastCheckKey, _lastCheckedAt!.millisecondsSinceEpoch);
     } catch (_) {}
     notifyListeners();
     return r;
+  }
+
+  Future<void> _applyCachedReleaseIfVersionKnown(SharedPreferences prefs) async {
+    if (_available != null) return;
+    var ver = _currentVersion;
+    if (ver.isEmpty) {
+      try {
+        ver = await _currentVersionFn();
+      } catch (_) {
+        return;
+      }
+      if (ver.isEmpty) return;
+      if (_currentVersion != ver) {
+        _currentVersion = ver;
+        notifyListeners();
+      }
+    }
+    _applyCachedRelease(prefs, ver);
+  }
+
+  void _applyCachedRelease(SharedPreferences prefs, String currentVersion) {
+    if (_available != null) return;
+    final cached = _readCachedRelease(prefs);
+    if (cached == null || cached.version.isEmpty) return;
+    if (!isNewerVersion(cached.version, currentVersion)) return;
+    _available = cached;
+    notifyListeners();
+  }
+
+  ReleaseInfo? _readCachedRelease(SharedPreferences prefs) {
+    try {
+      final raw = prefs.getString(kUpdateCachedReleaseKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return ReleaseInfo.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _writeCache(SharedPreferences prefs, ReleaseInfo? release) async {
+    try {
+      if (release == null) {
+        await prefs.remove(kUpdateCachedReleaseKey);
+      } else {
+        await prefs.setString(kUpdateCachedReleaseKey, jsonEncode(release.toJson()));
+      }
+    } catch (_) {}
+  }
+
+  @visibleForTesting
+  void configureForTests({UpdateCheckFn? check, CurrentVersionFn? currentVersion}) {
+    _check = check ?? _defaultCheck;
+    _currentVersionFn = currentVersion ?? _defaultCurrentVersion;
   }
 
   @visibleForTesting
@@ -128,6 +240,8 @@ class UpdateCenter extends ChangeNotifier {
 
   @visibleForTesting
   void resetForTests() {
+    _check = _defaultCheck;
+    _currentVersionFn = _defaultCurrentVersion;
     _currentVersion = '';
     _available = null;
     _checking = false;

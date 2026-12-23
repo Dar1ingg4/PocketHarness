@@ -804,6 +804,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _pushQuickAccess();
       } catch (e) {
         if (!mounted) return;
+        // The host was switched / the session ended: the client was closed on
+        // purpose, so an in-flight request failing is not an error to show.
+        if (widget.client.isClosed) return;
         if (e is ApiException && e.statusCode == 401) {
           // The device was disconnected on the PC (Stop in the overlay): drop the
           // stale list and stop all traffic until the user taps Reconnect.
@@ -1016,6 +1019,11 @@ class _HomeScreenState extends State<HomeScreen> {
       // Android gesture navigation owns the innermost ~20dp from the edge, so
       // widen the drag zone past it to keep swipe-to-open working.
       drawerEdgeDragWidth: 64,
+      onDrawerChanged: (open) {
+        // Opening the swipe menu: light the "Update available" row right away
+        // from the cache and refresh a stale answer silently.
+        if (open) unawaited(_updates.refreshIfStale(widget.prefs));
+      },
       appBar: AppBar(
         toolbarHeight: 60,
         leading: IconButton(

@@ -18,6 +18,20 @@ class AppSettings {
   static Future<void> setAutoReconnectAfterStop(SharedPreferences prefs, bool value) =>
       prefs.setBool(kAutoReconnectAfterStopKey, value);
 
+  // ---- Updates -------------------------------------------------------------
+
+  static const kUpdateCheckOnStartupKey = 'update_check_on_startup_v1';
+
+  /// Check GitHub Releases when the app starts and when a menu with the update
+  /// row opens, so a new version is highlighted right away. On by default;
+  /// when off the app never checks automatically and only the manual
+  /// "Check for updates" button asks the release feed.
+  static bool updateCheckOnStartup(SharedPreferences prefs) =>
+      prefs.getBool(kUpdateCheckOnStartupKey) ?? true;
+
+  static Future<void> setUpdateCheckOnStartup(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kUpdateCheckOnStartupKey, value);
+
   // ---- Notifications (agent alerts) ---------------------------------------
 
   static const kNotificationsEnabledKey = 'notifications_enabled_v1';

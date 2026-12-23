@@ -4,6 +4,56 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.2.1
+
+### Look & feel
+
+- **Custom accent colour**: the accent row in Settings → Appearance has a new
+  rainbow slot. Tapping it opens a palette pop-up with a saturation/brightness
+  field, a hue bar and a live preview (sample button, link text, dot and the
+  hex value); **Apply** makes it the app-wide accent everywhere (buttons,
+  links, selection, indicators), **Cancel** keeps the previous colour. The
+  chosen colour is remembered separately from the five presets.
+- **Settings → Updates**: a new **Check for updates at startup** switch (on by
+  default) controls automatic update checks — when off, only the manual
+  **Check for updates** button asks the release feed.
+- The **Settings** row in the swipe menu no longer has the secondary
+  "Auto-reconnect after Stop: on/off" line; the switch itself stays in
+  Settings → Connection.
+
+### Composer
+
+- **One actions button** instead of three separate buttons: the place of the
+  old Auto-compact button now holds a single **⋯ More actions** button (accent
+  while auto-compact is on). Tapping it expands a menu with the very same
+  buttons as before — **Paste image from clipboard**, **Auto-compact** (same
+  icon, colour, busy state and threshold tooltip) and **Send later** (shown
+  when there is text or an attachment). Only the packaging changed.
+- **Image viewer**: tapping an image in a session (a user message or a tool
+  result) opens it full screen on a black background; pinch to zoom, drag to
+  pan, double-tap to zoom in/out, ✕ or Back closes it.
+
+### Updates
+
+- **Highlight when the swipe menu opens**: opening the swipe/burger menu now
+  refreshes the update state silently, and the last found release is cached on
+  the phone — so **Update available** (accent row + dot) lights up the moment
+  the menu opens, even before the network answers or when the check fails, not
+  only after a manual check or download. After a failed check the next menu
+  open retries within 10 seconds; a successful answer is reused for 5 minutes.
+- Automatic checks (at startup and when the menu opens) respect the new
+  **Settings → Updates → Check for updates at startup** switch; the cached
+  highlight is still shown when it is off.
+
+### Fixes
+
+- Switching the host from an open chat (swipe menu → Change host / add host)
+  no longer shows a raw `ClientException: HTTP request failed. Client is
+  already closed.` snackbar on the Connect screen: a closed client now reports
+  a silent `client_closed` error, Home ignores results of in-flight requests
+  after the client is closed, and stale snackbars are cleared when the Connect
+  screen opens.
+
 ## 2.2.0
 
 > **Upgrading from 1.9.0 or older?** Install PocketHarness 2.2.0 fresh: after

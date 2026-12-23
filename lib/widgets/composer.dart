@@ -7,6 +7,12 @@ import '../models.dart';
 import '../quick_phrases.dart';
 import '../theme.dart';
 
+/// Values returned by the composer actions menu (the same buttons that used to
+/// sit in the composer row: paste image, auto-compact and send later).
+const String _kComposerActionPaste = 'paste-image';
+const String _kComposerActionAutoCompact = 'auto-compact';
+const String _kComposerActionSendLater = 'send-later';
+
 /// Pending approval request (elicitation) scraped from Bionic's composer.
 /// Shown right above the input, like in Bionic on the PC.
 class PendingApprovalCard extends StatelessWidget {
@@ -220,9 +226,95 @@ class ComposerBar extends StatelessWidget {
   final VoidCallback? onSendLaterTap;
   final bool scheduling;
 
-  /// Uploads an image from the phone's clipboard (null hides the button).
+  /// Uploads an image from the phone's clipboard (null hides the item).
   final VoidCallback? onPasteImage;
   final bool pasteBusy;
+
+  bool get _showPaste => onPasteImage != null;
+  bool get _showAutoCompact => autoCompact != null;
+  bool get _showSendLater => onSendLaterTap != null && (hasText || attachments.isNotEmpty);
+  bool get _hasActions => _showPaste || _showAutoCompact || _showSendLater;
+
+  /// Expands the packed actions menu above the composer. The items render the
+  /// same widgets (icon, colour, tooltip, busy state) that used to sit in the
+  /// row, so only the packaging changes.
+  Future<void> _openActionsMenu(BuildContext context) async {
+    // Drop focus before expanding so the keyboard does not come back when the
+    // menu closes.
+    FocusManager.instance.primaryFocus?.unfocus();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: Colors.black54,
+      builder: _buildActionsSheet,
+    );
+    if (choice == null) return;
+    switch (choice) {
+      case _kComposerActionPaste:
+        onPasteImage?.call();
+      case _kComposerActionAutoCompact:
+        onAutoCompactTap?.call();
+      case _kComposerActionSendLater:
+        onSendLaterTap?.call();
+    }
+  }
+
+  Widget _buildActionsSheet(BuildContext sheetCtx) {
+    final hasAtt = attachments.isNotEmpty;
+    final items = <Widget>[
+      // The exact same three buttons as before, just packed into one menu.
+      if (_showPaste)
+        _ComposerIconButton(
+          key: const ValueKey('composer-paste-image'),
+          tooltip: tr(sheetCtx, 'Paste image from clipboard'),
+          icon: Icons.content_paste_rounded,
+          busy: pasteBusy,
+          onTap: enabled && !pasteBusy && !uploading
+              ? () => Navigator.of(sheetCtx).pop(_kComposerActionPaste)
+              : null,
+        ),
+      if (_showAutoCompact)
+        _AutoCompactButton(
+          config: autoCompact!,
+          onTap: enabled && onAutoCompactTap != null
+              ? () => Navigator.of(sheetCtx).pop(_kComposerActionAutoCompact)
+              : null,
+        ),
+      if (onSendLaterTap != null && (hasText || hasAtt))
+        _ComposerIconButton(
+          key: const ValueKey('composer-send-later'),
+          tooltip: tr(sheetCtx, 'Send later'),
+          icon: Icons.schedule_send_rounded,
+          color: BColor.amber,
+          busy: scheduling,
+          onTap: enabled && !busy && !scheduling
+              ? () => Navigator.of(sheetCtx).pop(_kComposerActionSendLater)
+              : null,
+        ),
+    ];
+    return SafeArea(
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Material(
+            color: BColor.panel,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: BColor.border),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: items),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -311,14 +403,6 @@ class ComposerBar extends StatelessWidget {
                     busy: uploading,
                     onTap: enabled && !uploading ? onAttachTap : null,
                   ),
-                if (onPasteImage != null)
-                  _ComposerIconButton(
-                    key: const ValueKey('composer-paste-image'),
-                    tooltip: tr(context, 'Paste image from clipboard'),
-                    icon: Icons.content_paste_rounded,
-                    busy: pasteBusy,
-                    onTap: enabled && !pasteBusy && !uploading ? onPasteImage : null,
-                  ),
                 Flexible(
                   flex: 5,
                   child: Align(
@@ -328,22 +412,16 @@ class ComposerBar extends StatelessWidget {
                         : _ModelChip(model: modelLabel, reasoning: reasoningLabel, onTap: enabled ? onModelTap : null),
                   ),
                 ),
-                if (autoCompact != null)
-                  _AutoCompactButton(
-                    config: autoCompact!,
-                    onTap: enabled ? onAutoCompactTap : null,
+                if (_hasActions)
+                  _ComposerIconButton(
+                    key: const ValueKey('composer-more-actions'),
+                    tooltip: tr(context, 'More actions'),
+                    icon: Icons.more_horiz_rounded,
+                    color: autoCompact?.enabled == true ? BColor.accent : BColor.dim,
+                    onTap: enabled ? () => _openActionsMenu(context) : null,
                   ),
                 if (shellMode != null)
                   _ShellModeButton(mode: shellMode!, onTap: enabled ? onShellTap : null),
-                if (onSendLaterTap != null && (hasText || hasAtt))
-                  _ComposerIconButton(
-                    key: const ValueKey('composer-send-later'),
-                    tooltip: tr(context, 'Send later'),
-                    icon: Icons.schedule_send_rounded,
-                    color: BColor.amber,
-                    busy: scheduling,
-                    onTap: enabled && !busy && !scheduling ? onSendLaterTap : null,
-                  ),
                 if (onVoiceTap != null)
                   _ComposerIconButton(
                     key: const ValueKey('composer-voice'),

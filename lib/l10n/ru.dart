@@ -736,4 +736,13 @@ const Map<String, String> l10nRu = {
   'Shown as chips above the message field — tap one to insert it into the message.': 'Показываются чипами над полем ввода — нажмите, чтобы вставить в сообщение.',
   'Text size': 'Размер текста',
   'True-black background for OLED screens (saves battery in the dark).': 'Полностью чёрный фон для OLED-экранов (экономит батарею в темноте).',
+  'Pick a colour': 'Выберите цвет',
+  'Preview': 'Предпросмотр',
+  'Apply': 'Применить',
+  'Custom colour': 'Свой цвет',
+  'More actions': 'Дополнительные действия',
+  'Updates': 'Обновления',
+  'Check for updates at startup': 'Проверять обновления при запуске',
+  'Ask GitHub Releases when the app opens and highlight new versions in the menu. Turn off to check only with the manual button.': 'Запрашивать GitHub Releases при открытии приложения и подсвечивать новые версии в меню. Выключите, чтобы проверять только вручную.',
+  'View image': 'Открыть изображение',
 };

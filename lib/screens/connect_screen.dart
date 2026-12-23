@@ -462,6 +462,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
       // Android gesture navigation owns the innermost ~20dp from the edge, so
       // widen the drag zone past it to keep swipe-to-open working.
       drawerEdgeDragWidth: 64,
+      onDrawerChanged: (open) {
+        // Opening the swipe menu: light the "Update available" row right away
+        // from the cache and refresh a stale answer silently.
+        if (open) unawaited(UpdateCenter.instance.refreshIfStale(widget.prefs));
+      },
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

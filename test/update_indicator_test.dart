@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocket_harness/api.dart';
+import 'package:pocket_harness/app_settings.dart';
 import 'package:pocket_harness/screens/connect_screen.dart';
 import 'package:pocket_harness/theme.dart';
 import 'package:pocket_harness/update_center.dart';
 import 'package:pocket_harness/updater.dart';
 import 'package:pocket_harness/widgets/menu_drawer.dart';
+import 'package:pocket_harness/widgets/settings_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ReleaseInfo _release(String version) => ReleaseInfo(
@@ -20,6 +23,15 @@ ReleaseInfo _release(String version) => ReleaseInfo(
     );
 
 void main() {
+  setUp(() {
+    // Widget tests that open a swipe menu trigger refreshIfStale(); keep them
+    // offline with a fake checker that answers "up to date".
+    UpdateCenter.instance.configureForTests(
+      currentVersion: () async => '2.0.0',
+      check: ({String? currentVersion}) async => UpdateCheckResult(currentVersion: currentVersion ?? '2.0.0'),
+    );
+  });
+
   tearDown(() {
     UpdateCenter.instance.resetForTests();
   });
@@ -115,14 +127,152 @@ void main() {
       await center.checkNow(prefs);
       expect(center.lastError, isNull);
       expect(center.hasUpdate, isFalse, reason: 'up to date clears the indicator');
+      expect(prefs.getString(kUpdateCachedReleaseKey), isNull, reason: 'up to date clears the cache too');
+    });
+
+    test('a cached release lights the indicator while the network check is still running', () async {
+      final cached = _release('2.1.0');
+      SharedPreferences.setMockInitialValues({
+        kUpdateCachedReleaseKey: jsonEncode(cached.toJson()),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final gate = Completer<UpdateCheckResult>();
+      final center = UpdateCenter(
+        currentVersion: () async => '2.0.0',
+        check: ({String? currentVersion}) => gate.future,
+      );
+      addTearDown(center.dispose);
+
+      final check = center.checkNow(prefs);
+      await Future<void>.delayed(Duration.zero);
+      expect(center.hasUpdate, isTrue, reason: 'the cache shows the update before the network answers');
+      expect(center.available!.version, '2.1.0');
+
+      gate.complete(const UpdateCheckResult(currentVersion: '2.0.0', error: 'offline'));
+      await check;
+      expect(center.lastError, 'offline');
+      expect(center.hasUpdate, isTrue, reason: 'a failed check keeps the cached update');
+    });
+
+    test('a successful check caches the release for the next launch', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final center = UpdateCenter(
+        currentVersion: () async => '2.0.0',
+        check: ({String? currentVersion}) async =>
+            UpdateCheckResult(release: _release('2.1.0'), currentVersion: '2.0.0'),
+      );
+      addTearDown(center.dispose);
+
+      await center.checkNow(prefs);
+      final raw = prefs.getString(kUpdateCachedReleaseKey);
+      expect(raw, isNotNull);
+      final decoded = ReleaseInfo.fromJson(Map<String, dynamic>.from(jsonDecode(raw!) as Map));
+      expect(decoded.version, '2.1.0');
+      expect(decoded.apkUrl, 'https://example.com/pocket-harness-2.1.0.apk');
+    });
+
+    test('automatic checks are skipped when the startup check setting is off', () async {
+      final cached = _release('2.1.0');
+      SharedPreferences.setMockInitialValues({
+        AppSettings.kUpdateCheckOnStartupKey: false,
+        kUpdateCachedReleaseKey: jsonEncode(cached.toJson()),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      var calls = 0;
+      final center = UpdateCenter(
+        currentVersion: () async => '2.0.0',
+        check: ({String? currentVersion}) async {
+          calls++;
+          return const UpdateCheckResult(currentVersion: '2.0.0');
+        },
+      );
+      addTearDown(center.dispose);
+
+      await center.refreshIfStale(prefs);
+      expect(calls, 0, reason: 'no automatic network check when the setting is off');
+      expect(center.hasUpdate, isTrue, reason: 'the cached highlight is still shown');
+
+      await center.checkNow(prefs);
+      expect(calls, 1, reason: 'the manual Check for updates button still works');
+      expect(center.hasUpdate, isFalse);
+    });
+
+    test('refreshIfStale reuses a fresh answer and retries right after an error', () async {
+      final cached = _release('2.1.0');
+      SharedPreferences.setMockInitialValues({
+        kUpdateCachedReleaseKey: jsonEncode(cached.toJson()),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      var calls = 0;
+      var fail = true;
+      final center = UpdateCenter(
+        currentVersion: () async => '2.0.0',
+        retryAfterError: Duration.zero,
+        check: ({String? currentVersion}) async {
+          calls++;
+          if (fail) return const UpdateCheckResult(currentVersion: '2.0.0', error: 'offline');
+          return UpdateCheckResult(release: _release('2.1.0'), currentVersion: '2.0.0');
+        },
+      );
+      addTearDown(center.dispose);
+
+      await center.refreshIfStale(prefs);
+      expect(calls, 1);
+      expect(center.lastError, 'offline');
+      expect(center.hasUpdate, isTrue, reason: 'the cached release keeps the indicator lit after an error');
+
+      fail = false;
+      await center.refreshIfStale(prefs);
+      expect(calls, 2, reason: 'after an error the next menu open retries');
+      expect(center.lastError, isNull);
+      expect(center.hasUpdate, isTrue);
+
+      await center.refreshIfStale(prefs);
+      expect(calls, 2, reason: 'a fresh successful answer is reused when the menu opens');
     });
   });
 
   group('Update available indicator', () {
+    testWidgets('settings sheet turns automatic startup checks on and off', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      expect(AppSettings.updateCheckOnStartup(prefs), isTrue, reason: 'on by default');
+
+      await tester.pumpWidget(MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showAppSettingsSheet(ctx, prefs: prefs),
+              child: const Text('open settings'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open settings'));
+      await tester.pumpAndSettle();
+
+      final sw = find.byKey(const ValueKey('settings-update-startup'));
+      await tester.ensureVisible(sw);
+      await tester.pumpAndSettle();
+      expect(find.text('Check for updates at startup'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+
+      await tester.tap(sw);
+      await tester.pumpAndSettle();
+      expect(AppSettings.updateCheckOnStartup(prefs), isFalse);
+      expect(prefs.getBool(AppSettings.kUpdateCheckOnStartupKey), isFalse);
+      expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+
+      await tester.tap(sw);
+      await tester.pumpAndSettle();
+      expect(AppSettings.updateCheckOnStartup(prefs), isTrue);
+    });
+
     testWidgets('connect screen drawer switches "Check for updates" to "Update available" live', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      UpdateCenter.instance.resetForTests();
 
       await tester.pumpWidget(MaterialApp(home: ConnectScreen(prefs: prefs)));
       await tester.pumpAndSettle();
@@ -148,12 +298,61 @@ void main() {
       expect(find.byKey(const Key('connect-update-dot')), findsNothing);
     });
 
+    testWidgets('opening the swipe menu checks for updates and highlights a found release', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var calls = 0;
+      UpdateCenter.instance.configureForTests(
+        currentVersion: () async => '2.0.0',
+        check: ({String? currentVersion}) async {
+          calls++;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          return UpdateCheckResult(release: _release('2.1.0'), currentVersion: currentVersion ?? '2.0.0');
+        },
+      );
+
+      await tester.pumpWidget(MaterialApp(home: ConnectScreen(prefs: prefs)));
+      await tester.pumpAndSettle();
+      expect(find.text('Update available'), findsNothing);
+
+      // The check runs when the swipe menu is opened (not only after a manual
+      // check / download).
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+
+      expect(calls, 1);
+      expect(find.byKey(const Key('connect-check-updates')), findsOneWidget);
+      expect(find.text('Update available'), findsOneWidget);
+      expect(find.text('Check for updates'), findsNothing);
+      expect(find.byKey(const Key('connect-update-dot')), findsOneWidget);
+    });
+
+    testWidgets('opening the swipe menu highlights a cached update even if the network check fails',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        kUpdateCachedReleaseKey: jsonEncode(_release('2.1.0').toJson()),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      UpdateCenter.instance.configureForTests(
+        currentVersion: () async => '2.0.0',
+        check: ({String? currentVersion}) async =>
+            UpdateCheckResult(currentVersion: currentVersion ?? '2.0.0', error: 'offline'),
+      );
+
+      await tester.pumpWidget(MaterialApp(home: ConnectScreen(prefs: prefs)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Update available'), findsOneWidget);
+      expect(find.byKey(const Key('connect-update-dot')), findsOneWidget);
+    });
+
     testWidgets('app menu tile shows Update available with the new version', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final client = ApiClient(baseUrl: 'http://10.0.2.2:8787', token: 'tok', scopes: const ['view']);
       addTearDown(client.close);
-      UpdateCenter.instance.resetForTests();
       UpdateCenter.instance.seedForTests(currentVersion: '2.1.0', available: _release('2.2.0'));
 
       await tester.pumpWidget(MaterialApp(

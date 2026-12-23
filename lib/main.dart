@@ -23,10 +23,12 @@ void main() async {
   await L10n.load(prefs);
   await ThemeController.instance.load(prefs);
   unawaited(NativePlatform.init());
-  // Automatic update check on every app start. It runs in the background,
-  // never blocks the UI, and feeds the "Update available" indicator in the
-  // menus and the banner on Home.
-  unawaited(UpdateCenter.instance.checkAtStartup(prefs));
+  // Automatic update check on every app start (Settings → Updates can turn
+  // it off). It runs in the background, never blocks the UI, and feeds the
+  // "Update available" indicator in the menus and the banner on Home.
+  if (AppSettings.updateCheckOnStartup(prefs)) {
+    unawaited(UpdateCenter.instance.checkAtStartup(prefs));
+  }
   runApp(PocketHarnessApp(prefs: prefs));
 }
 

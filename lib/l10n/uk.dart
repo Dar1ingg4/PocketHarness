@@ -751,4 +751,13 @@ const Map<String, String> l10nUk = {
   'Shown as chips above the message field — tap one to insert it into the message.': 'Shown as chips above the message field — tap one to insert it into the message.',
   'Text size': 'Text size',
   'True-black background for OLED screens (saves battery in the dark).': 'True-black background for OLED screens (saves battery in the dark).',
+  'Pick a colour': 'Pick a colour',
+  'Preview': 'Preview',
+  'Apply': 'Apply',
+  'Custom colour': 'Custom colour',
+  'More actions': 'More actions',
+  'Updates': 'Updates',
+  'Check for updates at startup': 'Check for updates at startup',
+  'Ask GitHub Releases when the app opens and highlight new versions in the menu. Turn off to check only with the manual button.': 'Ask GitHub Releases when the app opens and highlight new versions in the menu. Turn off to check only with the manual button.',
+  'View image': 'View image',
 };

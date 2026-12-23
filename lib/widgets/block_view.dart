@@ -5,6 +5,7 @@ import '../api.dart';
 import '../theme.dart';
 import '../transcript.dart';
 import 'file_diff.dart';
+import 'image_viewer.dart';
 import 'markdown.dart';
 
 Map<String, dynamic> _map(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
@@ -185,37 +186,45 @@ class RemoteImage extends StatelessWidget {
     // resolve them against the gateway URL or Image.network cannot load them.
     final fullUrl = client.resolveUrl(url);
     if (fullUrl.isEmpty) return const SizedBox.shrink();
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: double.infinity),
-        child: Image.network(
-          fullUrl,
-          headers: client.authHeaders,
-          fit: BoxFit.contain,
-          loadingBuilder: (context, child, progress) {
-            if (progress == null) return child;
-            return Container(
-              height: 120,
-              alignment: Alignment.center,
-              color: BColor.codeBg,
-              child: const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
+    return Semantics(
+      button: true,
+      label: tr(context, 'View image'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => showImageViewer(context, url: fullUrl, headers: client.authHeaders),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: double.infinity),
+            child: Image.network(
+              fullUrl,
+              headers: client.authHeaders,
+              fit: BoxFit.contain,
+              loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                return Container(
+                  height: 120,
+                  alignment: Alignment.center,
+                  color: BColor.codeBg,
+                  child: const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                );
+              },
+              errorBuilder: (context, error, stack) => Container(
+                padding: const EdgeInsets.all(12),
+                color: BColor.codeBg,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.broken_image_outlined, size: 16, color: BColor.muted),
+                    SizedBox(width: 6),
+                    Text('Image unavailable', style: TextStyle(fontSize: 12, color: BColor.muted)),
+                  ],
+                ),
               ),
-            );
-          },
-          errorBuilder: (context, error, stack) => Container(
-            padding: const EdgeInsets.all(12),
-            color: BColor.codeBg,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.broken_image_outlined, size: 16, color: BColor.muted),
-                SizedBox(width: 6),
-                Text('Image unavailable', style: TextStyle(fontSize: 12, color: BColor.muted)),
-              ],
             ),
           ),
         ),

@@ -379,11 +379,13 @@ void main() {
     });
   });
 
-  group('ComposerBar auto-compact button', () {
-    testWidgets('sits to the left of the shell-mode button and reports taps', (tester) async {
+  group('ComposerBar actions menu', () {
+    testWidgets('packs paste image, auto-compact and send later into one expanding button', (tester) async {
       final controller = TextEditingController();
       final focus = FocusNode();
+      var pasteTaps = 0;
       var autoTaps = 0;
+      var laterTaps = 0;
       var shellTaps = 0;
       await tester.pumpWidget(MaterialApp(
         theme: buildAppTheme(),
@@ -391,7 +393,7 @@ void main() {
           body: ComposerBar(
             controller: controller,
             focusNode: focus,
-            hasText: false,
+            hasText: true,
             working: false,
             busy: false,
             enabled: true,
@@ -406,27 +408,64 @@ void main() {
             onShellTap: () => shellTaps++,
             autoCompact: const AutoCompactConfig(enabled: true, threshold: 100000),
             onAutoCompactTap: () => autoTaps++,
+            onPasteImage: () => pasteTaps++,
+            onSendLaterTap: () => laterTaps++,
           ),
         ),
       ));
-      final auto = find.byKey(const ValueKey('composer-auto-compact'));
+      final more = find.byKey(const ValueKey('composer-more-actions'));
       final shell = find.byKey(const ValueKey('composer-shell'));
-      expect(auto, findsOneWidget);
+      expect(more, findsOneWidget);
       expect(shell, findsOneWidget);
       expect(
-        tester.getCenter(auto).dx,
+        tester.getCenter(more).dx,
         lessThan(tester.getCenter(shell).dx),
-        reason: 'auto-compact is the button to the left of shell mode',
+        reason: 'the menu button sits where auto-compact used to be: left of shell mode',
       );
+      // Collapsed: the packed buttons no longer take space in the row.
+      expect(find.byKey(const ValueKey('composer-paste-image')), findsNothing);
+      expect(find.byKey(const ValueKey('composer-auto-compact')), findsNothing);
+      expect(find.byKey(const ValueKey('composer-send-later')), findsNothing);
+
+      // Expanding shows the very same buttons (same keys, icons and tooltips).
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final paste = find.byKey(const ValueKey('composer-paste-image'));
+      final auto = find.byKey(const ValueKey('composer-auto-compact'));
+      final later = find.byKey(const ValueKey('composer-send-later'));
+      expect(paste, findsOneWidget);
+      expect(auto, findsOneWidget);
+      expect(later, findsOneWidget);
+      expect(find.byTooltip('Paste image from clipboard'), findsOneWidget);
+      expect(find.byTooltip('Auto-compact: on at 100.0K tokens'), findsOneWidget);
+      expect(find.byTooltip('Send later'), findsOneWidget);
+      expect(find.byIcon(Icons.content_paste_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.compress_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.schedule_send_rounded), findsOneWidget);
+
       await tester.tap(auto);
+      await tester.pumpAndSettle();
       expect(autoTaps, 1);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-paste-image')));
+      await tester.pumpAndSettle();
+      expect(pasteTaps, 1);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('composer-send-later')));
+      await tester.pumpAndSettle();
+      expect(laterTaps, 1);
+
       await tester.tap(shell);
       expect(shellTaps, 1);
       controller.dispose();
       focus.dispose();
     });
 
-    testWidgets('hidden when autoCompact is null (harness without slash commands)', (tester) async {
+    testWidgets('hidden when there are no actions (harness without slash commands)', (tester) async {
       final controller = TextEditingController();
       final focus = FocusNode();
       await tester.pumpWidget(MaterialApp(
@@ -451,6 +490,7 @@ void main() {
           ),
         ),
       ));
+      expect(find.byKey(const ValueKey('composer-more-actions')), findsNothing);
       expect(find.byKey(const ValueKey('composer-auto-compact')), findsNothing);
       expect(find.byKey(const ValueKey('composer-shell')), findsOneWidget);
       controller.dispose();

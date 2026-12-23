@@ -72,6 +72,29 @@ class ReleaseInfo {
 
   bool get hasApk => apkUrl.isNotEmpty;
 
+  /// Compact JSON form used to cache the last found update between launches.
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'tag': tag,
+        'name': name,
+        'notes': notes,
+        'apk_url': apkUrl,
+        'apk_name': apkName,
+        'apk_size': apkSize,
+        'published_at': publishedAt,
+      };
+
+  factory ReleaseInfo.fromJson(Map<String, dynamic> j) => ReleaseInfo(
+        version: (j['version'] ?? '').toString(),
+        tag: (j['tag'] ?? '').toString(),
+        name: (j['name'] ?? '').toString(),
+        notes: (j['notes'] ?? '').toString(),
+        apkUrl: (j['apk_url'] ?? '').toString(),
+        apkName: (j['apk_name'] ?? '').toString(),
+        apkSize: j['apk_size'] is num ? (j['apk_size'] as num).toInt() : 0,
+        publishedAt: (j['published_at'] ?? '').toString(),
+      );
+
   factory ReleaseInfo.fromGitHubJson(Map<String, dynamic> j) {
     final tag = (j['tag_name'] ?? '').toString();
     final assets = ((j['assets'] as List?) ?? const [])
