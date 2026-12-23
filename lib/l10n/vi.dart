@@ -1,0 +1,748 @@
+// Vietnamese (vi) UI strings.
+// Keys are the English source texts; {0}, {1} are placeholders filled at runtime.
+const Map<String, String> l10nVi = {
+  // ---- shared / common ----
+  'Cancel': 'Hủy',
+  'Close': 'Đóng',
+  'Save': 'Lưu',
+  'Retry': 'Thử lại',
+  'Refresh': 'Làm mới',
+  'Back': 'Quay lại',
+  'Menu': 'Menu',
+  'Connect': 'Kết nối',
+  'Reconnect': 'Kết nối lại',
+  'Update': 'Cập nhật',
+  'Dismiss': 'Đóng',
+  'Submit': 'Gửi',
+  'Send': 'Gửi',
+  'Stop': 'Dừng',
+  'Remove': 'Xóa',
+  'Settings': 'Cài đặt',
+  'Language': 'Ngôn ngữ',
+  'System': 'Hệ thống',
+  'Test': 'Kiểm tra',
+  'Allow': 'Cho phép',
+  'Later': 'Để sau',
+  'Disconnect': 'Ngắt kết nối',
+  'Copied': 'Đã sao chép',
+  'Update available': 'Có bản cập nhật',
+  'Check for updates': 'Kiểm tra cập nhật',
+  'now': 'vừa xong',
+  'Jan': 'Th1',
+  'Feb': 'Th2',
+  'Mar': 'Th3',
+  'Apr': 'Th4',
+  'May': 'Th5',
+  'Jun': 'Th6',
+  'Jul': 'Th7',
+  'Aug': 'Th8',
+  'Sep': 'Th9',
+  'Oct': 'Th10',
+  'Nov': 'Th11',
+  'Dec': 'Th12',
+
+  // ---- connection / auth ----
+  'Server did not respond': 'Máy chủ không phản hồi',
+  'Cannot reach bridge ({0})': 'Không thể kết nối tới cổng ({0})',
+  'TLS handshake failed': 'Bắt tay TLS thất bại',
+  'HTTP error: {0}': 'Lỗi HTTP: {0}',
+  'Access denied: remote control was stopped on the PC or the token is invalid':
+      'Truy cập bị từ chối: điều khiển từ xa đã bị dừng trên PC hoặc mã thông báo không hợp lệ',
+  'Not enough permissions for this action': 'Không đủ quyền cho thao tác này',
+  'Bridge error {0}': 'Lỗi cổng {0}',
+  'Unexpected response from bridge': 'Phản hồi không mong đợi từ cổng',
+  'Could not reach the PC ({0})': 'Không thể kết nối tới PC ({0})',
+  'No remote-control password is set on the PC yet. On the PC open http://127.0.0.1:8787/admin (or run: node bridge/bridge.mjs --set-password).':
+      'PC chưa đặt mật khẩu điều khiển từ xa. Trên PC, mở http://127.0.0.1:8787/admin (hoặc chạy: node bridge/bridge.mjs --set-password).',
+  'Wrong password': 'Sai mật khẩu',
+  'The pairing code is wrong or expired. Show a fresh QR code on the PC.':
+      'Mã ghép cặp sai hoặc đã hết hạn. Hiển thị mã QR mới trên PC.',
+  'Too many wrong attempts. Try again in a few minutes.':
+      'Quá nhiều lần thử sai. Thử lại sau vài phút.',
+  'Could not request access ({0})': 'Không thể yêu cầu quyền truy cập ({0})',
+  'Could not revoke access on the PC': 'Không thể thu hồi quyền truy cập trên PC',
+  'Upload timed out': 'Tải lên quá thời gian',
+  'The file is too large (max 25 MB)': 'Tệp quá lớn (tối đa 25 MB)',
+  'This harness does not support attachments': 'Harness này không hỗ trợ tệp đính kèm',
+  'This device is not allowed to upload files (the "User files" permission is off)':
+      'Thiết bị này không được phép tải tệp lên (quyền “Tệp người dùng” đang tắt)',
+  'Upload failed ({0})': 'Tải lên thất bại ({0})',
+
+  // ---- connect screen ----
+  'PC address': 'Địa chỉ PC',
+  'IP or host:port — no http:// needed.': 'IP hoặc host:cổng — không cần http://.',
+  'Remote-control password': 'Mật khẩu điều khiển từ xa',
+  'set on the PC': 'đặt trên PC',
+  'Show password': 'Hiện mật khẩu',
+  'Hide password': 'Ẩn mật khẩu',
+  'Device name': 'Tên thiết bị',
+  'Shown on the PC in the approval request': 'Hiển thị trên PC trong yêu cầu truy cập',
+  'Request access': 'Yêu cầu truy cập',
+  'How access works': 'Cách hoạt động của quyền truy cập',
+  '1. Enter the PC address and tap Connect — or tap Scan QR code and scan the pairing QR shown on the PC (http://127.0.0.1:8787/pair). The QR carries a one-time code that works instead of the password.\n2. If the PC remembers this device, you are in — no password needed.\n3. Otherwise enter the remote-control password (set on the PC: node bridge/bridge.mjs --set-password).\n4. On the PC open http://127.0.0.1:8787/admin, choose permissions and press Approve. With “Remember this device” ticked the phone connects without a password next time.\n5. Find hosts on Wi-Fi discovers PocketHarness PCs in your local network. For access outside home Wi-Fi install Tailscale on the PC and phone (free).':
+      '1. Nhập địa chỉ PC và nhấn Kết nối — hoặc nhấn Quét mã QR và quét mã QR ghép cặp hiển thị trên PC (http://127.0.0.1:8787/pair). Mã QR chứa mã dùng một lần thay cho mật khẩu.\n2. Nếu PC nhớ thiết bị này, bạn vào ngay — không cần mật khẩu.\n3. Nếu không, hãy nhập mật khẩu điều khiển từ xa (đặt trên PC: node bridge/bridge.mjs --set-password).\n4. Trên PC, mở http://127.0.0.1:8787/admin, chọn quyền và nhấn Phê duyệt. Nếu đánh dấu “Ghi nhớ thiết bị này”, lần sau điện thoại kết nối không cần mật khẩu.\n5. Tìm máy chủ trong Wi-Fi sẽ phát hiện các PC PocketHarness trong mạng cục bộ. Để truy cập ngoài Wi-Fi nhà, hãy cài Tailscale trên PC và điện thoại (miễn phí).',
+  'Scan QR code': 'Quét mã QR',
+  'Searching…': 'Đang tìm…',
+  'Find hosts on Wi-Fi': 'Tìm máy chủ trong Wi-Fi',
+  'Forget the QR code': 'Quên mã QR',
+  'Found on this network ({0})': 'Tìm thấy trong mạng này ({0})',
+  'Save to Quick connect': 'Lưu vào Kết nối nhanh',
+  'Quick connect': 'Kết nối nhanh',
+  'Add host': 'Thêm máy chủ',
+  'No saved hosts yet. Type an address above and tap “Add host”.':
+      'Chưa có máy chủ nào được lưu. Nhập địa chỉ ở trên và nhấn “Thêm máy chủ”.',
+  'Remove from quick connect': 'Xóa khỏi kết nối nhanh',
+  'Saved hosts will appear here. Add the PC address you connect to most often for one-tap access.':
+      'Máy chủ đã lưu sẽ xuất hiện ở đây. Thêm địa chỉ PC bạn thường kết nối nhất để truy cập chỉ với một chạm.',
+  'Enter the IP address or host name': 'Nhập địa chỉ IP hoặc tên máy chủ',
+  'Port must be a number from 1 to 65535': 'Cổng phải là số từ 1 đến 65535',
+  'IP address or host': 'Địa chỉ IP hoặc máy chủ',
+  'Name (optional)': 'Tên (tùy chọn)',
+  'Home PC': 'PC ở nhà',
+  'Port': 'Cổng',
+  'Enter the PC address (IP and port), e.g. 100.64.0.10:8787':
+      'Nhập địa chỉ PC (IP và cổng), ví dụ 100.64.0.10:8787',
+  'Enter a valid address, e.g. 100.64.0.10:8787': 'Nhập địa chỉ hợp lệ, ví dụ 100.64.0.10:8787',
+  'Enter the remote-control password': 'Nhập mật khẩu điều khiển từ xa',
+  'No PocketHarness PCs found on this Wi-Fi. Check that the phone and the PC are on the same network and the gateway is running.':
+      'Không tìm thấy PC PocketHarness nào trong Wi-Fi này. Kiểm tra điện thoại và PC cùng mạng và cổng đang chạy.',
+  'Saved “{0}” to Quick connect': 'Đã lưu “{0}” vào Kết nối nhanh',
+  '{0} saved hosts': '{0} máy chủ đã lưu',
+  '{0} saved host': '{0} máy chủ đã lưu',
+  'Your AI agent harness in your pocket': 'Harness trợ lý AI của bạn trong túi',
+  'The PC does not remember this device yet. Enter the remote-control password set on the PC to send an access request.':
+      'PC chưa nhớ thiết bị này. Nhập mật khẩu điều khiển từ xa đặt trên PC để gửi yêu cầu truy cập.',
+  'Pairing code {0} from the QR will be used instead of the password':
+      'Mã ghép cặp {0} từ QR sẽ được dùng thay cho mật khẩu',
+  'Address from the QR code': 'Địa chỉ từ mã QR',
+  'Address from the QR code ({0})': 'Địa chỉ từ mã QR ({0})',
+
+  // ---- access pending ----
+  'Access denied on the PC.': 'Truy cập bị từ chối trên PC.',
+  'The request expired after 5 minutes. Try again.': 'Yêu cầu đã hết hạn sau 5 phút. Thử lại.',
+  'The request is no longer valid (the bridge may have restarted). Try again.':
+      'Yêu cầu không còn hợp lệ (cổng có thể đã khởi động lại). Thử lại.',
+  'Waiting for approval on the PC': 'Đang chờ phê duyệt trên PC',
+  'Device: {0} · bridge: {1}': 'Thiết bị: {0} · cổng: {1}',
+  'Approve this request on the PC': 'Phê duyệt yêu cầu này trên PC',
+  '1. Open http://127.0.0.1:8787/admin in a browser on the PC running the PocketHarness gateway.\n2. In “Access requests” choose permissions for this device: View, Control, Model (and Admin if needed).\n3. Tick “Remember this device” (stays approved until revoked) and press Approve.':
+      '1. Mở http://127.0.0.1:8787/admin trong trình duyệt trên PC đang chạy cổng PocketHarness.\n2. Trong “Yêu cầu truy cập”, chọn quyền cho thiết bị này: Xem, Điều khiển, Mô hình (và Quản trị nếu cần).\n3. Đánh dấu “Ghi nhớ thiết bị này” (được phê duyệt cho đến khi thu hồi) và nhấn Phê duyệt.',
+  'Waiting… request expires in {0}': 'Đang chờ… yêu cầu hết hạn sau {0}',
+  'Connection lost, retrying: {0}': 'Mất kết nối, đang thử lại: {0}',
+  'Request ID: {0}': 'ID yêu cầu: {0}',
+
+  // ---- QR scanner ----
+  'This is not a PocketHarness pairing QR code': 'Đây không phải mã QR ghép cặp PocketHarness',
+  'Scan pairing QR': 'Quét QR ghép cặp',
+  'Torch': 'Đèn pin',
+  'Switch camera': 'Chuyển camera',
+  'Camera permission is needed to scan the QR code. Allow the camera in Android settings, or type the PC address manually.':
+      'Cần quyền camera để quét mã QR. Cho phép camera trong cài đặt Android hoặc nhập địa chỉ PC thủ công.',
+  'The camera is not available on this device. Type the PC address manually.':
+      'Camera không khả dụng trên thiết bị này. Nhập địa chỉ PC thủ công.',
+  'Enter address manually': 'Nhập địa chỉ thủ công',
+  'Point the camera at the QR code on the PC pairing page (http://127.0.0.1:8787/pair)':
+      'Hướng camera vào mã QR trên trang ghép cặp của PC (http://127.0.0.1:8787/pair)',
+
+  // ---- home / projects / sessions ----
+  'Remote control was stopped on the PC. Tap Connect to sign in again.':
+      'Điều khiển từ xa đã bị dừng trên PC. Nhấn Kết nối để đăng nhập lại.',
+  'Remote control was stopped on the PC. Tap Reconnect to sign in again.':
+      'Điều khiển từ xa đã bị dừng trên PC. Nhấn Kết nối lại để đăng nhập lại.',
+  'The PC still does not let this device in. If access was revoked on the PC, tap “Change connection” and request it again with the password.':
+      'PC vẫn chưa cho thiết bị này vào. Nếu quyền truy cập đã bị thu hồi trên PC, nhấn “Đổi kết nối” và yêu cầu lại bằng mật khẩu.',
+  'The PC still does not let this device in. Wait for the PC to release it (✕ Keep) and tap Reconnect again. If access was revoked, go back and request it again with the password.':
+      'PC vẫn chưa cho thiết bị này vào. Đợi PC giải phóng nó (✕ Giữ) và nhấn Kết nối lại lần nữa. Nếu quyền truy cập đã bị thu hồi, quay lại và yêu cầu lại bằng mật khẩu.',
+  'Cannot reconnect: {0}': 'Không thể kết nối lại: {0}',
+  'Could not create a new chat': 'Không thể tạo cuộc trò chuyện mới',
+  'The new chat was created, but it is not in the list yet':
+      'Cuộc trò chuyện mới đã được tạo nhưng chưa có trong danh sách',
+  'New chat': 'Cuộc trò chuyện mới',
+  'New Chat': 'Cuộc trò chuyện mới',
+  'Projects': 'Dự án',
+  'No projects yet': 'Chưa có dự án',
+  'Chats': 'Cuộc trò chuyện',
+  'No chats yet': 'Chưa có cuộc trò chuyện',
+  'Disconnected on the PC': 'Đã ngắt kết nối trên PC',
+  'Cannot reach the bridge': 'Không thể kết nối tới cổng',
+  'Change connection': 'Đổi kết nối',
+  'Update available: v{0}': 'Có bản cập nhật: v{0}',
+  'Update available: v{0} (you have {1})': 'Có bản cập nhật: v{0} (bạn có {1})',
+  'Hide sub-sessions': 'Ẩn phiên con',
+  'Sub-sessions ({0})': 'Phiên con ({0})',
+  'No Project': 'Không có dự án',
+  'PC admin': 'Quản trị PC',
+  'Connection': 'Kết nối',
+
+  // ---- session screen ----
+  'Could not load older messages: {0}': 'Không thể tải tin nhắn cũ hơn: {0}',
+  'This device is not allowed to send tasks': 'Thiết bị này không được phép gửi tác vụ',
+  '{0} is open in Bionic on the PC — finish the choices there':
+      '{0} đang mở trong Bionic trên PC — hoàn tất lựa chọn ở đó',
+  '{0} is ready in the Bionic composer on the PC — finish and send it there':
+      '{0} đã sẵn sàng trong trình soạn Bionic trên PC — hoàn tất và gửi ở đó',
+  'Renamed this chat to “{0}”': 'Đã đổi tên cuộc trò chuyện thành “{0}”',
+  'Rename requested': 'Đã yêu cầu đổi tên',
+  '{0}: command sent to Bionic': '{0}: đã gửi lệnh tới Bionic',
+  'Could not run the command': 'Không thể chạy lệnh',
+  'Add a {0} after {1} — e.g. {2} Project notes': 'Thêm {0} sau {1} — ví dụ {2} Ghi chú dự án',
+  'Pick a command from the list above': 'Chọn một lệnh từ danh sách trên',
+  'Added to send queue': 'Đã thêm vào hàng đợi gửi',
+  'Could not send the message': 'Không thể gửi tin nhắn',
+  'This device is not allowed to manage the queue': 'Thiết bị này không được phép quản lý hàng đợi',
+  'Sent, but a copy is still in the queue — remove it manually.':
+      'Đã gửi nhưng một bản sao vẫn còn trong hàng đợi — hãy xóa thủ công.',
+  'Could not update the queue': 'Không thể cập nhật hàng đợi',
+  'Send now?': 'Gửi ngay?',
+  'This stops the current turn and sends this queued message right away. The rest of the queue stays queued.':
+      'Thao tác này dừng lượt hiện tại và gửi ngay tin nhắn trong hàng đợi. Phần còn lại của hàng đợi vẫn được giữ.',
+  'Stop and send': 'Dừng và gửi',
+  'Edit queued message': 'Sửa tin nhắn trong hàng đợi',
+  'Message text': 'Nội dung tin nhắn',
+  'This device is not allowed to send attachments': 'Thiết bị này không được phép gửi tệp đính kèm',
+  'Up to {0} attachments per message': 'Tối đa {0} tệp đính kèm mỗi tin nhắn',
+  'Speech recognition is not available on this device. Enable Google speech services or use the keyboard.':
+      'Nhận dạng giọng nói không khả dụng trên thiết bị này. Bật dịch vụ giọng nói của Google hoặc dùng bàn phím.',
+  'Speech recognition is not available on this device':
+      'Nhận dạng giọng nói không khả dụng trên thiết bị này',
+  'Voice input error: {0}': 'Lỗi nhập giọng nói: {0}',
+  'Auto-compact: on at {0} tokens': 'Tự nén: bật ở {0} token',
+  'Auto-compact: off': 'Tự nén: tắt',
+  'This device is not allowed to change shell command settings':
+      'Thiết bị này không được phép thay đổi cài đặt lệnh shell',
+  'Shell mode: {0}': 'Chế độ shell: {0}',
+  'Could not change the shell mode': 'Không thể thay đổi chế độ shell',
+  'Could not stop the session': 'Không thể dừng phiên',
+  'Could not submit the answer': 'Không thể gửi câu trả lời',
+  'Your answer': 'Câu trả lời của bạn',
+  'Tell the agent what to do instead…': 'Hãy nói với trợ lý cần làm gì thay vào đó…',
+  'This device is not allowed to change the model': 'Thiết bị này không được phép đổi mô hình',
+  'Approval needed in another chat: {0}': 'Cần phê duyệt trong cuộc trò chuyện khác: {0}',
+  'Approval needed in another chat': 'Cần phê duyệt trong cuộc trò chuyện khác',
+  'Remote control offline — {0}': 'Điều khiển từ xa ngoại tuyến — {0}',
+  'Remote control is not available for this harness':
+      'Điều khiển từ xa không khả dụng cho harness này',
+  'Send a follow-up message': 'Gửi tin nhắn tiếp theo',
+  'Ask the agent to do something': 'Yêu cầu trợ lý làm gì đó',
+  'Disconnected — remote control was stopped on the PC.':
+      'Đã ngắt kết nối — điều khiển từ xa đã bị dừng trên PC.',
+  'View only — this device is not allowed to send tasks or answer approvals':
+      'Chỉ xem — thiết bị này không được phép gửi tác vụ hay trả lời phê duyệt',
+  'Reconnecting…': 'Đang kết nối lại…',
+  'Reconnected': 'Đã kết nối lại',
+  'This session has no messages yet': 'Phiên này chưa có tin nhắn',
+  'Loading…': 'Đang tải…',
+  'Load older messages': 'Tải tin nhắn cũ hơn',
+  '{0} new message': '{0} tin nhắn mới',
+  '{0} new messages': '{0} tin nhắn mới',
+  'Jump to latest': 'Đến mới nhất',
+  'The agent is waiting for your approval': 'Trợ lý đang chờ bạn phê duyệt',
+  '{0} queued': '{0} trong hàng đợi',
+  '{0} entries': '{0} mục',
+  'Live updates': 'Cập nhật trực tiếp',
+  'Polling': 'Thăm dò',
+  'Session': 'Phiên',
+
+  // ---- native notifications ----
+  'Disconnected from {0}': 'Đã ngắt kết nối khỏi {0}',
+  'Remote control was stopped on the PC. Tap to open PocketHarness and reconnect.':
+      'Điều khiển từ xa đã bị dừng trên PC. Nhấn để mở PocketHarness và kết nối lại.',
+  'Agent error': 'Lỗi trợ lý',
+  'Agent stopped': 'Trợ lý đã dừng',
+  'Connected to {0}': 'Đã kết nối tới {0}',
+  ' · approval needed': ' · cần phê duyệt',
+  ' · agent is working': ' · trợ lý đang làm việc',
+  'Approval not sent': 'Phê duyệt chưa được gửi',
+  'This approval needs a typed answer — open the chat.':
+      'Phê duyệt này cần câu trả lời nhập tay — mở cuộc trò chuyện.',
+  'Open PocketHarness to answer the approval.': 'Mở PocketHarness để trả lời phê duyệt.',
+
+  // ---- composer / queue ----
+  'Approval request': 'Yêu cầu phê duyệt',
+  'Answer on the PC — this device is not allowed to answer.':
+      'Trả lời trên PC — thiết bị này không được phép trả lời.',
+  'Open the harness on the PC to answer this request.':
+      'Mở harness trên PC để trả lời yêu cầu này.',
+  'Attach files': 'Đính kèm tệp',
+  'Stop dictation': 'Dừng đọc chính tả',
+  'Dictate a message': 'Đọc chính tả tin nhắn',
+  'Add to send queue': 'Thêm vào hàng đợi gửi',
+  'Uploading…': 'Đang tải lên…',
+  'Model': 'Mô hình',
+  'Queued · {0}': 'Hàng đợi · {0}',
+  'Sent after the current turn': 'Gửi sau lượt hiện tại',
+  '(attachments only)': '(chỉ tệp đính kèm)',
+  '(empty)': '(trống)',
+  'Steering': 'Điều hướng',
+  'Scheduled': 'Đã lên lịch',
+  'Send now': 'Gửi ngay',
+  'Cancel steering': 'Hủy điều hướng',
+  'Steer after tools': 'Điều hướng sau công cụ',
+  'Edit from the PC (message has attachments)': 'Sửa từ PC (tin nhắn có tệp đính kèm)',
+  'Remove from queue': 'Xóa khỏi hàng đợi',
+
+  // ---- transcript / tool blocks ----
+  'Worked': 'Đã làm việc',
+  'Worked for {0}': 'Đã làm việc {0}',
+  'Called {0} tool': 'Đã gọi {0} công cụ',
+  'Called {0} tools': 'Đã gọi {0} công cụ',
+  'read {0} file': 'đã đọc {0} tệp',
+  'read {0} files': 'đã đọc {0} tệp',
+  'edited {0} file': 'đã sửa {0} tệp',
+  'edited {0} files': 'đã sửa {0} tệp',
+  'Reasoned': 'Đã suy luận',
+  'Interrupted': 'Đã ngắt',
+  'failed': 'thất bại',
+  'Image unavailable': 'Không có ảnh',
+  'Waiting for result…': 'Đang chờ kết quả…',
+  'Showing {0}k of {1}k characters': 'Hiển thị {0}k / {1}k ký tự',
+  '(no output)': '(không có đầu ra)',
+  'Waiting for an answer on the PC': 'Đang chờ trả lời trên PC',
+  'Sub-session': 'Phiên con',
+
+  // ---- attachments ----
+  'Could not load the user storage': 'Không thể tải kho lưu trữ người dùng',
+  'Could not list the folder on the PC': 'Không thể liệt kê thư mục trên PC',
+  'Upload to user storage': 'Tải lên kho người dùng',
+  'Could not open the file picker': 'Không thể mở trình chọn tệp',
+  '{0}: the file is empty': '{0}: tệp trống',
+  '{0}: larger than 25 MB': '{0}: lớn hơn 25 MB',
+  '{0}: upload failed': '{0}: tải lên thất bại',
+  'Could not delete the file from the user storage': 'Không thể xóa tệp khỏi kho người dùng',
+  '{0} of {1}': '{0} / {1}',
+  'User storage': 'Kho người dùng',
+  'Host storage': 'Kho máy chủ',
+  'Upload from this phone': 'Tải lên từ điện thoại này',
+  'Files stay on the PC for a week and can be attached to any task.':
+      'Tệp được lưu trên PC một tuần và có thể đính kèm vào bất kỳ tác vụ nào.',
+  'User storage is empty': 'Kho người dùng trống',
+  'Upload a file from this phone — it will be attached to your next message and kept here.':
+      'Tải tệp từ điện thoại này lên — tệp sẽ được đính kèm vào tin nhắn tiếp theo và lưu tại đây.',
+  'Delete from storage': 'Xóa khỏi kho',
+  'Up one folder': 'Lên một thư mục',
+  'Home': 'Trang chủ',
+  'Folder': 'Thư mục',
+  'This folder is empty': 'Thư mục này trống',
+  'Pick another folder on the left or go up.': 'Chọn thư mục khác ở bên trái hoặc đi lên.',
+  'Showing the first 500 entries — open a subfolder to see the rest.':
+      'Đang hiển thị 500 mục đầu — mở thư mục con để xem phần còn lại.',
+  'Attachments are off for this device': 'Tệp đính kèm đang tắt cho thiết bị này',
+  'File access is a separate permission on the PC:\n• User files — upload from this phone and attach those files\n• Host files — browse folders on the PC and attach files from there\n\nOn the PC open http://127.0.0.1:8787/admin, find this device and tick the permissions you need. They apply immediately.':
+      'Quyền truy cập tệp là quyền riêng trên PC:\n• Tệp người dùng — tải lên từ điện thoại này và đính kèm các tệp đó\n• Tệp máy chủ — duyệt thư mục trên PC và đính kèm tệp từ đó\n\nTrên PC, mở http://127.0.0.1:8787/admin, tìm thiết bị này và đánh dấu các quyền cần thiết. Chúng có hiệu lực ngay.',
+
+  // ---- auto-compact ----
+  'Enter {0}–{1} tokens': 'Nhập {0}–{1} token',
+  'Auto-compact': 'Tự nén',
+  'Send /compact automatically when the context grows too large':
+      'Tự động gửi /compact khi ngữ cảnh quá lớn',
+  'Auto-compact for this session': 'Tự nén cho phiên này',
+  'Runs /compact for this chat only, when the agent is idle.':
+      'Chỉ chạy /compact cho cuộc trò chuyện này khi trợ lý rảnh.',
+  'Context limit (tokens)': 'Giới hạn ngữ cảnh (token)',
+  'When the context reaches this many tokens, PocketHarness sends /compact to this chat.':
+      'Khi ngữ cảnh đạt số token này, PocketHarness gửi /compact tới cuộc trò chuyện này.',
+  'When the context reaches this many tokens, PocketHarness sends /compact to this chat. Now: {0} tokens.':
+      'Khi ngữ cảnh đạt số token này, PocketHarness gửi /compact tới cuộc trò chuyện này. Hiện tại: {0} token.',
+
+  // ---- limits / billing ----
+  '{0}% remaining': 'Còn {0}%',
+  'Could not load the usage limits': 'Không thể tải giới hạn sử dụng',
+  'The usage limits come from the PC gateway (view permission).':
+      'Giới hạn sử dụng đến từ cổng PC (quyền Xem).',
+  'No usage limits for this harness': 'Không có giới hạn sử dụng cho harness này',
+  'This harness does not report a plan or weekly limits.':
+      'Harness này không báo cáo gói hay giới hạn hàng tuần.',
+  'No billing data yet': 'Chưa có dữ liệu thanh toán',
+  'The harness has not cached the account usage. Open Billing once in the harness on the PC, then refresh.':
+      'Harness chưa lưu bộ nhớ đệm mức sử dụng tài khoản. Mở Thanh toán một lần trong harness trên PC rồi làm mới.',
+  'Billing': 'Thanh toán',
+  'Your plan': 'Gói của bạn',
+  'Usage limit': 'Giới hạn sử dụng',
+  'Updated {0}': 'Đã cập nhật {0}',
+  'Billing account': 'Tài khoản thanh toán',
+  'Cloud inference requests are billed to your account.':
+      'Yêu cầu suy luận đám mây được tính vào tài khoản của bạn.',
+  '5-hour usage limit': 'Giới hạn 5 giờ',
+  'Weekly usage limit': 'Giới hạn hàng tuần',
+  'Resets {0}': 'Đặt lại {0}',
+  'Organization': 'Tổ chức',
+  'Personal': 'Cá nhân',
+
+  // ---- model sheet / shell modes / slash panel ----
+  'Could not load the model list': 'Không thể tải danh sách mô hình',
+  'Could not load the model list: {0}': 'Không thể tải danh sách mô hình: {0}',
+  'Could not switch the model': 'Không thể chuyển mô hình',
+  'Could not change reasoning': 'Không thể đổi mức suy luận',
+  'Refresh models': 'Làm mới mô hình',
+  'Filter models': 'Lọc mô hình',
+  'REASONING': 'SUY LUẬN',
+  'No model list available': 'Không có danh sách mô hình',
+  'No models match': 'Không có mô hình phù hợp',
+  'Max': 'Tối đa',
+  'High': 'Cao',
+  'Medium': 'Trung bình',
+  'Low': 'Thấp',
+  'Minimal': 'Tối thiểu',
+  'Off': 'Tắt',
+  'Don\'t allow shell commands': 'Không cho phép lệnh shell',
+  'Ask every time': 'Hỏi mỗi lần',
+  'Get asked to review each command': 'Được hỏi duyệt từng lệnh',
+  'Auto Review': 'Tự động duyệt',
+  'Agent reviews commands for you': 'Trợ lý duyệt lệnh giúp bạn',
+  'Allow all': 'Cho phép tất cả',
+  'Allow the agent to run any command': 'Cho phép trợ lý chạy mọi lệnh',
+  'Command approval settings': 'Cài đặt phê duyệt lệnh',
+  'How the agent may run shell commands in this chat':
+      'Cách trợ lý chạy lệnh shell trong cuộc trò chuyện này',
+  'Loading commands…': 'Đang tải lệnh…',
+  'Opens in the harness on the PC': 'Mở trong harness trên PC',
+  'Type a {0} and tap Send — e.g. {1} Project notes':
+      'Nhập {0} và nhấn Gửi — ví dụ {1} Ghi chú dự án',
+  'Tap Send to rename this chat to “{0}”': 'Nhấn Gửi để đổi tên cuộc trò chuyện thành “{0}”',
+  'Opens {0} in the harness on the PC — tap Send to open it there':
+      'Mở {0} trong harness trên PC — nhấn Gửi để mở ở đó',
+  'Tap Send to run this command in the harness (it is not sent to the model)':
+      'Nhấn Gửi để chạy lệnh này trong harness (lệnh không được gửi cho mô hình)',
+
+  // ---- menu drawer / connection details ----
+  'Disconnect from {0}?\n\nThis device is remembered on the PC, so you can reconnect without a password. “Revoke access” also removes this device on the PC: next time you will need the remote-control password and approval.':
+      'Ngắt kết nối khỏi {0}?\n\nThiết bị này được ghi nhớ trên PC, nên bạn có thể kết nối lại không cần mật khẩu. “Thu hồi quyền truy cập” cũng xóa thiết bị này trên PC: lần sau bạn cần mật khẩu điều khiển từ xa và phê duyệt.',
+  'Revoke access': 'Thu hồi quyền truy cập',
+  'Could not revoke access on the PC: {0}': 'Không thể thu hồi quyền truy cập trên PC: {0}',
+  'Paired device': 'Thiết bị đã ghép cặp',
+  'View': 'Xem',
+  'Control': 'Điều khiển',
+  'Admin': 'Quản trị',
+  'User files': 'Tệp người dùng',
+  'Host files': 'Tệp máy chủ',
+  'No permissions': 'Không có quyền',
+  'Bridge': 'Cổng',
+  'PC': 'PC',
+  'Device': 'Thiết bị',
+  'Access': 'Truy cập',
+  'Connection & access': 'Kết nối và truy cập',
+  'Change host / add host': 'Đổi máy chủ / thêm máy chủ',
+  'Auto-reconnect after Stop: on': 'Tự kết nối lại sau Stop: bật',
+  'Auto-reconnect after Stop: off': 'Tự kết nối lại sau Stop: tắt',
+  'QUICK CONNECT': 'KẾT NỐI NHANH',
+  'Saved hosts appear here for one-tap switching. Open the connect screen to add one.':
+      'Máy chủ đã lưu xuất hiện ở đây để chuyển chỉ với một chạm. Mở màn hình kết nối để thêm.',
+  'Usage limits': 'Giới hạn sử dụng',
+  'Plan and weekly limits': 'Gói và giới hạn hàng tuần',
+  'PocketHarness {0} is available': 'PocketHarness {0} đã có',
+  'PocketHarness {0} is available · you have {1}': 'PocketHarness {0} đã có · bạn có {1}',
+
+  // ---- settings ----
+  'Notifications': 'Thông báo',
+  'Background connection': 'Kết nối nền',
+  'Auto-reconnect after Stop on the PC': 'Tự kết nối lại sau Stop trên PC',
+  'Off: after the PC stops remote control and keeps this device remembered (✕), PocketHarness stays disconnected until you tap Reconnect. On: it signs back in by itself when the PC lets it.':
+      'Tắt: sau khi PC dừng điều khiển từ xa và vẫn ghi nhớ thiết bị này (✕), PocketHarness vẫn ngắt kết nối cho đến khi bạn nhấn Kết nối lại. Bật: tự đăng nhập lại khi PC cho phép.',
+  'Agent notifications': 'Thông báo trợ lý',
+  'Local alerts on this phone: the agent is working, needs approval, finished or failed.':
+      'Cảnh báo cục bộ trên điện thoại này: trợ lý đang làm việc, cần phê duyệt, đã xong hoặc thất bại.',
+  'Agent is working': 'Trợ lý đang làm việc',
+  'Shown while a turn runs in the background, with a Stop button.':
+      'Hiển thị khi một lượt chạy ở nền, kèm nút Dừng.',
+  'Approval needed': 'Cần phê duyệt',
+  'The approval choices (Approve / Deny) become notification buttons.':
+      'Các lựa chọn phê duyệt (Phê duyệt / Từ chối) trở thành nút thông báo.',
+  'Agent finished': 'Trợ lý đã xong',
+  'Finished, stopped or hit an error. Tap the alert to open the chat.':
+      'Đã xong, đã dừng hoặc gặp lỗi. Nhấn cảnh báo để mở cuộc trò chuyện.',
+  'Only when the app is in the background': 'Chỉ khi ứng dụng ở nền',
+  'Off: alerts also arrive while you are looking at PocketHarness.':
+      'Tắt: cảnh báo vẫn đến khi bạn đang xem PocketHarness.',
+  'Keep the connection alive in the background': 'Giữ kết nối sống ở nền',
+  'Android shows an ongoing "Connected to <PC>" notification (low importance) and keeps live updates and alerts coming while the app is not on screen. Off: the connection may pause when you leave the app.':
+      'Android hiển thị thông báo thường trực “Đã kết nối tới <PC>” (độ ưu tiên thấp) và giữ cập nhật trực tiếp cùng cảnh báo khi ứng dụng không trên màn hình. Tắt: kết nối có thể tạm dừng khi bạn rời ứng dụng.',
+  'System notifications are allowed': 'Thông báo hệ thống được phép',
+  'Android blocks notifications for PocketHarness, so alerts cannot appear yet.':
+      'Android chặn thông báo cho PocketHarness nên cảnh báo chưa thể hiện.',
+  'Notifications work — alerts from your agent will appear here.':
+      'Thông báo hoạt động — cảnh báo từ trợ lý sẽ xuất hiện ở đây.',
+
+  // ---- update dialog / updater ----
+  'Checking for updates…': 'Đang kiểm tra cập nhật…',
+  'You have the latest version ({0})': 'Bạn đang dùng phiên bản mới nhất ({0})',
+  'PocketHarness {0} is available. You have {1}.': 'PocketHarness {0} đã có. Bạn có {1}.',
+  'Download size: {0}': 'Kích thước tải xuống: {0}',
+  'This release has no APK attached. Open GitHub Releases to download it manually.':
+      'Bản phát hành này không có APK đính kèm. Mở GitHub Releases để tải thủ công.',
+  'What\'s new': 'Có gì mới',
+  'Allow app installs': 'Cho phép cài ứng dụng',
+  'Android needs your permission to install updates for PocketHarness. Open the settings, enable "Allow from this source", come back and tap Update again — the APK is already downloaded.':
+      'Android cần quyền của bạn để cài cập nhật PocketHarness. Mở cài đặt, bật “Cho phép từ nguồn này”, quay lại và nhấn Cập nhật lần nữa — APK đã được tải xong.',
+  'Open settings': 'Mở cài đặt',
+  'Download failed. Check the connection and try again.':
+      'Tải xuống thất bại. Kiểm tra kết nối và thử lại.',
+  '{0} downloaded': 'Đã tải {0}',
+  'Downloading {0}': 'Đang tải {0}',
+  'Update check failed. Check the internet connection.':
+      'Kiểm tra cập nhật thất bại. Kiểm tra kết nối internet.',
+  'Update server did not respond. Check the internet connection.':
+      'Máy chủ cập nhật không phản hồi. Kiểm tra kết nối internet.',
+  'No internet connection to check for updates.': 'Không có kết nối internet để kiểm tra cập nhật.',
+  'Update check failed: {0}': 'Kiểm tra cập nhật thất bại: {0}',
+  'GitHub rate limit reached. Try again in a few minutes.':
+      'Đã đạt giới hạn yêu cầu GitHub. Thử lại sau vài phút.',
+  'Update check failed (HTTP {0}).': 'Kiểm tra cập nhật thất bại (HTTP {0}).',
+  'Unexpected response from the update server.': 'Phản hồi không mong đợi từ máy chủ cập nhật.',
+  'This release has no APK attached.': 'Bản phát hành này không có APK đính kèm.',
+  'The release APK link is not valid.': 'Liên kết APK của bản phát hành không hợp lệ.',
+  'Download server did not respond.': 'Máy chủ tải xuống không phản hồi.',
+  'No internet connection to download the update.':
+      'Không có kết nối internet để tải bản cập nhật.',
+  'Download failed: {0}': 'Tải xuống thất bại: {0}',
+  'Download failed (HTTP {0}).': 'Tải xuống thất bại (HTTP {0}).',
+  'Download cancelled.': 'Đã hủy tải xuống.',
+  'Download interrupted. Check the connection and try again.':
+      'Tải xuống bị gián đoạn. Kiểm tra kết nối và thử lại.',
+  'The downloaded file is incomplete. Try again.': 'Tệp tải xuống không đầy đủ. Thử lại.',
+  'Could not save the update file.': 'Không thể lưu tệp cập nhật.',
+
+  // ---- voice problems ----
+  'Microphone is still not allowed. Enable it in the app settings.':
+      'Micrô vẫn chưa được cho phép. Bật trong cài đặt ứng dụng.',
+  'Microphone permission is off': 'Quyền micrô đang tắt',
+  'PocketHarness is not allowed to use the microphone right now. Allow Microphone for PocketHarness and tap the mic button again.':
+      'PocketHarness hiện không được phép dùng micrô. Cho phép Micrô cho PocketHarness và nhấn nút micrô lần nữa.',
+  'Allow microphone': 'Cho phép micrô',
+  'App settings': 'Cài đặt ứng dụng',
+  'Microphone is blocked by the system': 'Micrô bị hệ thống chặn',
+  'The permission is granted, but the system privacy switch (AppOps) still blocks the microphone for PocketHarness. Open the app settings and allow Microphone there; on Xiaomi/MIUI also check Privacy protection → Microphone access.':
+      'Quyền đã được cấp nhưng công tắc riêng tư của hệ thống (AppOps) vẫn chặn micrô đối với PocketHarness. Mở cài đặt ứng dụng và cho phép Micrô ở đó; trên Xiaomi/MIUI cũng kiểm tra Bảo vệ quyền riêng tư → Truy cập micrô.',
+  'Voice input settings': 'Cài đặt nhập giọng nói',
+  'Speech recognition is set up wrongly': 'Nhận dạng giọng nói được cấu hình sai',
+  'PocketHarness is selected as the phone\'s speech recognition service, but it is not one. Choose another recognizer — for example Google speech services — in Voice input settings.':
+      'PocketHarness đang được chọn làm dịch vụ nhận dạng giọng nói của điện thoại nhưng nó không phải. Hãy chọn trình nhận dạng khác — ví dụ dịch vụ giọng nói của Google — trong cài đặt nhập giọng nói.',
+  'Speech service has no microphone permission': 'Dịch vụ giọng nói không có quyền micrô',
+  'PocketHarness has the microphone, but the phone\'s recognition service “{0}” is denied its own Microphone permission, so it refuses every request. Allow Microphone for it, or switch to another recognizer (for example Google speech services) in Voice input settings.':
+      'PocketHarness có micrô nhưng dịch vụ nhận dạng của điện thoại “{0}” không có quyền Micrô riêng nên từ chối mọi yêu cầu. Cho phép Micrô cho nó hoặc chuyển sang trình nhận dạng khác (ví dụ dịch vụ giọng nói của Google) trong cài đặt nhập giọng nói.',
+  'PocketHarness has the microphone, but the phone\'s recognition service “{0}” ({1}) is denied its own Microphone permission, so it refuses every request. Allow Microphone for it, or switch to another recognizer (for example Google speech services) in Voice input settings.':
+      'PocketHarness có micrô nhưng dịch vụ nhận dạng của điện thoại “{0}” ({1}) không có quyền Micrô riêng nên từ chối mọi yêu cầu. Cho phép Micrô cho nó hoặc chuyển sang trình nhận dạng khác (ví dụ dịch vụ giọng nói của Google) trong cài đặt nhập giọng nói.',
+  'Allow microphone for {0}': 'Cho phép micrô cho {0}',
+  'No speech recognition service': 'Không có dịch vụ nhận dạng giọng nói',
+  'The phone has no speech recognition service selected. Install or enable Google speech services, then pick it in Voice input settings.':
+      'Điện thoại chưa chọn dịch vụ nhận dạng giọng nói nào. Cài hoặc bật dịch vụ giọng nói của Google rồi chọn nó trong cài đặt nhập giọng nói.',
+  'Voice input was refused': 'Nhập giọng nói bị từ chối',
+  'The recognition service “{0}” refused the microphone (error_permission). Grant Microphone access to it, or switch to another recognizer — for example Google speech services — in Voice input settings.':
+      'Dịch vụ nhận dạng “{0}” đã từ chối micrô (error_permission). Cấp quyền truy cập micrô cho nó hoặc chuyển sang trình nhận dạng khác — ví dụ dịch vụ giọng nói của Google — trong cài đặt nhập giọng nói.',
+  '{0} settings': 'Cài đặt {0}',
+
+  // ---- control errors ----
+  'Something went wrong': 'Đã xảy ra lỗi',
+  'This chat is not in the harness sidebar. Sub-sessions and hidden chats can only be controlled from the PC.':
+      'Cuộc trò chuyện này không có trong thanh bên của harness. Phiên con và cuộc trò chuyện ẩn chỉ điều khiển được từ PC.',
+  'The harness did not switch to this chat. Try again.':
+      'Harness không chuyển sang cuộc trò chuyện này. Thử lại.',
+  'The harness switched chats while sending. Try again.':
+      'Harness đã đổi cuộc trò chuyện khi đang gửi. Thử lại.',
+  'Could not type into the harness composer. Try again.':
+      'Không thể nhập vào trình soạn của harness. Thử lại.',
+  'The Send button is not available right now.': 'Nút Gửi hiện không khả dụng.',
+  'Could not open the model picker in the harness.':
+      'Không thể mở trình chọn mô hình trong harness.',
+  'Could not open the reasoning menu in the harness.': 'Không thể mở menu suy luận trong harness.',
+  'This model is not available in the harness.': 'Mô hình này không khả dụng trong harness.',
+  'This reasoning level is not available for the selected model.':
+      'Mức suy luận này không khả dụng cho mô hình đã chọn.',
+  'This approval is no longer pending.': 'Phê duyệt này không còn chờ nữa.',
+  'The approval choice was not found in the harness.':
+      'Không tìm thấy lựa chọn phê duyệt trong harness.',
+  'The session is not running.': 'Phiên không đang chạy.',
+  'Could not find the New Chat button in the harness.':
+      'Không tìm thấy nút Cuộc trò chuyện mới trong harness.',
+  'The harness did not open a new chat. Try again.':
+      'Harness không mở cuộc trò chuyện mới. Thử lại.',
+  'Remote control is not available.': 'Điều khiển từ xa không khả dụng.',
+  'The harness composer is not ready. Try again.': 'Trình soạn của harness chưa sẵn sàng. Thử lại.',
+  'Session id is missing.': 'Thiếu ID phiên.',
+  'This harness does not support this action.': 'Harness này không hỗ trợ thao tác này.',
+  'The harness on the PC is not reachable.': 'Không thể kết nối tới harness trên PC.',
+  'The session is still working. Wait for it to finish or stop it first.':
+      'Phiên vẫn đang làm việc. Đợi nó xong hoặc dừng nó trước.',
+  'The session started working again. Try Send now once more.':
+      'Phiên đã làm việc trở lại. Nhấn Gửi ngay lần nữa.',
+  'This queued message is no longer in the queue.':
+      'Tin nhắn trong hàng đợi này không còn trong hàng đợi.',
+  'Queued message id is missing.': 'Thiếu ID tin nhắn trong hàng đợi.',
+  'The message text is empty.': 'Nội dung tin nhắn trống.',
+  'Messages with attachments can only be removed from the queue; edit or send them from the PC.':
+      'Tin nhắn có tệp đính kèm chỉ có thể xóa khỏi hàng đợi; hãy sửa hoặc gửi chúng từ PC.',
+  'Could not find that queued message in the harness. Refresh and try again.':
+      'Không tìm thấy tin nhắn trong hàng đợi đó trong harness. Làm mới và thử lại.',
+  'The harness did not remove the queued message in time. Try again.':
+      'Harness chưa xóa tin nhắn trong hàng đợi kịp thời. Thử lại.',
+  'Unknown shell-command policy.': 'Chính sách lệnh shell không xác định.',
+  'The current turn did not stop in time. Try again.': 'Lượt hiện tại chưa dừng kịp thời. Thử lại.',
+  'This command is not supported by the harness.': 'Harness không hỗ trợ lệnh này.',
+  'The harness menu does not have this command right now.': 'Menu harness hiện không có lệnh này.',
+  'Could not open the command menu in the harness. Try again.':
+      'Không thể mở menu lệnh trong harness. Thử lại.',
+  'The harness did not run the command. Try again.': 'Harness không chạy lệnh. Thử lại.',
+  'This command does not take any text after it.': 'Lệnh này không nhận văn bản phía sau.',
+  'Could not fill the rename dialog in the harness. Try again.':
+      'Không thể điền hộp thoại đổi tên trong harness. Thử lại.',
+  'An attached file is no longer available. Attach it again.':
+      'Tệp đính kèm không còn khả dụng. Hãy đính kèm lại.',
+  'Too many attachments for one message (max 8).':
+      'Quá nhiều tệp đính kèm cho một tin nhắn (tối đa 8).',
+  'Attachments are too large (max 30 MB per message).':
+      'Tệp đính kèm quá lớn (tối đa 30 MB mỗi tin nhắn).',
+  'The file is too large (max 25 MB).': 'Tệp quá lớn (tối đa 25 MB).',
+  'The file is no longer on the PC. Pick it again from host storage.':
+      'Tệp không còn trên PC. Chọn lại từ kho máy chủ.',
+  'That path on the PC is a folder, not a file.':
+      'Đường dẫn đó trên PC là thư mục, không phải tệp.',
+  'The file on the PC is larger than 25 MB.': 'Tệp trên PC lớn hơn 25 MB.',
+  'The PC could not read that file.': 'PC không thể đọc tệp đó.',
+  'The PC denied access to that folder.': 'PC đã từ chối truy cập thư mục đó.',
+  'That path is outside the folders shared from the PC.':
+      'Đường dẫn đó nằm ngoài các thư mục được chia sẻ từ PC.',
+  'No host folders are shared on the PC.': 'Không có thư mục máy chủ nào được chia sẻ trên PC.',
+  'Pick a file on the PC first.': 'Hãy chọn tệp trên PC trước.',
+  'Pick a model first.': 'Hãy chọn mô hình trước.',
+  'The CLI harness command failed. Check the gateway log on the PC.':
+      'Lệnh CLI của harness thất bại. Kiểm tra nhật ký cổng trên PC.',
+  'The CLI harness command timed out.': 'Lệnh CLI của harness quá thời gian.',
+  'No CLI command is configured on the PC gateway (--cli-command).':
+      'Chưa cấu hình lệnh CLI trên cổng PC (--cli-command).',
+  'The OpenAI-compatible server rejected the request (check the API key on the PC).':
+      'Máy chủ tương thích OpenAI đã từ chối yêu cầu (kiểm tra khóa API trên PC).',
+  'Remote control is offline. The harness must be running with its control interface enabled (for Bionic: --remote-debugging-port=9222, see scripts/start-bionic-debug.cmd).':
+      'Điều khiển từ xa ngoại tuyến. Harness phải chạy với giao diện điều khiển được bật (với Bionic: --remote-debugging-port=9222, xem scripts/start-bionic-debug.cmd).',
+  // ---- 2.2.0 ----
+  'Adapter': 'Adapter',
+  'Add': 'Add',
+  'Address': 'Address',
+  'Appearance': 'Appearance',
+  'Blue': 'Blue',
+  'Capabilities': 'Capabilities',
+  'Chat': 'Chat',
+  'Checked': 'Checked',
+  'Clear': 'Clear',
+  'Copy': 'Copy',
+  'Green': 'Green',
+  'Harness': 'Harness',
+  'Hint': 'Hint',
+  'Hostname': 'Hostname',
+  'Latency': 'Latency',
+  'Network': 'Network',
+  'Offline': 'Offline',
+  'Online': 'Online',
+  'Orange': 'Orange',
+  'Pin': 'Pin',
+  'Pink': 'Pink',
+  'Reset': 'Reset',
+  'Scopes': 'Scopes',
+  'Search': 'Search',
+  'Security': 'Security',
+  'Undo': 'Undo',
+  'Unpin': 'Unpin',
+  'Violet': 'Violet',
+  'connected': 'connected',
+  'connecting…': 'connecting…',
+  'reconnecting…': 'reconnecting…',
+  'not started': 'not started',
+  'stopped by the PC': 'stopped by the PC',
+  'not supported by this gateway': 'not supported by this gateway',
+  'yes': 'yes',
+  'no': 'no',
+  'unknown': 'unknown',
+  'none': 'none',
+  'No chats match “{0}”': 'No chats match “{0}”',
+  'No messages in this chat match “{0}”': 'No messages in this chat match “{0}”',
+  'Scheduled · {0}': 'Scheduled · {0}',
+  'Scheduled for {0}': 'Scheduled for {0}',
+  'Could not paste the image: {0}': 'Could not paste the image: {0}',
+  'Gateway is not answering: {0}': 'Gateway is not answering: {0}',
+  '··· {0} unchanged lines': '··· {0} unchanged lines',
+  '{0} result': '{0} result',
+  '{0} results': '{0} results',
+  'Online · {0}': 'Online · {0}',
+  'Offline · {0}': 'Offline · {0}',
+  'Checking… · {0}': 'Checking… · {0}',
+  'Tomorrow {0}': 'Tomorrow {0}',
+  'Confirm your screen lock to open the app': 'Confirm your screen lock to open the app',
+  'PocketHarness is locked': 'PocketHarness is locked',
+  'Unlock PocketHarness': 'Unlock PocketHarness',
+  'Unlock with your fingerprint, face or screen PIN.': 'Unlock with your fingerprint, face or screen PIN.',
+  'Waiting for screen lock…': 'Waiting for screen lock…',
+  'Messages with attachments cannot be moved on the phone — reorder them on the PC.': 'Messages with attachments cannot be moved on the phone — reorder them on the PC.',
+  'The queue can only be reordered while the agent is still working on a turn.': 'The queue can only be reordered while the agent is still working on a turn.',
+  'Always allow': 'Always allow',
+  'Reply…': 'Reply…',
+  'Speech recognition service': 'Speech recognition service',
+  'Connection diagnostics': 'Connection diagnostics',
+  'Diagnostics copied': 'Diagnostics copied',
+  'Gateway version': 'Gateway version',
+  'Host ID': 'Host ID',
+  'If the phone switches between Wi-Fi and mobile data, the app reconnects by itself and keeps using the address of this PC it was remembered on.': 'If the phone switches between Wi-Fi and mobile data, the app reconnects by itself and keeps using the address of this PC it was remembered on.',
+  'Live events (SSE)': 'Live events (SSE)',
+  'Master token': 'Master token',
+  'Password set': 'Password set',
+  'PocketHarness diagnostics': 'PocketHarness diagnostics',
+  'This device': 'This device',
+  'Chat title': 'Chat title',
+  'Connect to the PC first to send shared content': 'Connect to the PC first to send shared content',
+  'Hidden on this phone; the chat stays on the PC': 'Hidden on this phone; the chat stays on the PC',
+  'No chats loaded yet': 'No chats loaded yet',
+  'Pin to top': 'Pin to top',
+  'Remove from list': 'Remove from list',
+  'Rename · Remove': 'Rename · Remove',
+  'Rename chat': 'Rename chat',
+  'Select a chat to open it here': 'Select a chat to open it here',
+  'Send to…': 'Send to…',
+  'This device is not allowed to attach files': 'This device is not allowed to attach files',
+  'Search all chats': 'Search all chats',
+  'This PC gateway is too old for full-text search. Update PocketHarness on the PC.': 'This PC gateway is too old for full-text search. Update PocketHarness on the PC.',
+  'Type at least 2 characters to search messages, titles and tool output in every chat.': 'Type at least 2 characters to search messages, titles and tool output in every chat.',
+  'Chat muted — only approvals and finished alerts': 'Chat muted — only approvals and finished alerts',
+  'Chat unmuted': 'Chat unmuted',
+  'Close search': 'Close search',
+  'Could not cancel the scheduled send': 'Could not cancel the scheduled send',
+  'Could not reorder the queue': 'Could not reorder the queue',
+  'Could not schedule the message': 'Could not schedule the message',
+  'Image pasted': 'Image pasted',
+  'In 1 hour': 'In 1 hour',
+  'In 15 minutes': 'In 15 minutes',
+  'In 3 hours': 'In 3 hours',
+  'Mute chat': 'Mute chat',
+  'No image in the clipboard': 'No image in the clipboard',
+  'Pick a time in the future': 'Pick a time in the future',
+  'Pick date and time…': 'Pick date and time…',
+  'Scheduled send cancelled': 'Scheduled send cancelled',
+  'Search in this chat': 'Search in this chat',
+  'Send later': 'Send later',
+  'This device is not allowed to manage scheduled messages': 'This device is not allowed to manage scheduled messages',
+  'Tomorrow at 9:00': 'Tomorrow at 9:00',
+  'Type a message first, then pick when to send it': 'Type a message first, then pick when to send it',
+  'Unmute chat': 'Unmute chat',
+  'Paste image from clipboard': 'Paste image from clipboard',
+  'Changed file': 'Changed file',
+  'More changes are shown on the PC': 'More changes are shown on the PC',
+  'Latency, SSE, harness capabilities': 'Latency, SSE, harness capabilities',
+  'Cancel scheduled send': 'Cancel scheduled send',
+  'Move down': 'Move down',
+  'Move up': 'Move up',
+  'Sent by the PC at the set time': 'Sent by the PC at the set time',
+  'Accent colour': 'Accent colour',
+  'Add a phrase…': 'Add a phrase…',
+  'AMOLED black': 'AMOLED black',
+  'App lock': 'App lock',
+  'Ask for your fingerprint, face or screen PIN when PocketHarness opens or returns from the background. Uses the phone screen lock — no separate password to remember.': 'Ask for your fingerprint, face or screen PIN when PocketHarness opens or returns from the background. Uses the phone screen lock — no separate password to remember.',
+  'Buttons, links, selection and indicators.': 'Buttons, links, selection and indicators.',
+  'Every time': 'Every time',
+  'Hide notification text on the lock screen': 'Hide notification text on the lock screen',
+  'How long the app may stay unlocked in the background.': 'How long the app may stay unlocked in the background.',
+  'Lock again': 'Lock again',
+  'No quick phrases yet': 'No quick phrases yet',
+  'Notification cards show no chat titles or approval details while the phone is locked.': 'Notification cards show no chat titles or approval details while the phone is locked.',
+  'Phrase text': 'Phrase text',
+  'Quick phrase': 'Quick phrase',
+  'Quick phrases': 'Quick phrases',
+  'Shown as chips above the message field — tap one to insert it into the message.': 'Shown as chips above the message field — tap one to insert it into the message.',
+  'Text size': 'Text size',
+  'True-black background for OLED screens (saves battery in the dark).': 'True-black background for OLED screens (saves battery in the dark).',
+};

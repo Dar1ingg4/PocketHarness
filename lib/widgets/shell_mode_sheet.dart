@@ -22,12 +22,12 @@ class ShellModeSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Command approval settings',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'How the agent may run shell commands in this chat',
               style: TextStyle(fontSize: 12.5, color: BColor.dim),
             ),
@@ -85,12 +85,12 @@ class _ModeTile extends StatelessWidget {
                   children: [
                     Text(
                       info.label,
-                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: BColor.text),
+                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: BColor.text),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       info.description,
-                      style: const TextStyle(fontSize: 12.5, height: 1.3, color: BColor.dim),
+                      style: TextStyle(fontSize: 12.5, height: 1.3, color: BColor.dim),
                     ),
                   ],
                 ),

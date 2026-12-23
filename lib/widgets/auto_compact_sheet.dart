@@ -59,12 +59,12 @@ class _AutoCompactSheetState extends State<AutoCompactSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Auto-compact',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'Send /compact automatically when the context grows too large',
               style: TextStyle(fontSize: 12.5, color: BColor.dim),
             ),
@@ -85,18 +85,18 @@ class _AutoCompactSheetState extends State<AutoCompactSheet> {
                   _enabled = v;
                   _error = null;
                 }),
-                title: const Text(
+                title: Text(
                   'Auto-compact for this session',
                   style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: BColor.text),
                 ),
-                subtitle: const Text(
+                subtitle: Text(
                   'Runs /compact for this chat only, when the agent is idle.',
                   style: TextStyle(fontSize: 12.5, height: 1.3, color: BColor.dim),
                 ),
               ),
             ),
             const SizedBox(height: 14),
-            const Text(
+            Text(
               'Context limit (tokens)',
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: BColor.text),
             ),
@@ -107,33 +107,33 @@ class _AutoCompactSheetState extends State<AutoCompactSheet> {
               enabled: _enabled,
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              style: const TextStyle(fontSize: 15, color: BColor.text),
+              style: TextStyle(fontSize: 15, color: BColor.text),
               decoration: InputDecoration(
                 hintText: '${AutoCompactConfig.defaultThreshold}',
-                hintStyle: const TextStyle(color: BColor.muted),
+                hintStyle: TextStyle(color: BColor.muted),
                 suffixText: 'tokens',
-                suffixStyle: const TextStyle(fontSize: 12.5, color: BColor.dim),
+                suffixStyle: TextStyle(fontSize: 12.5, color: BColor.dim),
                 errorText: _error,
-                errorStyle: const TextStyle(fontSize: 12, color: BColor.red),
+                errorStyle: TextStyle(fontSize: 12, color: BColor.red),
                 filled: true,
                 fillColor: BColor.panelHi,
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: BColor.borderHi),
+                  borderSide: BorderSide(color: BColor.borderHi),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: BColor.borderHi),
+                  borderSide: BorderSide(color: BColor.borderHi),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: BColor.accent),
+                  borderSide: BorderSide(color: BColor.accent),
                 ),
                 disabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: BColor.border),
+                  borderSide: BorderSide(color: BColor.border),
                 ),
               ),
             ),
@@ -141,7 +141,7 @@ class _AutoCompactSheetState extends State<AutoCompactSheet> {
             Text(
               'When the context reaches this many tokens, PocketHarness sends /compact to this chat.'
               '${now != null ? ' Now: ${formatTokens(now)} tokens.' : ''}',
-              style: const TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
+              style: TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
             ),
             const SizedBox(height: 14),
             Row(
@@ -152,7 +152,7 @@ class _AutoCompactSheetState extends State<AutoCompactSheet> {
                     onPressed: () => Navigator.of(context).pop(),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: BColor.text,
-                      side: const BorderSide(color: BColor.borderHi),
+                      side: BorderSide(color: BColor.borderHi),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),

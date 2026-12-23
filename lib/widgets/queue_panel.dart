@@ -20,6 +20,8 @@ class QueuePanel extends StatelessWidget {
     this.onSteer,
     this.onEdit,
     this.onRemove,
+    this.onMoveUp,
+    this.onMoveDown,
   });
 
   final List<QueueItem> items;
@@ -35,9 +37,12 @@ class QueuePanel extends StatelessWidget {
   final void Function(QueueItem item)? onSteer;
   final void Function(QueueItem item)? onEdit;
   final void Function(QueueItem item)? onRemove;
+  final void Function(QueueItem item)? onMoveUp;
+  final void Function(QueueItem item)? onMoveDown;
 
   @override
   Widget build(BuildContext context) {
+    final normalIds = items.where((x) => !x.isScheduled).map((x) => x.id).toList();
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
       decoration: BoxDecoration(
@@ -55,15 +60,15 @@ class QueuePanel extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
               child: Row(
                 children: [
-                  const Icon(Icons.low_priority_rounded, size: 16, color: BColor.accent),
+                  Icon(Icons.low_priority_rounded, size: 16, color: BColor.accent),
                   const SizedBox(width: 6),
                   Text(
                     'Queued · ${items.length}',
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.text),
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.text),
                   ),
                   const SizedBox(width: 8),
                   if (working)
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Sent after the current turn',
                         maxLines: 1,
@@ -102,6 +107,10 @@ class QueuePanel extends StatelessWidget {
                           onSteer: onSteer,
                           onEdit: onEdit,
                           onRemove: onRemove,
+                          onMoveUp: onMoveUp,
+                          onMoveDown: onMoveDown,
+                          normalIndex: normalIds.indexOf(item.id),
+                          normalCount: normalIds.length,
                         ),
                       ),
                   ],
@@ -124,6 +133,10 @@ class _QueueTile extends StatelessWidget {
     this.onSteer,
     this.onEdit,
     this.onRemove,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.normalIndex = -1,
+    this.normalCount = 0,
   });
 
   final QueueItem item;
@@ -134,6 +147,12 @@ class _QueueTile extends StatelessWidget {
   final void Function(QueueItem item)? onSteer;
   final void Function(QueueItem item)? onEdit;
   final void Function(QueueItem item)? onRemove;
+  final void Function(QueueItem item)? onMoveUp;
+  final void Function(QueueItem item)? onMoveDown;
+
+  /// Position among the non-scheduled queue items (-1 for scheduled ones).
+  final int normalIndex;
+  final int normalCount;
 
   @override
   Widget build(BuildContext context) {
@@ -162,7 +181,7 @@ class _QueueTile extends StatelessWidget {
                     text.isEmpty ? (item.hasAttachments ? '(attachments only)' : '(empty)') : text,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, height: 1.3, color: BColor.text),
+                    style: TextStyle(fontSize: 13, height: 1.3, color: BColor.text),
                   ),
                 ),
                 if (busy)
@@ -176,12 +195,30 @@ class _QueueTile extends StatelessWidget {
           const SizedBox(height: 2),
           Row(
             children: [
-              if (item.isSteering) const _Tag(icon: Icons.bolt_rounded, label: 'Steering', color: BColor.accent),
-              if (item.isScheduled) const _Tag(icon: Icons.schedule_rounded, label: 'Scheduled', color: BColor.amber),
+              if (item.isSteering) _Tag(icon: Icons.bolt_rounded, label: 'Steering', color: BColor.accent),
+              if (item.isScheduled) _Tag(icon: Icons.schedule_rounded, label: 'Scheduled', color: BColor.amber),
               if (item.hasAttachments)
                 _Tag(icon: Icons.attach_file_rounded, label: '${item.attachments}', color: BColor.dim),
               const Spacer(),
               if (canAct) ...[
+                if (!item.isScheduled && normalIndex >= 0 && normalCount > 1) ...[
+                  _QueueIconButton(
+                    key: ValueKey('queue-up-${item.id}'),
+                    tooltip: tr(context, 'Move up'),
+                    icon: Icons.keyboard_arrow_up_rounded,
+                    onTap: locked || item.hasAttachments || normalIndex == 0 || onMoveUp == null
+                        ? null
+                        : () => onMoveUp!(item),
+                  ),
+                  _QueueIconButton(
+                    key: ValueKey('queue-down-${item.id}'),
+                    tooltip: tr(context, 'Move down'),
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    onTap: locked || item.hasAttachments || normalIndex >= normalCount - 1 || onMoveDown == null
+                        ? null
+                        : () => onMoveDown!(item),
+                  ),
+                ],
                 if (!item.hasAttachments)
                   _QueueTextButton(
                     key: ValueKey('queue-sendnow-${item.id}'),
@@ -290,13 +327,13 @@ class _QueueIconButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
-    this.color = BColor.dim,
+    this.color,
   });
 
   final String tooltip;
   final IconData icon;
   final VoidCallback? onTap;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -308,8 +345,130 @@ class _QueueIconButton extends StatelessWidget {
         child: SizedBox(
           width: 32,
           height: 32,
-          child: Icon(icon, size: 17, color: onTap == null ? BColor.muted : color),
+          child: Icon(icon, size: 17, color: onTap == null ? BColor.muted : (color ?? BColor.dim)),
         ),
+      ),
+    );
+  }
+}
+
+/// Local label for a delayed send: `14:30`, `Tomorrow 09:00` or `24.12 09:00`.
+String formatScheduleTime(DateTime t, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final hh = t.hour.toString().padLeft(2, '0');
+  final mm = t.minute.toString().padLeft(2, '0');
+  if (t.year == n.year && t.month == n.month && t.day == n.day) return '$hh:$mm';
+  final tomorrow = DateTime(n.year, n.month, n.day).add(const Duration(days: 1));
+  if (t.year == tomorrow.year && t.month == tomorrow.month && t.day == tomorrow.day) return 'Tomorrow $hh:$mm';
+  return '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} $hh:$mm';
+}
+
+/// Panels of delayed sends stored on the PC (they fire even when the phone is
+/// offline). Each row can be cancelled.
+class ScheduledPanel extends StatelessWidget {
+  const ScheduledPanel({
+    super.key,
+    required this.items,
+    required this.canAct,
+    this.busyId,
+    this.onCancel,
+  });
+
+  final List<ScheduledMessage> items;
+  final bool canAct;
+  final String? busyId;
+  final void Function(ScheduledMessage item)? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final now = DateTime.now();
+    return Container(
+      key: const ValueKey('scheduled-panel'),
+      margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      decoration: BoxDecoration(
+        color: BColor.panel,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: BColor.border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Row(
+              children: [
+                Icon(Icons.schedule_send_rounded, size: 16, color: BColor.amber),
+                const SizedBox(width: 6),
+                Text(
+                  'Scheduled · ${items.length}',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.text),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Sent by the PC at the set time',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: BColor.muted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 150),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final item in items)
+                    Container(
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.fromLTRB(10, 7, 4, 7),
+                      decoration: BoxDecoration(
+                        color: BColor.panelHi,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: BColor.amber.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            formatScheduleTime(item.sendAtTime, now: now),
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BColor.amber),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              item.text.trim().isEmpty
+                                  ? (item.attachments > 0 ? '(attachments only)' : '(empty)')
+                                  : item.text.trim(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.8, color: BColor.text),
+                            ),
+                          ),
+                          if (item.attachments > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: Icon(Icons.attach_file_rounded, size: 13, color: BColor.dim),
+                            ),
+                          if (canAct)
+                            _QueueIconButton(
+                              key: ValueKey('scheduled-cancel-${item.id}'),
+                              tooltip: tr(context, 'Cancel scheduled send'),
+                              icon: Icons.close_rounded,
+                              onTap: busyId == item.id || onCancel == null ? null : () => onCancel!(item),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

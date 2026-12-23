@@ -186,6 +186,7 @@ class AppMenuDrawer extends StatelessWidget {
     this.onShowSettings,
     this.onCheckUpdates,
     this.onShowLimits,
+    this.onShowDiagnostics,
     this.appVersion,
   });
 
@@ -205,6 +206,9 @@ class AppMenuDrawer extends StatelessWidget {
 
   /// Opens the Billing-style sheet with the plan and weekly usage limits.
   final VoidCallback? onShowLimits;
+
+  /// Opens the connection diagnostics screen (null hides the entry).
+  final VoidCallback? onShowDiagnostics;
   final String? appVersion;
 
   @override
@@ -230,21 +234,21 @@ class AppMenuDrawer extends StatelessWidget {
                     '${hostname ?? 'PC'} · $harness',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: BColor.dim),
+                    style: TextStyle(fontSize: 12, color: BColor.dim),
                   ),
                 ],
               ),
             ),
-            const Divider(height: 1, color: BColor.border),
+            Divider(height: 1, color: BColor.border),
             ListTile(
               dense: true,
-              leading: const Icon(Icons.settings_outlined, size: 20, color: BColor.dim),
-              title: const Text('Connection & access', style: TextStyle(fontSize: 14, color: BColor.text)),
+              leading: Icon(Icons.settings_outlined, size: 20, color: BColor.dim),
+              title: Text('Connection & access', style: TextStyle(fontSize: 14, color: BColor.text)),
               subtitle: Text(
                 '${_deviceSummary(client, prefs)} · ${_accessSummary(client)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5, color: BColor.dim),
+                style: TextStyle(fontSize: 11.5, color: BColor.dim),
               ),
               onTap: () {
                 onClose();
@@ -253,44 +257,62 @@ class AppMenuDrawer extends StatelessWidget {
             ),
             ListTile(
               dense: true,
-              leading: const Icon(Icons.dns_outlined, size: 20, color: BColor.dim),
-              title: const Text('Change host / add host', style: TextStyle(fontSize: 14, color: BColor.text)),
+              leading: Icon(Icons.dns_outlined, size: 20, color: BColor.dim),
+              title: Text('Change host / add host', style: TextStyle(fontSize: 14, color: BColor.text)),
               subtitle: Text(
                 prettyBridgeAddress(client.baseUrl),
-                style: const TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
+                style: TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
               ),
               onTap: () {
                 onClose();
                 onGoToConnect();
               },
             ),
+            if (onShowDiagnostics != null)
+              ListTile(
+                key: const ValueKey('menu-diagnostics'),
+                dense: true,
+                leading: Icon(Icons.monitor_heart_outlined, size: 20, color: BColor.dim),
+                title: Text('Connection diagnostics', style: TextStyle(fontSize: 14, color: BColor.text)),
+                subtitle: Text(
+                  'Latency, SSE, harness capabilities',
+                  style: TextStyle(fontSize: 11.5, color: BColor.dim),
+                ),
+                onTap: () {
+                  onClose();
+                  onShowDiagnostics!();
+                },
+              ),
             if (onShowSettings != null)
               ListTile(
                 key: const ValueKey('menu-settings'),
                 dense: true,
-                leading: const Icon(Icons.tune_rounded, size: 20, color: BColor.dim),
-                title: const Text('Settings', style: TextStyle(fontSize: 14, color: BColor.text)),
+                leading: Icon(Icons.tune_rounded, size: 20, color: BColor.dim),
+                title: Text('Settings', style: TextStyle(fontSize: 14, color: BColor.text)),
                 subtitle: Text(
                   AppSettings.autoReconnectAfterStop(prefs)
                       ? 'Auto-reconnect after Stop: on'
                       : 'Auto-reconnect after Stop: off',
-                  style: const TextStyle(fontSize: 11.5, color: BColor.dim),
+                  style: TextStyle(fontSize: 11.5, color: BColor.dim),
                 ),
                 onTap: () {
                   onClose();
                   onShowSettings!();
                 },
               ),
-            const Divider(height: 1, color: BColor.border),
+            Divider(height: 1, color: BColor.border),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 8, 2),
               child: Row(
                 children: [
-                  const Text(
-                    'QUICK CONNECT',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: BColor.muted, letterSpacing: 0.6),
+                  Expanded(
+                    child: Text(
+                      'QUICK CONNECT',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: BColor.muted, letterSpacing: 0.6),
+                    ),
                   ),
-                  const Spacer(),
                   TextButton.icon(
                     onPressed: () {
                       onClose();
@@ -308,7 +330,7 @@ class AppMenuDrawer extends StatelessWidget {
             ),
             Expanded(
               child: hosts.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
                       child: Text(
                         'Saved hosts appear here for one-tap switching. Open the connect screen to add one.',
@@ -326,10 +348,10 @@ class AppMenuDrawer extends StatelessWidget {
                               size: 20,
                               color: h.baseUrl == client.baseUrl ? BColor.green : BColor.dim,
                             ),
-                            title: Text(h.label, style: const TextStyle(fontSize: 14, color: BColor.text)),
+                            title: Text(h.label, style: TextStyle(fontSize: 14, color: BColor.text)),
                             subtitle: Text(
                               h.address,
-                              style: const TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
+                              style: TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
                             ),
                             onTap: () {
                               onClose();
@@ -339,14 +361,14 @@ class AppMenuDrawer extends StatelessWidget {
                       ],
                     ),
             ),
-            const Divider(height: 1, color: BColor.border),
+            Divider(height: 1, color: BColor.border),
             if (onShowLimits != null)
               ListTile(
                 key: const ValueKey('menu-limits'),
                 dense: true,
-                leading: const Icon(Icons.data_usage_rounded, size: 20, color: BColor.dim),
-                title: const Text('Usage limits', style: TextStyle(fontSize: 14, color: BColor.text)),
-                subtitle: const Text(
+                leading: Icon(Icons.data_usage_rounded, size: 20, color: BColor.dim),
+                title: Text('Usage limits', style: TextStyle(fontSize: 14, color: BColor.text)),
+                subtitle: Text(
                   'Plan and weekly limits',
                   style: TextStyle(fontSize: 11.5, color: BColor.dim),
                 ),
@@ -394,7 +416,7 @@ class AppMenuDrawer extends StatelessWidget {
                             key: const ValueKey('menu-update-dot'),
                             width: 9,
                             height: 9,
-                            decoration: const BoxDecoration(color: BColor.accent, shape: BoxShape.circle),
+                            decoration: BoxDecoration(color: BColor.accent, shape: BoxShape.circle),
                           )
                         : null,
                     onTap: () {
@@ -405,8 +427,8 @@ class AppMenuDrawer extends StatelessWidget {
                 },
               ),
             ListTile(
-              leading: const Icon(Icons.logout_rounded, size: 20, color: BColor.red),
-              title: const Text('Disconnect', style: TextStyle(fontSize: 14, color: BColor.red)),
+              leading: Icon(Icons.logout_rounded, size: 20, color: BColor.red),
+              title: Text('Disconnect', style: TextStyle(fontSize: 14, color: BColor.red)),
               onTap: () {
                 onClose();
                 onDisconnect();
@@ -434,12 +456,12 @@ class _InfoRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 64,
-            child: Text(label, style: const TextStyle(fontSize: 13, color: BColor.muted)),
+            child: Text(label, style: TextStyle(fontSize: 13, color: BColor.muted)),
           ),
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(fontSize: 13, color: BColor.text),
+              style: TextStyle(fontSize: 13, color: BColor.text),
             ),
           ),
         ],

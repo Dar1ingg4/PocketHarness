@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
@@ -41,6 +42,7 @@ object PhNotificationBridge {
     const val DISCONNECTED_NOTIFICATION_ID = 8788
     const val TEST_NOTIFICATION_ID = 8789
     const val EXTRA_ACTION_JSON = "ph_action_json"
+    const val REPLY_KEY = "ph_reply"
 
     private val main = Handler(Looper.getMainLooper())
     private val postedAlerts = LinkedHashSet<Int>()
@@ -192,6 +194,12 @@ object PhNotificationBridge {
             piFlags()
         )
 
+        val hideOnLock = try {
+            context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getBoolean("flutter.hide_notification_text_v1", false)
+        } catch (_: Exception) {
+            false
+        }
         val builder = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_ph_stat)
             .setColor(0xFF2B7FFF.toInt())
@@ -204,7 +212,7 @@ object PhNotificationBridge {
             .setShowWhen(!silent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(if (hideOnLock) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(contentIntent)
 
         actions.forEachIndexed { index, a ->
@@ -225,7 +233,13 @@ object PhNotificationBridge {
                 actionIntent(context, data),
                 piFlags()
             )
-            builder.addAction(0, label, pi)
+            val actionBuilder = NotificationCompat.Action.Builder(0, label, pi)
+            if (a["reply"] == true) {
+                val remoteInput = RemoteInput.Builder(REPLY_KEY).setLabel(label).build()
+                actionBuilder.addRemoteInput(remoteInput)
+                actionBuilder.setAllowGeneratedReplies(true)
+            }
+            builder.addAction(actionBuilder.build())
         }
 
         try {
@@ -278,7 +292,14 @@ object PhNotificationBridge {
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val raw = intent.getStringExtra(PhNotificationBridge.EXTRA_ACTION_JSON) ?: return
-        val action = PhNotificationBridge.parseJsonAction(raw) ?: return
+        val parsed = PhNotificationBridge.parseJsonAction(raw) ?: return
+        val action = LinkedHashMap<String, String>(parsed)
+        // Inline reply typed straight in the notification (approval answer).
+        try {
+            val reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(PhNotificationBridge.REPLY_KEY)?.toString()
+            if (!reply.isNullOrBlank()) action["replyText"] = reply
+        } catch (_: Exception) {
+        }
         val id = action["notifId"]?.toIntOrNull()
         // Button presses dismiss their alert right away; the content tap is
         // auto-cancelled by the system.

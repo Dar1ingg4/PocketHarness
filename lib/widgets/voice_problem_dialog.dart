@@ -45,7 +45,7 @@ Future<bool> showVoiceProblemDialog(BuildContext context, SpeechDiagnosis diag) 
         key: const Key('voice-problem-dialog'),
         title: Row(
           children: [
-            const Icon(Icons.mic_off_rounded, size: 20, color: BColor.amber),
+            Icon(Icons.mic_off_rounded, size: 20, color: BColor.amber),
             const SizedBox(width: 8),
             Expanded(
               child: Text(problem.title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
@@ -57,7 +57,7 @@ Future<bool> showVoiceProblemDialog(BuildContext context, SpeechDiagnosis diag) 
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(problem.message, style: const TextStyle(fontSize: 13.5, height: 1.45, color: BColor.dim)),
+              Text(problem.message, style: TextStyle(fontSize: 13.5, height: 1.45, color: BColor.dim)),
               const SizedBox(height: 14),
               for (final f in problem.fixes)
                 Padding(

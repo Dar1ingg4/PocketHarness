@@ -4,13 +4,17 @@ import 'package:flutter/services.dart';
 
 /// One action button of a local notification (Approve / Deny / Stop).
 class PhNotificationAction {
-  const PhNotificationAction({required this.id, required this.label, this.payload = const {}});
+  const PhNotificationAction({required this.id, required this.label, this.payload = const {}, this.reply = false});
 
   final String id;
   final String label;
 
   /// Extra keys merged into the action payload that comes back to Dart.
   final Map<String, String> payload;
+
+  /// Adds an inline text field (RemoteInput) to the action; the typed text
+  /// comes back to Dart as `replyText`.
+  final bool reply;
 }
 
 /// Thin wrapper over the Android channel `dev.pocketharness.app/notifications`.
@@ -73,7 +77,8 @@ class PhNotifications {
       'body': body,
       'bigText': bigText,
       'actions': [
-        for (final a in actions) {'id': a.id, 'label': a.label, 'payload': a.payload},
+        for (final a in actions)
+          {'id': a.id, 'label': a.label, 'payload': a.payload, if (a.reply) 'reply': true},
       ],
       'payload': payload,
       'ongoing': ongoing,

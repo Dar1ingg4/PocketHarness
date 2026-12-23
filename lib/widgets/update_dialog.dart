@@ -51,7 +51,7 @@ Future<void> showUpdateAvailable(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: BColor.panel,
-      title: const Row(
+      title: Row(
         children: [
           Icon(Icons.system_update_rounded, size: 20, color: BColor.accent),
           SizedBox(width: 8),
@@ -67,18 +67,18 @@ Future<void> showUpdateAvailable(
           children: [
             Text(
               'PocketHarness ${release.version} is available. You have $currentVersion.',
-              style: const TextStyle(fontSize: 14, height: 1.4, color: BColor.text),
+              style: TextStyle(fontSize: 14, height: 1.4, color: BColor.text),
             ),
             if (release.apkSize > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   'Download size: ${formatBytes(release.apkSize)}',
-                  style: const TextStyle(fontSize: 12.5, color: BColor.dim),
+                  style: TextStyle(fontSize: 12.5, color: BColor.dim),
                 ),
               ),
             if (!release.hasApk)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 10),
                 child: Text(
                   'This release has no APK attached. Open GitHub Releases to download it manually.',
@@ -87,12 +87,12 @@ Future<void> showUpdateAvailable(
               ),
             if (notes.isNotEmpty) ...[
               const SizedBox(height: 12),
-              const Text("What's new", style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim)),
+              Text("What's new", style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: BColor.dim)),
               const SizedBox(height: 4),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 200),
                 child: SingleChildScrollView(
-                  child: Text(notes, style: const TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim)),
+                  child: Text(notes, style: TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim)),
                 ),
               ),
             ],
@@ -231,7 +231,7 @@ class _DownloadDialogState extends State<_DownloadDialog> {
             child: LinearProgressIndicator(value: progress, minHeight: 8, backgroundColor: BColor.panelHi),
           ),
           const SizedBox(height: 10),
-          Text(text, style: const TextStyle(fontSize: 12.5, color: BColor.dim)),
+          Text(text, style: TextStyle(fontSize: 12.5, color: BColor.dim)),
         ],
       ),
       actions: [

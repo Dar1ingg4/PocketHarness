@@ -104,6 +104,7 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
     final token = res.token ?? '';
     final client = ApiClient(baseUrl: widget.baseUrl, token: token, scopes: res.scopes, isMaster: false);
     String? hostname;
+    final info = await ApiClient.authInfo(baseUrl: widget.baseUrl);
     try {
       hostname = (await client.health()).hostname;
     } catch (_) {}
@@ -120,7 +121,7 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
     );
     // Remember the device key for this host: next time the PC lets this phone
     // in without a password (until the access is revoked).
-    await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+    await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token, hostId: info?.hostId);
     await StopHoldStore.clear(widget.prefs, client.baseUrl);
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -159,11 +160,11 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(color: BColor.amber.withValues(alpha: 0.5)),
                       ),
-                      child: const Icon(Icons.hourglass_top_rounded, size: 30, color: BColor.amber),
+                      child: Icon(Icons.hourglass_top_rounded, size: 30, color: BColor.amber),
                     ),
                   ),
                   const SizedBox(height: 18),
-                  const Text(
+                  Text(
                     'Waiting for approval on the PC',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: BColor.text),
@@ -172,7 +173,7 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
                   Text(
                     'Device: ${widget.deviceName} · bridge: $host',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13, color: BColor.dim),
+                    style: TextStyle(fontSize: 13, color: BColor.dim),
                   ),
                   const SizedBox(height: 22),
                   Container(
@@ -182,7 +183,7 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: BColor.border),
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -207,7 +208,7 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
                       const SizedBox(width: 10),
                       Text(
                         'Waiting… request expires in $_countdown',
-                        style: const TextStyle(fontSize: 13, color: BColor.dim),
+                        style: TextStyle(fontSize: 13, color: BColor.dim),
                       ),
                     ],
                   ),
@@ -217,14 +218,14 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
                       child: Text(
                         'Connection lost, retrying: $_netError',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12, color: BColor.amber),
+                        style: TextStyle(fontSize: 12, color: BColor.amber),
                       ),
                     ),
                   const SizedBox(height: 10),
                   Center(
                     child: Text(
                       'Request ID: ${widget.request.requestId}',
-                      style: const TextStyle(fontSize: 11, color: BColor.muted, fontFamily: 'monospace'),
+                      style: TextStyle(fontSize: 11, color: BColor.muted, fontFamily: 'monospace'),
                     ),
                   ),
                   const SizedBox(height: 22),

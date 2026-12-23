@@ -165,6 +165,49 @@ String workGroupLabel(WorkGroupItem g) {
   return workCountsLabel(g.counts);
 }
 
+/// Plain text of one transcript item: answers, user text, tool titles and
+/// results, reasoning — everything in-chat search should look through.
+String transcriptItemText(TranscriptItem item) {
+  final b = StringBuffer();
+  switch (item) {
+    case UserItem():
+      b.write(_str(item.block['text']));
+      for (final c in _maps(item.block['chips'])) {
+        b.write(' ${_str(c['path'])} ${_str(c['name'])}');
+      }
+    case BlockItem():
+      final blk = item.block;
+      b.write(_str(blk['text']));
+      b.write(' ${_str(blk['title'])} ${_str(blk['description'])} ${_str(blk['question'])}');
+      b.write(' ${_str(blk['command'])} ${_str(blk['args'])} ${_str(blk['error'])}');
+      for (final st in _maps(blk['steps'])) {
+        b.write(' ${_str(st['title'])} ${_str(st['question'])} ${_str(st['text'])}');
+      }
+      for (final a in _maps(blk['answers'])) {
+        b.write(' ${_str(a['answer'])} ${_str(a['text'])}');
+      }
+    case TextItem():
+      b.write(item.text);
+    case TurnSummaryItem():
+      break;
+    case WorkGroupItem():
+      for (final e in item.entries) {
+        b.write(' ${e.text}');
+        if (e.call.isNotEmpty) {
+          b.write(' ${_str(e.call['title'])} ${_str(e.call['name'])} ${_str(e.call['paramsText'])}');
+          final res = e.call['result'] is Map ? _map(e.call['result']) : null;
+          if (res != null) {
+            b.write(' ${_str(res['text'])}');
+            final fc = res['fileChanged'] is Map ? _map(res['fileChanged']) : null;
+            if (fc != null) b.write(' ${_str(fc['path'])}');
+          }
+        }
+        if (e.block.isNotEmpty) b.write(' ${_str(e.block['title'])}');
+      }
+  }
+  return b.toString();
+}
+
 /// Folds a page of bridge blocks into the transcript items to render.
 List<TranscriptItem> buildTranscriptItems(List<Map<String, dynamic>> blocks) {
   final items = <TranscriptItem>[];

@@ -160,7 +160,7 @@ class _ModelSheetState extends State<ModelSheet> {
               padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text('Model', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text)),
                   ),
                   if (_loading)
@@ -180,7 +180,7 @@ class _ModelSheetState extends State<ModelSheet> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: TextField(
                 onChanged: (v) => setState(() => _query = v),
-                style: const TextStyle(fontSize: 14.5, color: BColor.text),
+                style: TextStyle(fontSize: 14.5, color: BColor.text),
                 decoration: InputDecoration(
                   hintText: tr(context, 'Filter models'),
                   prefixIcon: const Icon(Icons.search_rounded, size: 20),
@@ -196,7 +196,7 @@ class _ModelSheetState extends State<ModelSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'REASONING',
                       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.8, color: BColor.muted),
                     ),
@@ -246,13 +246,13 @@ class _ModelSheetState extends State<ModelSheet> {
                 child: Text(
                   _error ?? 'No model list available',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, color: BColor.dim),
+                  style: TextStyle(fontSize: 13, color: BColor.dim),
                 ),
               ),
       );
     }
     if (models.isEmpty) {
-      return const Center(
+      return Center(
         child: Text('No models match', style: TextStyle(fontSize: 13.5, color: BColor.muted)),
       );
     }
@@ -291,7 +291,7 @@ class _ModelSheetState extends State<ModelSheet> {
                 if (busy)
                   const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                 else if (selected)
-                  const Icon(Icons.check_rounded, size: 18, color: BColor.accent),
+                  Icon(Icons.check_rounded, size: 18, color: BColor.accent),
               ],
             ),
           ),
@@ -332,7 +332,7 @@ class _LevelChip extends StatelessWidget {
                   child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
                 )
               else if (selected)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(right: 4),
                   child: Icon(Icons.check_rounded, size: 14, color: BColor.accent),
                 ),

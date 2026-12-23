@@ -5,6 +5,8 @@ import 'api.dart';
 import 'app_settings.dart';
 import 'device_identity.dart';
 import 'models.dart';
+import 'platform_native.dart';
+import 'saved_hosts.dart';
 
 /// Outcome of a silent sign-in with the device key stored for a host.
 class ReloginResult {
@@ -53,7 +55,9 @@ Future<ReloginResult> _reloginWithSavedDevice(
   http.Client? httpClient,
 }) async {
   final clientId = await DeviceIdentityStore.clientId(prefs);
-  final cred = DeviceIdentityStore.load(prefs, baseUrl);
+  final resolved = await DeviceIdentityStore.resolveWithInfo(prefs, baseUrl, httpClient: httpClient);
+  final cred = resolved.credential;
+  final info = resolved.info;
   final saved = ConnectionStore.load(prefs);
   final sameHost = saved != null && normalizeBridgeAddress(saved.baseUrl) == normalizeBridgeAddress(baseUrl);
   final token = cred?.token ?? (sameHost ? saved.token : null);
@@ -105,7 +109,13 @@ Future<ReloginResult> _reloginWithSavedDevice(
       isMaster: false,
     ),
   );
-  await DeviceIdentityStore.save(prefs, target.baseUrl, deviceId: res.deviceId, token: newToken);
+  await DeviceIdentityStore.save(prefs, target.baseUrl, deviceId: res.deviceId, token: newToken, hostId: info?.hostId);
+  final hostId = info?.hostId ?? '';
+  if (hostId.isNotEmpty) {
+    final net = await NativePlatform.networkType();
+    await HostAddressBook.remember(prefs, hostId, target.baseUrl, net);
+    await HostStore.setHostId(prefs, target.baseUrl, hostId);
+  }
   await StopHoldStore.clear(prefs, target.baseUrl);
 
   if (client == null) target.close();

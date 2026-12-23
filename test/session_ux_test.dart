@@ -152,15 +152,19 @@ void main() {
     // The transcript is rendered.
     expect(find.textContaining('Assistant answer number 19', findRichText: true), findsOneWidget);
 
-    // 2. Long press on an assistant message copies it.
+    // 2. Message text is selectable: a long press selects a part of it
+    //    (instead of copying the whole message) and opens the Copy toolbar.
+    expect(find.byType(SelectableText), findsWidgets);
     await tester.longPress(find.textContaining('Assistant answer number 19', findRichText: true));
     await tester.pump();
-    expect(find.text('Copied'), findsOneWidget);
+    expect(find.text('Copy'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.tapAt(const Offset(1, 1));
     await tester.pump(const Duration(seconds: 5));
 
     // 3. Scrolled up -> "Jump to latest" pill appears; tapping it returns to the bottom.
     expect(find.byKey(const Key('session-jump-latest')), findsNothing);
-    await tester.drag(find.byType(ListView), const Offset(0, 700));
+    await tester.drag(find.byType(ListView).first, const Offset(0, 700));
     await _settle(tester, 4);
     expect(find.byKey(const Key('session-jump-latest')), findsOneWidget);
     await tester.tap(find.byKey(const Key('session-jump-latest')));

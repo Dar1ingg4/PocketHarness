@@ -75,6 +75,32 @@ class AppSettings {
 
   static Future<void> setNotificationsAsked(SharedPreferences prefs, bool value) =>
       prefs.setBool(kNotificationsAskedKey, value);
+
+  // ---- Security: app lock + lock-screen privacy ---------------------------
+
+  static const kAppLockEnabledKey = 'app_lock_enabled_v1';
+  static const kAppLockTimeoutKey = 'app_lock_timeout_min_v1';
+  static const kHideNotificationTextKey = 'hide_notification_text_v1';
+
+  /// Lock the app with the phone's screen lock (fingerprint / face / PIN).
+  static bool appLockEnabled(SharedPreferences prefs) => prefs.getBool(kAppLockEnabledKey) ?? false;
+
+  static Future<void> setAppLockEnabled(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kAppLockEnabledKey, value);
+
+  /// Minutes of inactivity before the app asks to unlock again (0 = every time
+  /// the app goes to the background).
+  static int appLockTimeoutMinutes(SharedPreferences prefs) => prefs.getInt(kAppLockTimeoutKey) ?? 5;
+
+  static Future<void> setAppLockTimeoutMinutes(SharedPreferences prefs, int value) =>
+      prefs.setInt(kAppLockTimeoutKey, value.clamp(0, 240));
+
+  /// Hide notification text on the lock screen (Android VISIBILITY_SECRET).
+  static bool hideNotificationText(SharedPreferences prefs) =>
+      prefs.getBool(kHideNotificationTextKey) ?? false;
+
+  static Future<void> setHideNotificationText(SharedPreferences prefs, bool value) =>
+      prefs.setBool(kHideNotificationTextKey, value);
 }
 
 /// Remembers that the PC stopped remote control for a host (■ Stop in the

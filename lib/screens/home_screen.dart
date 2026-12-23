@@ -6,10 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../app_settings.dart';
+import '../chat_prefs.dart';
 import '../control_text.dart';
 import '../events.dart';
 import '../models.dart';
 import '../notification_center.dart';
+import '../platform_native.dart';
 import '../reconnect_flow.dart';
 import '../theme.dart';
 import '../update_center.dart';
@@ -19,6 +21,8 @@ import '../widgets/limits_sheet.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/settings_sheet.dart';
 import '../widgets/update_dialog.dart';
+import 'diagnostics_screen.dart';
+import 'search_screen.dart';
 import 'session_screen.dart';
 
 const String kNoProject = 'No Project';
@@ -76,6 +80,20 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _autoReconnectTimer;
   DateTime? _autoReconnectUntil;
 
+  // Native quick access (widget / tile / shortcuts), share target and network.
+  StreamSubscription<NativeLaunchRequest>? _launchSub;
+  StreamSubscription<NativeSharePayload>? _shareSub;
+  StreamSubscription<String>? _networkSub;
+
+  // Wide layout (tablet / landscape): the chat list stays on the left and the
+  // opened chat is embedded on the right instead of being pushed.
+  String _selProjectId = '';
+  String _selProjectName = '';
+  SessionMeta? _selSession;
+  String _selInitialText = '';
+  List<UploadedFile> _selInitialFiles = const [];
+  int _selNonce = 0;
+
   @override
   void initState() {
     super.initState();
@@ -87,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _updates.addListener(_onUpdateState);
     _initUpdates();
     _startNotifications();
+    _bindNative();
   }
 
   void _startNotifications() {
@@ -135,6 +154,233 @@ class _HomeScreenState extends State<HomeScreen> {
     await _openSession(project.id, project.name, session);
   }
 
+  void _bindNative() {
+    _launchSub = NativePlatform.launches.listen(_handleLaunch);
+    _shareSub = NativePlatform.shares.listen(_handleShare);
+    _networkSub = NativePlatform.networkChanges.listen((_) {
+      if (!mounted || _revoked) return;
+      if (!_events.isLive) widget.client.events.restart();
+      _load(silent: _projects.isNotEmpty);
+    });
+    unawaited(NativePlatform.consumeLaunch().then((r) {
+      if (r != null && mounted) _handleLaunch(r);
+    }));
+    unawaited(NativePlatform.consumeShare().then((p) {
+      if (p != null && mounted) _handleShare(p);
+    }));
+  }
+
+  void _handleLaunch(NativeLaunchRequest req) {
+    if (!mounted) return;
+    switch (req.action) {
+      case 'new_chat':
+        _newChat();
+        return;
+      case 'search':
+        _openSearch();
+        return;
+      case 'updates':
+        _openUpdateFlow();
+        return;
+      default:
+        if (req.sessionId.isNotEmpty) {
+          _openSessionById(req.projectId, req.sessionId);
+        } else if (req.action == 'open') {
+          _openSearch();
+        }
+    }
+  }
+
+  Future<void> _openSessionById(
+    String projectId,
+    String sessionId, {
+    String fallbackTitle = '',
+    String initialText = '',
+    List<UploadedFile> initialFiles = const [],
+  }) async {
+    if (!mounted || _revoked) return;
+    ProjectInfo? project;
+    SessionMeta? session;
+    void find() {
+      project = null;
+      session = null;
+      for (final p in _projects) {
+        if (projectId.isNotEmpty && p.id != projectId) continue;
+        final payload = _payloads[p.id];
+        if (payload == null) continue;
+        for (final s in payload.sessions) {
+          if (s.id == sessionId) {
+            project = p;
+            session = s;
+            return;
+          }
+        }
+      }
+    }
+    find();
+    if (project == null || session == null) {
+      await _load(silent: true);
+      if (!mounted) return;
+      find();
+    }
+    if (project != null && session != null) {
+      await _openSession(project!.id, project!.name, session!, initialText: initialText, initialAttachments: initialFiles);
+      return;
+    }
+    if (projectId.isEmpty) return;
+    final pname = _projects.where((p) => p.id == projectId).map((p) => p.name).firstOrNull ?? 'Chat';
+    final meta = SessionMeta(
+      id: sessionId,
+      title: fallbackTitle.isEmpty ? 'Chat' : fallbackTitle,
+      explicitName: false,
+      updatedAt: 0,
+      isTransient: false,
+      isTemporary: false,
+      hasUnread: false,
+      queuedCount: 0,
+      status: 'idle',
+      childrenCount: 0,
+    );
+    await _openSession(projectId, pname, meta, initialText: initialText, initialAttachments: initialFiles);
+  }
+
+  Future<void> _openSearch() async {
+    if (!mounted || _revoked) return;
+    final res = await Navigator.of(context).push<SearchResult>(
+      MaterialPageRoute(builder: (_) => SearchScreen(client: widget.client)),
+    );
+    if (res == null || !mounted) return;
+    await _openSessionById(res.projectId, res.sessionId, fallbackTitle: res.title);
+  }
+
+  List<_ChatView> _shareTargets() {
+    final prefs = ChatPrefsStore.all(widget.prefs);
+    final out = <_ChatView>[];
+    for (final p in _projects) {
+      final payload = _payloads[p.id];
+      if (payload == null) continue;
+      for (final s in payload.sessions.where((s) => !s.isTransient)) {
+        final pref = prefs[ChatPrefsStore.keyFor(p.id, s.id)];
+        if (pref?.hidden == true) continue;
+        final custom = (pref?.customTitle ?? '').trim();
+        out.add(_ChatView(
+          projectId: p.id,
+          projectName: p.name,
+          session: s,
+          title: custom.isNotEmpty ? custom : (s.title.trim().isEmpty ? 'New chat' : s.title),
+          pinned: pref?.pinned == true,
+        ));
+      }
+    }
+    out.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      return b.session.updatedAt.compareTo(a.session.updatedAt);
+    });
+    return out;
+  }
+
+  Future<void> _handleShare(NativeSharePayload payload) async {
+    if (!mounted) return;
+    if (_revoked) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Connect to the PC first to send shared content')));
+      return;
+    }
+    if (!_canSend) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This device is not allowed to send tasks')));
+      return;
+    }
+    if (_projects.isEmpty && !_loading) await _load(silent: false);
+    if (!mounted) return;
+    final target = await showModalBottomSheet<_ShareTarget>(
+      context: context,
+      backgroundColor: BColor.panel,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (_) => _ShareTargetSheet(chats: _shareTargets()),
+    );
+    if (target == null || !mounted) return;
+    final uploaded = <UploadedFile>[];
+    if (payload.files.isNotEmpty) {
+      if (!widget.client.can('userFiles') || !widget.client.harnessCan('attachments')) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This device is not allowed to attach files')));
+      } else {
+        for (final f in payload.files.take(8)) {
+          try {
+            final bytes = await f.readBytes();
+            uploaded.add(await widget.client.uploadFile(name: f.name, bytes: bytes, mime: f.mime));
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not upload ${f.name}: $e')));
+            }
+          }
+        }
+      }
+    }
+    if (!mounted) return;
+    var text = payload.text.trim();
+    if (text.isEmpty && payload.subject.trim().isNotEmpty) text = payload.subject.trim();
+    if (target.newChat) {
+      await _newChat(initialText: text, initialAttachments: uploaded);
+    } else {
+      await _openSessionById(target.projectId, target.sessionId, fallbackTitle: target.title, initialText: text, initialFiles: uploaded);
+    }
+  }
+
+  void _openDiagnostics() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => DiagnosticsScreen(client: widget.client, prefs: widget.prefs)),
+    );
+  }
+
+  /// Pushes the status snapshot to the home-screen widget and Quick Settings tile.
+  void _pushQuickAccess() {
+    final all = <_ChatView>[];
+    if (!_revoked) {
+      for (final p in _projects) {
+        final payload = _payloads[p.id];
+        if (payload == null) continue;
+        for (final s in payload.sessions.where((s) => !s.isTransient)) {
+          all.add(_ChatView(
+            projectId: p.id,
+            projectName: p.name,
+            session: s,
+            title: s.title.trim().isEmpty ? 'New chat' : s.title,
+            pinned: false,
+          ));
+        }
+      }
+    }
+    var working = 0;
+    var approvals = 0;
+    var done = 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _ChatView? focus;
+    _ChatView? recent;
+    for (final c in all) {
+      final awaiting = c.session.isAwaitingApproval || c.session.id == _pendingSessionId;
+      if (awaiting) {
+        approvals++;
+        focus ??= c;
+      } else if (c.session.isWorking) {
+        working++;
+        focus ??= c;
+      } else if (c.session.updatedAt > 0 && now - c.session.updatedAt < 2 * 3600 * 1000) {
+        done++;
+      }
+      if (recent == null || c.session.updatedAt > recent.session.updatedAt) recent = c;
+    }
+    focus ??= recent;
+    unawaited(NativePlatform.updateQuickAccess({
+      'working': working,
+      'approvals': approvals,
+      'done': done,
+      'title': focus?.title ?? 'PocketHarness',
+      'projectId': focus?.projectId ?? '',
+      'sessionId': focus?.session.id ?? '',
+    }));
+  }
+
   void _onUpdateState() {
     if (!mounted) return;
     final ver = _updates.currentVersion;
@@ -165,6 +411,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     final pendingId = (st.available && st.active && st.pending != null) ? st.composer?.sessionId : null;
     if (pendingId != _pendingSessionId) setState(() => _pendingSessionId = pendingId);
+    _pushQuickAccess();
   }
 
   // Polling is only the fallback when the live events stream is not available.
@@ -221,6 +468,7 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
     unawaited(StopHoldStore.mark(widget.prefs, widget.client.baseUrl));
+    _pushQuickAccess();
     if (AppSettings.autoReconnectAfterStop(widget.prefs)) {
       if (!wasRevoked || _autoReconnectUntil == null) {
         _autoReconnectUntil = DateTime.now().add(const Duration(seconds: 75));
@@ -242,6 +490,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _payloads = {for (var i = 0; i < projects.length; i++) projects[i].id: results[i]};
         _error = null;
       });
+      _pushQuickAccess();
     } on ApiException catch (e) {
       if (e.statusCode == 401) _markRevoked();
       // Otherwise keep the last good list; the next change or a refresh retries.
@@ -287,6 +536,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _notifOpenSub = null;
     _notifCenter?.dispose();
     _notifCenter = null;
+    _launchSub?.cancel();
+    _shareSub?.cancel();
+    _networkSub?.cancel();
     super.dispose();
   }
 
@@ -402,7 +654,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await handleDisconnect(context, client: widget.client, prefs: widget.prefs);
   }
 
-  Future<void> _newChat() async {
+  Future<void> _newChat({String initialText = '', List<UploadedFile> initialAttachments = const []}) async {
     if (_creatingChat || !_canSend) return;
     setState(() => _creatingChat = true);
     final r = await widget.client.controlPost('new_chat', const {});
@@ -441,21 +693,46 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         return;
       }
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => SessionScreen(
-            client: widget.client,
-            prefs: widget.prefs,
-            projectId: pid,
-            projectName: pname,
-            sessionId: r.sessionId,
-            initialTitle: 'New chat',
+      if (MediaQuery.sizeOf(context).width >= 840) {
+        setState(() {
+          _selProjectId = pid;
+          _selProjectName = pname;
+          _selSession = SessionMeta(
+            id: r.sessionId,
+            title: 'New chat',
+            explicitName: false,
+            updatedAt: DateTime.now().millisecondsSinceEpoch,
+            isTransient: false,
+            isTemporary: false,
+            hasUnread: false,
+            queuedCount: 0,
+            status: 'idle',
+            childrenCount: 0,
+          );
+          _selInitialText = initialText;
+          _selInitialFiles = initialAttachments;
+          _selNonce++;
+        });
+        widget.client.events.focus(pid, r.sessionId);
+      } else {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SessionScreen(
+              client: widget.client,
+              prefs: widget.prefs,
+              projectId: pid,
+              projectName: pname,
+              sessionId: r.sessionId,
+              initialTitle: 'New chat',
+              initialText: initialText,
+              initialAttachments: initialAttachments,
+            ),
           ),
-        ),
-      );
-      if (mounted) widget.client.events.focus(null, null);
+        );
+        if (mounted) widget.client.events.focus(null, null);
+      }
     } else {
-      await _openSession(pid, pname, found);
+      await _openSession(pid, pname, found, initialText: initialText, initialAttachments: initialAttachments);
     }
     if (mounted) _load(silent: true);
   }
@@ -517,7 +794,14 @@ class _HomeScreenState extends State<HomeScreen> {
             final named = projects.where((p) => p.name != kNoProject && p.sessionCount > 0).toList();
             if (named.isNotEmpty) _expanded.add(named.first.id);
           }
+          final sel = _selSession;
+          if (sel != null) {
+            for (final s in map[_selProjectId]?.sessions ?? const <SessionMeta>[]) {
+              if (s.id == sel.id) _selSession = s;
+            }
+          }
         });
+        _pushQuickAccess();
       } catch (e) {
         if (!mounted) return;
         if (e is ApiException && e.statusCode == 401) {
@@ -542,9 +826,27 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openSession(String projectId, String projectName, SessionMeta s) async {
+  Future<void> _openSession(
+    String projectId,
+    String projectName,
+    SessionMeta s, {
+    String initialText = '',
+    List<UploadedFile> initialAttachments = const [],
+  }) async {
     await _markViewed(s);
     if (!mounted) return;
+    if (MediaQuery.sizeOf(context).width >= 840) {
+      setState(() {
+        _selProjectId = projectId;
+        _selProjectName = projectName;
+        _selSession = s;
+        _selInitialText = initialText;
+        _selInitialFiles = initialAttachments;
+        _selNonce++;
+      });
+      widget.client.events.focus(projectId, s.id);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SessionScreen(
@@ -554,12 +856,99 @@ class _HomeScreenState extends State<HomeScreen> {
           projectName: projectName,
           sessionId: s.id,
           initialTitle: s.title,
+          initialText: initialText,
+          initialAttachments: initialAttachments,
         ),
       ),
     );
     if (!mounted) return;
     widget.client.events.focus(null, null);
     _load(silent: true);
+  }
+
+  /// Swipe-left on a chat: rename it or remove it from the list (restorable).
+  Future<void> _chatActions(_ChatView c) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: BColor.panel,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.drive_file_rename_outline_rounded, size: 20, color: BColor.dim),
+              title: Text('Rename chat', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+              onTap: () => Navigator.of(ctx).pop('rename'),
+            ),
+            ListTile(
+              leading: Icon(Icons.push_pin_outlined, size: 20, color: BColor.dim),
+              title: Text(c.pinned ? 'Unpin' : 'Pin to top', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+              onTap: () => Navigator.of(ctx).pop('pin'),
+            ),
+            ListTile(
+              leading: Icon(Icons.visibility_off_outlined, size: 20, color: BColor.red),
+              title: Text('Remove from list', style: TextStyle(fontSize: 14.5, color: BColor.red)),
+              subtitle: Text('Hidden on this phone; the chat stays on the PC', style: TextStyle(fontSize: 12, color: BColor.dim)),
+              onTap: () => Navigator.of(ctx).pop('hide'),
+            ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'pin') {
+      await ChatPrefsStore.setPinned(widget.prefs, c.projectId, c.session.id, !c.pinned);
+      if (mounted) setState(() {});
+      return;
+    }
+    if (action == 'hide') {
+      await ChatPrefsStore.setHidden(widget.prefs, c.projectId, c.session.id, true);
+      if (mounted) setState(() {});
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('“${c.title}” removed from the list'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            await ChatPrefsStore.setHidden(widget.prefs, c.projectId, c.session.id, false);
+            if (mounted) setState(() {});
+          },
+        ),
+      ));
+      return;
+    }
+    if (action == 'rename') {
+      final ctrl = TextEditingController(text: c.title);
+      final name = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: BColor.panel,
+          title: const Text('Rename chat', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            maxLength: 120,
+            decoration: const InputDecoration(hintText: 'Chat title'),
+            onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(92, 42)),
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      if (name == null || !mounted) return;
+      await ChatPrefsStore.rename(widget.prefs, c.projectId, c.session.id, name);
+      if (mounted) setState(() {});
+    }
   }
 
   void _openSettings() {
@@ -579,13 +968,29 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final named = _projects.where((p) => p.name != kNoProject).toList();
-    final chats = <SessionMeta>[];
+    final chatPrefs = ChatPrefsStore.all(widget.prefs);
+    final chats = <_ChatView>[];
     for (final p in _projects.where((p) => p.name == kNoProject)) {
       final payload = _payloads[p.id];
       if (payload == null) continue;
-      chats.addAll(payload.sessions.where((s) => !s.isTransient));
+      for (final s in payload.sessions.where((s) => !s.isTransient)) {
+        final pref = chatPrefs[ChatPrefsStore.keyFor(p.id, s.id)];
+        if (pref?.hidden == true) continue;
+        final custom = (pref?.customTitle ?? '').trim();
+        chats.add(_ChatView(
+          projectId: p.id,
+          projectName: p.name,
+          session: s,
+          title: custom.isNotEmpty ? custom : (s.title.trim().isEmpty ? 'New chat' : s.title),
+          pinned: pref?.pinned == true,
+        ));
+      }
     }
-    chats.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    chats.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      return b.session.updatedAt.compareTo(a.session.updatedAt);
+    });
+    final wide = MediaQuery.sizeOf(context).width >= 840;
 
     final harness = widget.client.harnessName.isNotEmpty
         ? widget.client.harnessName
@@ -605,6 +1010,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onShowSettings: _openAppSettings,
         onCheckUpdates: () => runUpdateCheck(context, widget.prefs),
         onShowLimits: () => showLimitsSheet(context, client: widget.client),
+        onShowDiagnostics: _openDiagnostics,
         appVersion: _appVersion,
       ),
       // Android gesture navigation owns the innermost ~20dp from the edge, so
@@ -614,7 +1020,7 @@ class _HomeScreenState extends State<HomeScreen> {
         toolbarHeight: 60,
         leading: IconButton(
           tooltip: tr(context, 'Menu'),
-          icon: const Icon(Icons.menu_rounded, color: BColor.dim),
+          icon: Icon(Icons.menu_rounded, color: BColor.dim),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
         titleSpacing: 14,
@@ -627,7 +1033,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Text('PocketHarness', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: BColor.text)),
+                  Text('PocketHarness', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: BColor.text)),
                   const SizedBox(height: 1),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -635,7 +1041,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Container(
                         width: 6,
                         height: 6,
-                        decoration: const BoxDecoration(color: BColor.green, shape: BoxShape.circle),
+                        decoration: BoxDecoration(color: BColor.green, shape: BoxShape.circle),
                       ),
                       const SizedBox(width: 5),
                       Flexible(
@@ -643,7 +1049,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400, color: BColor.dim),
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w400, color: BColor.dim),
                         ),
                       ),
                     ],
@@ -654,6 +1060,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          if (!_revoked)
+            IconButton(
+              tooltip: tr(context, 'Search'),
+              icon: const Icon(Icons.search_rounded),
+              onPressed: _openSearch,
+            ),
           if (_canSend)
             IconButton(
               tooltip: tr(context, 'New chat'),
@@ -678,16 +1090,63 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        color: BColor.accent,
-        backgroundColor: BColor.panel,
-        onRefresh: () => _accessRevoked ? _reconnect() : _load(silent: _projects.isNotEmpty),
-        child: _buildBody(named, chats),
-      ),
+      body: wide
+          ? Row(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: RefreshIndicator(
+                    color: BColor.accent,
+                    backgroundColor: BColor.panel,
+                    onRefresh: () => _accessRevoked ? _reconnect() : _load(silent: _projects.isNotEmpty),
+                    child: _buildBody(named, chats),
+                  ),
+                ),
+                VerticalDivider(width: 1, color: BColor.border),
+                Expanded(flex: 7, child: _buildWideSession()),
+              ],
+            )
+          : RefreshIndicator(
+              color: BColor.accent,
+              backgroundColor: BColor.panel,
+              onRefresh: () => _accessRevoked ? _reconnect() : _load(silent: _projects.isNotEmpty),
+              child: _buildBody(named, chats),
+            ),
     );
   }
 
-  Widget _buildBody(List<ProjectInfo> named, List<SessionMeta> chats) {
+  Widget _buildWideSession() {
+    final s = _selSession;
+    if (s == null) {
+      return Container(
+        color: BColor.bg,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.forum_outlined, size: 40, color: BColor.muted),
+              const SizedBox(height: 12),
+              Text('Select a chat to open it here', style: TextStyle(fontSize: 14, color: BColor.dim)),
+            ],
+          ),
+        ),
+      );
+    }
+    return SessionScreen(
+      key: ValueKey('wide:$_selProjectId:${s.id}:$_selNonce'),
+      client: widget.client,
+      prefs: widget.prefs,
+      projectId: _selProjectId,
+      projectName: _selProjectName,
+      sessionId: s.id,
+      initialTitle: s.title,
+      initialText: _selInitialText,
+      initialAttachments: _selInitialFiles,
+      embedded: true,
+    );
+  }
+
+  Widget _buildBody(List<ProjectInfo> named, List<_ChatView> chats) {
     if (_loading && _projects.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -713,13 +1172,13 @@ class _HomeScreenState extends State<HomeScreen> {
           Text(
             _accessRevoked ? 'Disconnected on the PC' : 'Cannot reach the bridge',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text),
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text),
           ),
           const SizedBox(height: 8),
           Text(
             _error!,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: BColor.dim),
+            style: TextStyle(fontSize: 13, color: BColor.dim),
           ),
           const SizedBox(height: 18),
           Center(
@@ -764,13 +1223,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           child: Row(
             children: [
-              const Icon(Icons.system_update_rounded, size: 18, color: BColor.accent),
+              Icon(Icons.system_update_rounded, size: 18, color: BColor.accent),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Update available: v${update.version}'
                   '${appVer.isNotEmpty ? ' (you have $appVer)' : ''}',
-                  style: const TextStyle(fontSize: 13, color: BColor.text),
+                  style: TextStyle(fontSize: 13, color: BColor.text),
                 ),
               ),
               TextButton(
@@ -782,7 +1241,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               IconButton(
                 tooltip: tr(context, 'Dismiss'),
-                icon: const Icon(Icons.close_rounded, size: 18, color: BColor.dim),
+                icon: Icon(Icons.close_rounded, size: 18, color: BColor.dim),
                 onPressed: () => setState(() => _dismissedUpdateVersion = update.version),
               ),
             ],
@@ -808,11 +1267,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (_creatingChat)
                   const SizedBox(width: 19, height: 19, child: CircularProgressIndicator(strokeWidth: 2))
                 else
-                  const Icon(Icons.add_rounded, size: 19, color: BColor.dim),
+                  Icon(Icons.add_rounded, size: 19, color: BColor.dim),
                 const SizedBox(width: 8),
-                const Text('New Chat', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: BColor.text)),
+                Text('New Chat', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: BColor.text)),
                 const Spacer(),
-                const Icon(Icons.chevron_right_rounded, size: 18, color: BColor.muted),
+                Icon(Icons.chevron_right_rounded, size: 18, color: BColor.muted),
               ],
             ),
           ),
@@ -824,7 +1283,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Projects section
     children.add(const _SectionHeader('Projects'));
     if (named.isEmpty) {
-      children.add(const Padding(
+      children.add(Padding(
         padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Text('No projects yet', style: TextStyle(fontSize: 13, color: BColor.muted)),
       ));
@@ -851,25 +1310,25 @@ class _HomeScreenState extends State<HomeScreen> {
                   p.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: BColor.text),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: BColor.text),
                 ),
               ),
               if (mainSessions.any((s) => s.isAwaitingApproval || s.id == _pendingSessionId))
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(right: 6),
                   child: _Dot(color: BColor.amber),
                 ),
               if (mainSessions.any((s) => s.isWorking) && !mainSessions.any((s) => s.isAwaitingApproval || s.id == _pendingSessionId))
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(right: 6),
                   child: _Dot(color: BColor.accent),
                 ),
-              Text('${payload?.mainCount ?? p.sessionCount}', style: const TextStyle(fontSize: 12, color: BColor.muted)),
+              Text('${payload?.mainCount ?? p.sessionCount}', style: TextStyle(fontSize: 12, color: BColor.muted)),
               const SizedBox(width: 4),
               AnimatedRotation(
                 turns: expanded ? 0.25 : 0,
                 duration: const Duration(milliseconds: 140),
-                child: const Icon(Icons.chevron_right_rounded, size: 18, color: BColor.muted),
+                child: Icon(Icons.chevron_right_rounded, size: 18, color: BColor.muted),
               ),
             ],
           ),
@@ -892,11 +1351,11 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.fromLTRB(40, 8, 14, 8),
               child: Row(
                 children: [
-                  const Icon(Icons.account_tree_outlined, size: 14, color: BColor.muted),
+                  Icon(Icons.account_tree_outlined, size: 14, color: BColor.muted),
                   const SizedBox(width: 8),
                   Text(
                     show ? 'Hide sub-sessions' : 'Sub-sessions (${transientSessions.length})',
-                    style: const TextStyle(fontSize: 12.5, color: BColor.muted),
+                    style: TextStyle(fontSize: 12.5, color: BColor.muted),
                   ),
                 ],
               ),
@@ -920,19 +1379,46 @@ class _HomeScreenState extends State<HomeScreen> {
     // Chats section ("No Project" sessions, like the desktop sidebar)
     children.add(_SectionHeader('Chats', trailing: chats.isEmpty ? null : '${chats.length}'));
     if (chats.isEmpty) {
-      children.add(const Padding(
+      children.add(Padding(
         padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Text('No chats yet', style: TextStyle(fontSize: 13, color: BColor.muted)),
       ));
     }
-    final noProject = _projects.where((p) => p.name == kNoProject).toList();
-    final noProjectId = noProject.isEmpty ? '' : noProject.first.id;
-    for (final s in chats) {
-      children.add(_ChatRow(
-        session: s,
-        unread: _isUnread(s),
-        awaiting: s.id == _pendingSessionId,
-        onTap: () => _openSession(noProjectId, kNoProject, s),
+    for (final c in chats) {
+      final s = c.session;
+      children.add(Dismissible(
+        key: ValueKey('chat-swipe-${c.projectId}-${s.id}'),
+        direction: DismissDirection.horizontal,
+        dismissThresholds: const {DismissDirection.startToEnd: 0.25, DismissDirection.endToStart: 0.25},
+        background: _SwipeBg(
+          alignment: Alignment.centerLeft,
+          icon: c.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+          label: c.pinned ? 'Unpin' : 'Pin',
+          color: BColor.accent,
+        ),
+        secondaryBackground: _SwipeBg(
+          alignment: Alignment.centerRight,
+          icon: Icons.more_horiz_rounded,
+          label: 'Rename · Remove',
+          color: BColor.amber,
+        ),
+        confirmDismiss: (dir) async {
+          if (dir == DismissDirection.startToEnd) {
+            await ChatPrefsStore.setPinned(widget.prefs, c.projectId, s.id, !c.pinned);
+            if (mounted) setState(() {});
+          } else {
+            await _chatActions(c);
+          }
+          return false;
+        },
+        child: _ChatRow(
+          session: s,
+          title: c.title,
+          pinned: c.pinned,
+          unread: _isUnread(s),
+          awaiting: s.id == _pendingSessionId,
+          onTap: () => _openSession(c.projectId, c.projectName, s),
+        ),
       ));
     }
 
@@ -959,7 +1445,7 @@ class _SectionHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title.toUpperCase(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.8,
@@ -968,7 +1454,7 @@ class _SectionHeader extends StatelessWidget {
             ),
           ),
           if (trailing != null)
-            Text(trailing!, style: const TextStyle(fontSize: 11, color: BColor.muted)),
+            Text(trailing!, style: TextStyle(fontSize: 11, color: BColor.muted)),
         ],
       ),
     );
@@ -1033,7 +1519,7 @@ class _SessionRow extends StatelessWidget {
             ),
             if (unread) ...[
               const SizedBox(width: 8),
-              const _Dot(color: BColor.accent, size: 6),
+              _Dot(color: BColor.accent, size: 6),
             ],
           ],
         ),
@@ -1042,16 +1528,140 @@ class _SessionRow extends StatelessWidget {
   }
 
   Widget _statusIndicator(SessionMeta s) {
-    if (s.isAwaitingApproval || awaiting) return const _Dot(color: BColor.amber);
-    if (s.isWorking) return const _Dot(color: BColor.accent);
+    if (s.isAwaitingApproval || awaiting) return _Dot(color: BColor.amber);
+    if (s.isWorking) return _Dot(color: BColor.accent);
     return const SizedBox(width: 7, height: 7);
   }
 }
 
+/// A chat as shown in the list: the session plus the local title / pin state.
+class _ChatView {
+  const _ChatView({
+    required this.projectId,
+    required this.projectName,
+    required this.session,
+    required this.title,
+    required this.pinned,
+  });
+
+  final String projectId;
+  final String projectName;
+  final SessionMeta session;
+  final String title;
+  final bool pinned;
+}
+
+/// Coloured background revealed when a chat row is swiped.
+class _SwipeBg extends StatelessWidget {
+  const _SwipeBg({required this.alignment, required this.icon, required this.label, required this.color});
+
+  final Alignment alignment;
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = alignment == Alignment.centerLeft;
+    return Container(
+      color: color.withValues(alpha: 0.16),
+      padding: EdgeInsets.only(left: left ? 18 : 0, right: left ? 0 : 18),
+      alignment: alignment,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!left) ...[Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)), const SizedBox(width: 8)],
+          Icon(icon, size: 18, color: color),
+          if (left) ...[const SizedBox(width: 8), Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color))],
+        ],
+      ),
+    );
+  }
+}
+
+/// Target chosen in the "Share to PocketHarness" sheet.
+class _ShareTarget {
+  const _ShareTarget({required this.projectId, required this.sessionId, required this.title, this.newChat = false});
+
+  final String projectId;
+  final String sessionId;
+  final String title;
+  final bool newChat;
+}
+
+class _ShareTargetSheet extends StatelessWidget {
+  const _ShareTargetSheet({required this.chats});
+
+  final List<_ChatView> chats;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxH = MediaQuery.sizeOf(context).height * 0.7;
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
+              child: Text('Send to…', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text)),
+            ),
+            ListTile(
+              key: const ValueKey('share-new-chat'),
+              leading: Icon(Icons.add_comment_outlined, size: 20, color: BColor.accent),
+              title: Text('New chat', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+              onTap: () => Navigator.of(context).pop(const _ShareTarget(projectId: '', sessionId: '', title: 'New chat', newChat: true)),
+            ),
+            Divider(height: 1, color: BColor.border),
+            Flexible(
+              child: chats.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Text('No chats loaded yet', style: TextStyle(fontSize: 13, color: BColor.dim)),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: chats.length,
+                      separatorBuilder: (_, _) => Divider(height: 1, color: BColor.border),
+                      itemBuilder: (context, i) {
+                        final c = chats[i];
+                        return ListTile(
+                          dense: true,
+                          leading: Icon(c.pinned ? Icons.push_pin_rounded : Icons.chat_bubble_outline_rounded, size: 18, color: BColor.dim),
+                          title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: BColor.text)),
+                          subtitle: Text(
+                            [if (c.projectName.isNotEmpty && c.projectName != kNoProject) c.projectName, if (c.session.updatedAt > 0) formatAgo(c.session.updatedAt)].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11.5, color: BColor.dim),
+                          ),
+                          onTap: () => Navigator.of(context).pop(_ShareTarget(projectId: c.projectId, sessionId: c.session.id, title: c.title)),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ChatRow extends StatelessWidget {
-  const _ChatRow({required this.session, required this.unread, required this.onTap, this.awaiting = false});
+  const _ChatRow({
+    required this.session,
+    required this.unread,
+    required this.onTap,
+    this.title,
+    this.pinned = false,
+    this.awaiting = false,
+  });
 
   final SessionMeta session;
+  final String? title;
+  final bool pinned;
   final bool unread;
   final bool awaiting;
   final VoidCallback onTap;
@@ -1072,9 +1682,9 @@ class _ChatRow extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 5),
               child: session.isAwaitingApproval || awaiting
-                  ? const _Dot(color: BColor.amber)
+                  ? _Dot(color: BColor.amber)
                   : session.isWorking
-                      ? const _Dot(color: BColor.accent)
+                      ? _Dot(color: BColor.accent)
                       : const SizedBox(width: 7, height: 7),
             ),
             const SizedBox(width: 10),
@@ -1082,16 +1692,26 @@ class _ChatRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    session.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      height: 1.25,
-                      fontWeight: unread ? FontWeight.w600 : FontWeight.w400,
-                      color: unread || session.isWorking ? BColor.text : BColor.dim,
-                    ),
+                  Row(
+                    children: [
+                      if (pinned) ...[
+                        Icon(Icons.push_pin_rounded, size: 13, color: BColor.accent),
+                        const SizedBox(width: 5),
+                      ],
+                      Expanded(
+                        child: Text(
+                          title ?? session.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            height: 1.25,
+                            fontWeight: unread ? FontWeight.w600 : FontWeight.w400,
+                            color: unread || session.isWorking ? BColor.text : BColor.dim,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   if (subtitleParts.isNotEmpty)
                     Padding(
@@ -1100,14 +1720,14 @@ class _ChatRow extends StatelessWidget {
                         subtitleParts.join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                        style: TextStyle(fontSize: 11.5, color: BColor.muted),
                       ),
                     ),
                 ],
               ),
             ),
             if (unread) ...[
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: 5),
                 child: _Dot(color: BColor.accent, size: 6),
               ),

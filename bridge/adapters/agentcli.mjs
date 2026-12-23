@@ -21,6 +21,15 @@ import { JsonStore, newId, sessionMeta, titleFromText, sliceBlocks } from './sto
 
 const PROJECT_ID = 'no-project';
 const PROJECT_NAME = 'No Project';
+
+function blockPlainText(b) {
+  if (!b || typeof b !== 'object') return '';
+  if (typeof b.text === 'string') return b.text;
+  if (typeof b.message === 'string') return b.message;
+  if (Array.isArray(b.segments)) return b.segments.map((s) => (s && typeof s.text === 'string' ? s.text : '')).join('\n');
+  if (b.call && typeof b.call === 'object') return [b.call.title, b.call.paramsText, b.call.result && b.call.result.text].filter((x) => typeof x === 'string').join('\n');
+  return '';
+}
 const OUTPUT_CAP = 512 * 1024;
 export const TOOL_TEXT_LIMIT = 4000;
 
@@ -364,6 +373,31 @@ export function createAgentCliAdapter(opts) {
         headEntryId: last,
         totalEntries: s.blocks.length,
       };
+    },
+
+    search(q, { limit = 40 } = {}) {
+      const needle = String(q || '').trim().toLowerCase();
+      if (!needle) return { ok: true, supported: true, source: 'fulltext', results: [] };
+      const cap = Math.max(1, Math.min(60, Number(limit) || 40));
+      const out = [];
+      const sessions = Object.values(store.load().sessions).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      for (const s of sessions) {
+        if (out.length >= cap) break;
+        const title = String(s.title || '');
+        let snippet = '';
+        for (const b of s.blocks || []) {
+          const text = blockPlainText(b);
+          const i = text.toLowerCase().indexOf(needle);
+          if (i < 0) continue;
+          const a = Math.max(0, i - 70);
+          const e = Math.min(text.length, i + needle.length + 110);
+          snippet = (a > 0 ? '…' : '') + text.slice(a, e).replace(/\s+/g, ' ').trim() + (e < text.length ? '…' : '');
+          break;
+        }
+        if (!snippet && !title.toLowerCase().includes(needle)) continue;
+        out.push({ projectId: PROJECT_ID, sessionId: s.id, title, projectName: PROJECT_NAME, snippet: snippet || title, ts: s.updatedAt || 0 });
+      }
+      return { ok: true, supported: true, source: 'fulltext', results: out };
     },
 
     async blocks(pid, sid, { head = null, before = null, limit = 60 } = {}) {

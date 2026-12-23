@@ -838,6 +838,38 @@ function Update-AfterChange {
   } catch { }
 }
 
+# ---- Autostart with Windows (HKCU Run: gateway + tray, hidden) -----------------
+$script:AutostartRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$script:AutostartName = 'PocketHarness'
+
+function Get-PhAutostartCommand {
+  $vbs = Join-Path $PSScriptRoot 'autostart.vbs'
+  return 'wscript.exe "' + $vbs + '"'
+}
+
+function Test-PhAutostart {
+  try {
+    $v = (Get-ItemProperty -Path $script:AutostartRunKey -Name $script:AutostartName -ErrorAction Stop).$($script:AutostartName)
+    return [bool]$v
+  } catch { return $false }
+}
+
+function Invoke-ToggleAutostart {
+  try {
+    if (Test-PhAutostart) {
+      Remove-ItemProperty -Path $script:AutostartRunKey -Name $script:AutostartName -ErrorAction Stop
+      Set-Notice 'Autostart with Windows: off' $false
+    } else {
+      if (-not (Test-Path $script:AutostartRunKey)) { New-Item -Path $script:AutostartRunKey -Force | Out-Null }
+      Set-ItemProperty -Path $script:AutostartRunKey -Name $script:AutostartName -Value (Get-PhAutostartCommand)
+      Set-Notice 'Autostart with Windows: on' $false
+    }
+  } catch {
+    Set-Notice ('Autostart: ' + $_.Exception.Message) $true
+  }
+  Update-Tray
+}
+
 function Invoke-ToggleVariant([string]$vid) {
   $snap = Get-Snap
   $v = $snap.Variants | Where-Object { $_.id -eq $vid } | Select-Object -First 1
@@ -967,6 +999,10 @@ function Update-Tray {
   if ($script:menuHeader.Text -ne $hdr) { $script:menuHeader.Text = $hdr }
   $gw = if ($snap.Online) { 'Gateway online ' + $script:Dot + ' ' + $script:Base } else { 'Gateway not running ' + $script:Dot + ' ' + $script:Base }
   if ($script:menuGateway.Text -ne $gw) { $script:menuGateway.Text = $gw }
+  if ($script:menuAutostart) {
+    $autoOn = Test-PhAutostart
+    if ($script:menuAutostart.Checked -ne $autoOn) { $script:menuAutostart.Checked = $autoOn }
+  }
   # variant items
   $legacy = ($snap.Net -and [string]$snap.Net.mode -eq 'legacy')
   $pairs = @(
@@ -1070,6 +1106,7 @@ function New-TrayMenu {
   $script:menuPair = New-MenuItem 'Pair a phone...' { Open-PhPage 'pair' }
   $script:menuConnections = New-MenuItem 'Open Connections' { Open-PhPage 'connections' }
   $script:menuAdmin = New-MenuItem 'Open admin page' { Open-PhPage 'admin' }
+  $script:menuAutostart = New-MenuItem 'Start with Windows (gateway + tray)' { Invoke-ToggleAutostart } $true
   $script:menuRefresh = New-MenuItem 'Refresh now' { $script:sync.Wake = $true; Update-Tray }
   $script:menuExit = New-MenuItem 'Quit PocketHarness tray' { $script:exiting = $true; [System.Windows.Forms.Application]::Exit() }
 
@@ -1077,7 +1114,7 @@ function New-TrayMenu {
     $script:menuHeader, $script:menuGateway, $script:menuRequest, (New-Sep),
     $script:menuTailscale, $script:menuWifi, (New-Sep),
     $script:menuPair, $script:menuConnections, $script:menuAdmin, (New-Sep),
-    $script:menuRefresh, $script:menuExit
+    $script:menuAutostart, $script:menuRefresh, $script:menuExit
   )
   $menu.Items.AddRange($items)
   return $menu

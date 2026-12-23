@@ -105,7 +105,7 @@ class _LimitsSheetState extends State<LimitsSheet> {
       child: Container(
         key: const ValueKey('limits-sheet'),
         constraints: BoxConstraints(maxHeight: maxH),
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: BColor.panel,
           borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
           border: Border(top: BorderSide(color: BColor.borderHi)),
@@ -123,7 +123,7 @@ class _LimitsSheetState extends State<LimitsSheet> {
               padding: const EdgeInsets.fromLTRB(16, 6, 4, 2),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Billing',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text),
@@ -132,12 +132,12 @@ class _LimitsSheetState extends State<LimitsSheet> {
                   IconButton(
                     key: const ValueKey('limits-refresh'),
                     tooltip: tr(context, 'Refresh'),
-                    icon: const Icon(Icons.refresh_rounded, size: 20, color: BColor.dim),
+                    icon: Icon(Icons.refresh_rounded, size: 20, color: BColor.dim),
                     onPressed: _loading ? null : () => _load(fresh: true),
                   ),
                   IconButton(
                     tooltip: tr(context, 'Close'),
-                    icon: const Icon(Icons.close_rounded, size: 21, color: BColor.dim),
+                    icon: Icon(Icons.close_rounded, size: 21, color: BColor.dim),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -212,7 +212,7 @@ class _LimitsSheetState extends State<LimitsSheet> {
               child: Text(
                 'Updated ${formatAgo(updated.millisecondsSinceEpoch)}',
                 key: const ValueKey('limits-updated'),
-                style: const TextStyle(fontSize: 12, color: BColor.muted),
+                style: TextStyle(fontSize: 12, color: BColor.muted),
               ),
             ),
         ],
@@ -345,7 +345,7 @@ class _UsageLimitsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < limits.length; i++) ...[
-            if (i > 0) const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(height: 1, color: BColor.border)),
+            if (i > 0) Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(height: 1, color: BColor.border)),
             _LimitBlock(limit: limits[i]),
           ],
         ],
@@ -381,7 +381,7 @@ class _LimitBlock extends StatelessWidget {
             window: limit.fiveHour!,
           ),
         if (limit.fiveHour != null && limit.weekly != null)
-          const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(height: 1, color: BColor.border)),
+          Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(height: 1, color: BColor.border)),
         if (limit.weekly != null)
           _LimitWindow(
             key: const ValueKey('limit-weekly'),
@@ -515,14 +515,14 @@ class _LimitsMessage extends StatelessWidget {
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: BColor.text),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: BColor.text),
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 6),
             Text(
               subtitle!,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim),
+              style: TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim),
             ),
           ],
           if (actionLabel != null && onAction != null) ...[

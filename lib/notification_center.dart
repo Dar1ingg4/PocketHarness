@@ -8,6 +8,7 @@ import 'l10n.dart';
 import 'api.dart';
 import 'app_settings.dart';
 import 'auto_compact.dart';
+import 'chat_prefs.dart';
 import 'events.dart';
 import 'models.dart';
 import 'notifications.dart';
@@ -231,6 +232,23 @@ class NotificationCenter with WidgetsBindingObserver {
   bool get _shouldNotify =>
       AppSettings.notificationsEnabled(prefs) && (!AppSettings.notifyOnlyInBackground(prefs) || !_foreground);
 
+  /// Muted chats keep approval and finished alerts but drop "Agent is working".
+  bool _mutedFor(String projectId, String sessionId) =>
+      projectId.isNotEmpty && sessionId.isNotEmpty && ChatPrefsStore.isMuted(prefs, projectId, sessionId);
+
+  /// Called after the mute switch of a chat is flipped: a running "Agent is
+  /// working" alert goes away when muted and comes back when unmuted.
+  void muteChanged(String projectId, String sessionId) {
+    if (!_started) return;
+    final key = sessionKey(projectId, sessionId);
+    final s = _snapshot[key];
+    if (_mutedFor(projectId, sessionId)) {
+      if (_workingNotified.remove(key)) unawaited(_notif.cancel(sessionNotificationId(sessionId)));
+      return;
+    }
+    if (s != null && s.isWorking && s.status != 'awaiting_approval') _notifyWorking(s);
+  }
+
   // ---- Lifecycle of the center ------------------------------------------------
 
   Future<void> start() async {
@@ -440,7 +458,7 @@ class NotificationCenter with WidgetsBindingObserver {
     if (AppSettings.notifyWorking(prefs)) {
       for (final s in _snapshot.values) {
         if (s.isWorking && !_workingNotified.contains(sessionKey(s.projectId, s.sessionId))) {
-          _notifyWorking(s);
+          if (!_mutedFor(s.projectId, s.sessionId)) _notifyWorking(s);
         }
       }
     }
@@ -496,6 +514,7 @@ class NotificationCenter with WidgetsBindingObserver {
 
   void _notifyWorking(SessionSnap s) {
     if (!_shouldNotify || !AppSettings.notifyWorking(prefs)) return;
+    if (_mutedFor(s.projectId, s.sessionId)) return;
     final key = sessionKey(s.projectId, s.sessionId);
     if (_workingNotified.contains(key)) return;
     _workingNotified.add(key);
@@ -548,6 +567,29 @@ class NotificationCenter with WidgetsBindingObserver {
           label: _shorten(choice, 28),
           payload: {'label': choice},
         ));
+      }
+      // Inline reply: the typed text becomes the free-form answer to the
+      // approval (Bionic opens the detail box through the last choice).
+      if (actions.length < 4 && p.choices.isNotEmpty && client.can('send')) {
+        final replyChoice = _freeFormChoice(p.choices);
+        actions.add(PhNotificationAction(
+          id: 'reply',
+          label: L10n.t('Reply…'),
+          payload: {'label': replyChoice},
+          reply: true,
+        ));
+      }
+      // "Always allow": allow this request and switch the session's shell
+      // mode to allowAll (needs the admin scope and a harness with shellMode).
+      if (client.can('admin') && client.harnessCan('shellMode')) {
+        final always = _alwaysAllowChoice(p.choices);
+        if (always != null) {
+          actions.add(PhNotificationAction(
+            id: 'always_allow',
+            label: L10n.t('Always allow'),
+            payload: {'label': always},
+          ));
+        }
       }
     }
 
@@ -672,18 +714,30 @@ class NotificationCenter with WidgetsBindingObserver {
       return;
     }
 
-    if (kind == 'approval' && action.startsWith('choice_')) {
+    if (kind == 'approval' && (action.startsWith('choice_') || action == 'reply' || action == 'always_allow')) {
       if (!client.can('send')) return;
       final pid = projectId.isNotEmpty ? projectId : (_projectOf(sessionId) ?? '');
       final label = s('label');
-      if (pid.isEmpty || sessionId.isEmpty || label.isEmpty) return;
-      final res = await client.controlPost('answer', {
+      final replyText = s('replyText').trim();
+      if (pid.isEmpty || sessionId.isEmpty) return;
+      if ((action == 'reply') && replyText.isEmpty) return;
+      if (label.isEmpty) return;
+      final body = <String, dynamic>{
         'projectId': pid,
         'sessionId': sessionId,
         'label': label,
-      });
+      };
+      if (action == 'reply') body['freeForm'] = replyText;
+      final res = await client.controlPost('answer', body);
       if (!_started) return;
       if (res.ok) {
+        if (action == 'always_allow' && client.can('admin') && client.harnessCan('shellMode')) {
+          await client.controlPost('shell_mode', {
+            'projectId': pid,
+            'sessionId': sessionId,
+            'mode': 'allowAll',
+          });
+        }
         _resolveApproval(sessionId);
         if (_pendingSessionId == sessionId) {
           _pending = null;
@@ -787,6 +841,28 @@ class NotificationCenter with WidgetsBindingObserver {
   }
 
   String? _projectOf(String sessionId) => _snapshotOf(sessionId)?.projectId;
+
+  /// Which choice opens the free-form "extra detail" box in Bionic.
+  static String _freeFormChoice(List<String> choices) {
+    for (final c in choices.reversed) {
+      final l = c.toLowerCase();
+      if (l.contains('other') || l.contains('tell') || l.contains('друг') || l.contains('инач') || l.contains('свой')) {
+        return c;
+      }
+    }
+    return choices.last;
+  }
+
+  /// The choice that means "allow always" (localised English / Russian).
+  static String? _alwaysAllowChoice(List<String> choices) {
+    for (final c in choices) {
+      final l = c.toLowerCase();
+      if ((l.contains('always') || l.contains('всегда')) && (l.contains('allow') || l.contains('approve') || l.contains('разреш') || l.contains('подтверд'))) {
+        return c;
+      }
+    }
+    return null;
+  }
 
   static String _shorten(String s, int max) {
     final t = s.trim().replaceAll(RegExp(r'\s+'), ' ');

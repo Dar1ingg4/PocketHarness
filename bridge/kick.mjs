@@ -35,8 +35,10 @@ export function createKickController({ auth, events = null, log = () => {}, ttlM
   }
 
   return {
-    // Disconnect every active device right now. Remembered ones wait on hold
-    // for the PC user's answer; session devices are revoked for good.
+    // Disconnect the given active devices right now. Remembered ones wait on
+    // hold for the PC user's answer; session devices are revoked for good.
+    // A hold that is already open (from an earlier Stop) is kept and extended
+    // with the newly held devices, so no device is ever left in limbo.
     stop(active) {
       const list = Array.isArray(active) ? active.filter((a) => a && a.id) : [];
       const held = [];
@@ -48,7 +50,10 @@ export function createKickController({ auth, events = null, log = () => {}, ttlM
         else if (auth.revokeDevice(a.id)) revoked.push(a.id);
         if (events) events.revokeDevice(a.id);
       }
-      hand = held.length ? { devices: held, until: now() + ttlMs } : null;
+      if (held.length) {
+        const existing = hand ? hand.devices.filter((d) => !held.some((h) => h.id === d.id)) : [];
+        hand = { devices: [...existing, ...held], until: now() + ttlMs };
+      }
       const names = list.map((d) => d.name || d.id).join(', ') || 'none';
       log(
         `[auth] Stop pressed in the harness overlay — disconnected: ${names}` +
@@ -56,6 +61,26 @@ export function createKickController({ auth, events = null, log = () => {}, ttlM
           (revoked.length ? `; session device${revoked.length === 1 ? '' : 's'} revoked: ${revoked.join(', ')}` : ''),
       );
       return { disconnected: list.length, held: held.length, revoked: revoked.length };
+    },
+
+    // "Revoke access" on a single device cell in the overlay: disconnect the
+    // given active devices and remove them from the remembered devices for
+    // good, with no further question.
+    revoke(active) {
+      const list = Array.isArray(active) ? active.filter((a) => a && a.id) : [];
+      const revoked = [];
+      for (const a of list) {
+        if (hand) {
+          hand.devices = hand.devices.filter((d) => d.id !== a.id);
+          if (!hand.devices.length) hand = null;
+        }
+        if (auth.revokeDevice(a.id)) revoked.push(a.id);
+        if (events) events.revokeDevice(a.id);
+      }
+      if (revoked.length) {
+        log(`[auth] Revoke access pressed in the harness overlay — removed from remembered devices: ${list.map((d) => d.name || d.id).join(', ')}`);
+      }
+      return { revoked: revoked.length };
     },
 
     // What the overlay should ask right now (null = nothing to ask).

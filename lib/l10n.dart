@@ -5,9 +5,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'l10n/de.dart';
 import 'l10n/es.dart';
+import 'l10n/fr.dart';
+import 'l10n/id.dart';
+import 'l10n/it.dart';
 import 'l10n/ja.dart';
+import 'l10n/ko.dart';
 import 'l10n/pl.dart';
+import 'l10n/pt.dart';
 import 'l10n/ru.dart';
+import 'l10n/tr.dart';
+import 'l10n/uk.dart';
+import 'l10n/vi.dart';
 import 'l10n/zh.dart';
 
 /// Preference key that stores the UI language: 'system' or a language code.
@@ -28,20 +36,36 @@ class L10n {
     'system': 'System',
     'en': 'English',
     'ru': 'Русский',
+    'uk': 'Українська',
     'de': 'Deutsch',
+    'fr': 'Français',
     'es': 'Español',
+    'it': 'Italiano',
+    'pt': 'Português',
     'pl': 'Polski',
+    'tr': 'Türkçe',
+    'vi': 'Tiếng Việt',
+    'id': 'Bahasa Indonesia',
     'ja': '日本語',
+    'ko': '한국어',
     'zh': '中文',
   };
 
   /// Translations by language code (English needs no table).
   static const Map<String, Map<String, String>> tables = {
     'ru': l10nRu,
+    'uk': l10nUk,
     'de': l10nDe,
+    'fr': l10nFr,
     'es': l10nEs,
+    'it': l10nIt,
+    'pt': l10nPt,
     'pl': l10nPl,
+    'tr': l10nTr,
+    'vi': l10nVi,
+    'id': l10nId,
     'ja': l10nJa,
+    'ko': l10nKo,
     'zh': l10nZh,
   };
 

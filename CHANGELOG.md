@@ -4,6 +4,101 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.2.0
+
+> **Upgrading from 1.9.0 or older?** Install PocketHarness 2.2.0 fresh: after
+> the package/signing change in 2.0.0 an in-place update over 1.9.0 fails with
+> “conflicts with another package” (the old copy of the app itself). Uninstall
+> the old app first, then install this APK.
+
+### Quick access (Android)
+
+- Home-screen **widget** and a **Quick Settings tile** with the live state
+  (working / approval needed / done / error); a tap opens the chat.
+- App **shortcuts** (long-press the launcher icon): new chat, search, updates.
+- **Inline reply** to an approval right from the notification, plus
+  **Always allow** (when the gateway supports shell mode and the approval
+  choice is an allow-all one).
+- **Mute chat**: no working / finished alerts for that chat, only approvals.
+
+### Share to PocketHarness
+
+- Share a file, screenshot or plain text from any app (ACTION_SEND /
+  ACTION_SEND_MULTIPLE) → pick a chat (or start a new one) → the files are
+  uploaded to the PC and attached to the message.
+- **Paste an image from the clipboard** into the composer.
+- **Quick phrases** above the keyboard: editable chips inserted with one tap
+  (Settings → Quick phrases).
+
+### Composer, queue and transcript
+
+- **Send later**: 15 min, 1 hour, 3 hours, tomorrow 9:00 or a custom date and
+  time. Scheduled messages are stored by the gateway (`scheduled.json`) and
+  sent by the PC even when the phone is offline; they can be cancelled.
+- **Reorder the queue** with up/down arrows (messages with attachments stay in
+  place and say so).
+- **File diffs**: changed files in tool calls expand into a +/− diff view
+  (file path, line numbers, added/removed lines).
+- **Code highlighting** in Markdown code blocks + a **Copy** button.
+- **Select and copy part of a message** (every message is selectable text).
+- **Search**: in the current chat (filter + match counter) and across **all
+  chats** (`GET /api/search?q=` — full-text on the PC, snippets highlighted).
+- **Chat list gestures**: swipe right to pin / unpin, swipe left for Rename /
+  Pin / Remove from the list (with Undo; the chat itself stays on the PC).
+  Pinned chats stay on top.
+
+### Connection & reliability
+
+- **One PC, two addresses**: the gateway now reports a stable `hostId`, so
+  the same PC is remembered both over **Tailscale** and over **Wi-Fi** — one
+  approval works on both addresses, and the app quietly picks the address of
+  the network it is on.
+- Instant reconnect when the phone switches networks (Wi-Fi ↔ mobile data)
+  through Android's `ConnectivityManager`.
+- **Connection diagnostics** (menu → Connection diagnostics): address,
+  network, SSE state, latency, gateway version, host ID, harness adapter,
+  capabilities, device scopes and the master-token flag; the report can be
+  copied.
+- Saved hosts show live availability (online / offline / checking) and the
+  active address for the current network.
+
+### Security & appearance
+
+- **App lock**: fingerprint / face / screen PIN through the phone's own
+  screen lock (`KeyguardManager`), optional re-lock timeout (every time, 1,
+  5, 15, 30, 60 min).
+- **Hide notification text on the lock screen**.
+- **AMOLED black** theme, **accent colour** picker (blue, violet, green,
+  orange, pink) and **text size** slider.
+- Tablet / landscape layout: two panes (chat list on the left, session on
+  the right) from 840 dp.
+
+### PC side
+
+- **Overlay** (“Remote control” in the harness window): every active
+  connection now has its **own cell** with its own **■ Stop** and **Revoke
+  access** buttons; collapsed, the “!” square shows a badge with the number
+  of active devices. Stop → “Revoke access?” ✓ / ✕ still applies per device.
+- **Start with Windows**: the tray menu has “Start with Windows (gateway +
+  tray)” (`HKCU\…\Run` → `bridge\autostart.vbs`).
+- Gateway: `/api/control/scheduled`, `/api/control/schedule`,
+  `/api/control/schedule_cancel`, `/api/search`, `hostId` in
+  `/api/auth/info`, queue reordering and real file diffs in the Bionic
+  adapter, block search in the CLI adapter.
+
+### UI localization
+
+- Eight more languages: **Français, Italiano, Português, Українська, 한국어,
+  Türkçe, Tiếng Việt, Bahasa Indonesia** (in addition to English, Русский,
+  Deutsch, Español, Polski, 日本語, 中文). All 14 tables carry the same
+  keys (including the 2.2.0 additions) and the same `{0}` / `{1}`
+  placeholders as the reference table.
+- Language picker order: System, English, Русский, Українська, Deutsch,
+  Français, Español, Italiano, Português, Polski, Türkçe, Tiếng Việt,
+  Bahasa Indonesia, 日本語, 한국어, 中文.
+- `test/l10n_test.dart` checks that every table has the same keys and
+  placeholder sets as the Russian table.
+
 ## 2.1.1
 
 ### Windows tray icon (`bridge\tray.cmd`)

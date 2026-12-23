@@ -285,8 +285,8 @@ void main() {
       expect(result.error, 'password_required');
       expect(bridge.loginCalls, 1);
       expect(StopHoldStore.isHeld(prefs, _kBase), isTrue);
-      // Only the public login endpoint was touched — no authenticated calls.
-      expect(bridge.requests, ['POST /api/auth/login']);
+      // Only public endpoints were touched — no authenticated calls.
+      expect(bridge.requests, ['GET /api/auth/info', 'POST /api/auth/login']);
     });
 
     test('coalesces simultaneous attempts for the same host into one login call', () async {
@@ -455,7 +455,7 @@ void main() {
       await _settle(tester, 6);
       expect(bridge.loginCalls, 1);
       expect(fakes, hasLength(1));
-      expect(bridge.requests.sublist(afterStop), ['POST /api/auth/login']);
+      expect(bridge.requests.sublist(afterStop), ['GET /api/auth/info', 'POST /api/auth/login']);
 
       // The PC keeps the device (✕): the next automatic attempt signs in.
       bridge.authed = true;
@@ -592,6 +592,8 @@ void main() {
       expect(find.text('Auto-reconnect after Stop on the PC'), findsOneWidget);
       expect(tester.widget<SwitchListTile>(sw).value, isFalse);
 
+      await tester.ensureVisible(sw);
+      await tester.pumpAndSettle();
       await tester.tap(sw);
       await tester.pumpAndSettle();
       expect(AppSettings.autoReconnectAfterStop(prefs), isTrue);

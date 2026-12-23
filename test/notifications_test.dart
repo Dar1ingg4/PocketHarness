@@ -80,7 +80,10 @@ class _FakeNotifications extends PhNotifications {
       'title': title,
       'body': body,
       'bigText': bigText,
-      'actions': [for (final a in actions) {'id': a.id, 'label': a.label, 'payload': a.payload}],
+      'actions': [
+        for (final a in actions)
+          {'id': a.id, 'label': a.label, 'payload': a.payload, if (a.reply) 'reply': true},
+      ],
       'payload': payload,
       'silentUpdate': silentUpdate,
     });
@@ -438,8 +441,10 @@ void main() {
       expect(alert['body'], 'Run shell command');
       expect(alert['bigText'], contains('Allow this command?'));
       final actions = (alert['actions'] as List).cast<Map>();
-      expect(actions.map((a) => a['label']), ['Allow', 'Deny']);
-      expect(actions.map((a) => a['id']), ['choice_0', 'choice_1']);
+      // The approval choices plus the inline "Reply…" action (RemoteInput).
+      expect(actions.map((a) => a['label']), ['Allow', 'Deny', 'Reply…']);
+      expect(actions.map((a) => a['id']), ['choice_0', 'choice_1', 'reply']);
+      expect(actions.last['reply'], isTrue);
       expect((alert['payload'] as Map)['kind'], 'approval');
 
       // Press "Allow" in the shade: the action comes back to Dart.

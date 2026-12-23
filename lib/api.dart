@@ -272,6 +272,30 @@ class ApiClient {
     }
   }
 
+  /// `GET /api/auth/info` — public gateway info, including the stable
+  /// [AuthInfo.hostId] that identifies the PC behind both its Tailscale and
+  /// Wi-Fi addresses.
+  static Future<AuthInfo?> authInfo({
+    required String baseUrl,
+    http.Client? httpClient,
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final transport = httpClient ?? http.Client();
+    try {
+      final res = await transport
+          .get(Uri.parse('${normalizeBaseUrl(baseUrl)}/api/auth/info'))
+          .timeout(timeout);
+      if (res.statusCode != 200) return null;
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is Map) return AuthInfo.fromJson(Map<String, dynamic>.from(decoded));
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      if (httpClient == null) transport.close();
+    }
+  }
+
   /// `POST /api/auth/login` — silent sign-in tried before asking for a password.
   /// The phone sends its client id and the device key it was given when the PC
   /// remembered it. Returns status `approved` (with token/scopes/deviceId) for
@@ -477,6 +501,71 @@ class ApiClient {
     } on ApiException catch (e) {
       if (e.statusCode == 404) return QueuePayload.unsupported;
       rethrow;
+    }
+  }
+
+  /// `GET /api/search?q=` — full-text search across chats. Older gateways
+  /// answer 404 -> reported as unsupported.
+  Future<SearchResponse> search(String query, {int limit = 40}) async {
+    final q = query.trim();
+    if (q.length < 2) return const SearchResponse(ok: true, results: []);
+    try {
+      final j = await _get('/api/search', query: {'q': q, 'limit': '$limit'}, timeout: const Duration(seconds: 25));
+      return SearchResponse.fromJson(j);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return const SearchResponse(ok: true, supported: false);
+      rethrow;
+    }
+  }
+
+  /// `GET /api/control/scheduled` — delayed sends of this chat stored on the PC.
+  Future<List<ScheduledMessage>> scheduledMessages({required String projectId, required String sessionId}) async {
+    try {
+      final j = await _get(
+        '/api/control/scheduled',
+        query: {'projectId': projectId, 'sessionId': sessionId},
+        timeout: const Duration(seconds: 12),
+      );
+      return ((j['items'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => ScheduledMessage.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return const [];
+      rethrow;
+    }
+  }
+
+  /// `POST /api/control/schedule` — send [text] (and attachments) later; the
+  /// delayed job lives on the PC and runs even when the phone is offline.
+  Future<ScheduleResult> schedulePrompt({
+    required String projectId,
+    required String sessionId,
+    required String text,
+    required int sendAt,
+    List<UploadedFile> attachments = const [],
+  }) async {
+    try {
+      final j = await _post('/api/control/schedule', body: {
+        'projectId': projectId,
+        'sessionId': sessionId,
+        'text': text,
+        'sendAt': sendAt,
+        if (attachments.isNotEmpty) 'attachments': [for (final f in attachments) f.toPromptJson()],
+      });
+      return ScheduleResult.fromJson(j);
+    } on ApiException catch (e) {
+      return ScheduleResult(ok: false, error: e.message);
+    }
+  }
+
+  /// `POST /api/control/schedule_cancel` — cancels a delayed send.
+  Future<bool> cancelScheduled(String id) async {
+    try {
+      final j = await _post('/api/control/schedule_cancel', body: {'id': id});
+      return j['ok'] == true;
+    } catch (_) {
+      return false;
     }
   }
 

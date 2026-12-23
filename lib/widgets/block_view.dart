@@ -4,6 +4,7 @@ import 'l10n_text.dart';
 import '../api.dart';
 import '../theme.dart';
 import '../transcript.dart';
+import 'file_diff.dart';
 import 'markdown.dart';
 
 Map<String, dynamic> _map(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
@@ -27,21 +28,17 @@ class BlockView extends StatelessWidget {
     required this.block,
     required this.client,
     this.onOpenSession,
-    this.onCopyText,
   });
 
   final Map<String, dynamic> block;
   final ApiClient client;
   final void Function(String sessionId)? onOpenSession;
 
-  /// Long-press on a user message copies its text (session screen).
-  final void Function(String text)? onCopyText;
-
   @override
   Widget build(BuildContext context) {
     switch (_str(block['kind'])) {
       case 'user':
-        return UserBlockView(block: block, client: client, onCopyText: onCopyText);
+        return UserBlockView(block: block, client: client);
       case 'elicitation':
         return ElicitationCard(block: block);
       case 'error':
@@ -61,11 +58,10 @@ class BlockView extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class UserBlockView extends StatelessWidget {
-  const UserBlockView({super.key, required this.block, required this.client, this.onCopyText});
+  const UserBlockView({super.key, required this.block, required this.client});
 
   final Map<String, dynamic> block;
   final ApiClient client;
-  final void Function(String text)? onCopyText;
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +71,7 @@ class UserBlockView extends StatelessWidget {
     if (text.isEmpty && chips.isEmpty && images.isEmpty) return const SizedBox.shrink();
     final maxW = MediaQuery.sizeOf(context).width * 0.86;
     final bubble = Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: BColor.bubble,
         borderRadius: BorderRadius.only(
           topLeft: Radius.circular(18),
@@ -117,13 +113,7 @@ class UserBlockView extends StatelessWidget {
         alignment: Alignment.centerRight,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxW),
-          child: onCopyText != null && text.isNotEmpty
-              ? GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onLongPress: () => onCopyText!(text),
-                  child: bubble,
-                )
-              : bubble,
+          child: bubble,
         ),
       ),
     );
@@ -173,7 +163,7 @@ class _AttachmentChip extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.2, color: BColor.dim),
+              style: TextStyle(fontSize: 12.2, color: BColor.dim),
             ),
           ),
         ],
@@ -219,7 +209,7 @@ class RemoteImage extends StatelessWidget {
           errorBuilder: (context, error, stack) => Container(
             padding: const EdgeInsets.all(12),
             color: BColor.codeBg,
-            child: const Row(
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(Icons.broken_image_outlined, size: 16, color: BColor.muted),
@@ -288,7 +278,7 @@ class WorkGroupView extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (working) ...[
-                    const SizedBox(
+                    SizedBox(
                       width: 12,
                       height: 12,
                       child: CircularProgressIndicator(strokeWidth: 1.8, color: BColor.dim),
@@ -300,7 +290,7 @@ class WorkGroupView extends StatelessWidget {
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: BColor.dim),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: BColor.dim),
                     ),
                   ),
                   const SizedBox(width: 2),
@@ -324,7 +314,7 @@ class WorkGroupView extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 1, bottom: 3),
                       child: Text(
                         workCountsLabel(group.counts),
-                        style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                        style: TextStyle(fontSize: 11.5, color: BColor.muted),
                       ),
                     ),
                   for (final e in group.entries) _entry(e),
@@ -379,7 +369,7 @@ class ReasoningTile extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
+                Text(
                   'Reasoned',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: BColor.dim),
                 ),
@@ -490,7 +480,7 @@ class ToolCallTile extends StatelessWidget {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w500,
                       color: BColor.dim,
@@ -499,7 +489,7 @@ class ToolCallTile extends StatelessWidget {
                 ),
                 if (fc != null) FileChangeBadge(fileChanged: fc),
                 if (isError)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(left: 6),
                     child: Text('failed', style: TextStyle(fontSize: 11.5, color: BColor.red)),
                   ),
@@ -532,7 +522,7 @@ class ToolCallTile extends StatelessWidget {
       children.add(
         Row(
           mainAxisSize: MainAxisSize.min,
-          children: const [
+          children: [
             SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
             SizedBox(width: 8),
             Text('Waiting for result…', style: TextStyle(fontSize: 12, color: BColor.muted)),
@@ -561,33 +551,19 @@ class ToolCallTile extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: Text(
                 'Showing ${maxShow ~/ 1000}k of ${total.toInt() ~/ 1000}k characters',
-                style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                style: TextStyle(fontSize: 11.5, color: BColor.muted),
               ),
             ),
           );
         }
       } else if (images.isEmpty && fc == null) {
-        children.add(const Text('(no output)', style: TextStyle(fontSize: 12, color: BColor.muted)));
+        children.add(Text('(no output)', style: TextStyle(fontSize: 12, color: BColor.muted)));
       }
       if (fc != null) {
         children.add(
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Row(
-              children: [
-                const Icon(Icons.edit_outlined, size: 14, color: BColor.dim),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _str(fc['path']),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: BColor.dim),
-                  ),
-                ),
-                FileChangeBadge(fileChanged: fc),
-              ],
-            ),
+            child: FileDiffView(fileChanged: fc),
           ),
         );
       }
@@ -628,9 +604,9 @@ class FileChangeBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (added != null) Text('+$added', style: const TextStyle(fontSize: 11.5, color: BColor.green)),
+          if (added != null) Text('+$added', style: TextStyle(fontSize: 11.5, color: BColor.green)),
           if (added != null && removed != null) const SizedBox(width: 4),
-          if (removed != null) Text('−$removed', style: const TextStyle(fontSize: 11.5, color: BColor.red)),
+          if (removed != null) Text('−$removed', style: TextStyle(fontSize: 11.5, color: BColor.red)),
         ],
       ),
     );
@@ -676,7 +652,7 @@ class ElicitationCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     title.isNotEmpty ? title : 'Approval request',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BColor.text),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: BColor.text),
                   ),
                 ),
               ],
@@ -684,14 +660,14 @@ class ElicitationCard extends StatelessWidget {
             if (description.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(description, style: const TextStyle(fontSize: 13, color: BColor.dim)),
+                child: Text(description, style: TextStyle(fontSize: 13, color: BColor.dim)),
               ),
             for (final st in steps)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
                   _str(st['question']),
-                  style: const TextStyle(fontSize: 13.5, height: 1.4, color: BColor.text),
+                  style: TextStyle(fontSize: 13.5, height: 1.4, color: BColor.text),
                 ),
               ),
             const SizedBox(height: 10),
@@ -711,11 +687,11 @@ class ElicitationCard extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.check_rounded, size: 14, color: BColor.accent),
+                          Icon(Icons.check_rounded, size: 14, color: BColor.accent),
                           const SizedBox(width: 5),
                           Text(
                             _str(a['label']).isNotEmpty ? _str(a['label']) : _str(a['value']),
-                            style: const TextStyle(fontSize: 12.5, color: BColor.text),
+                            style: TextStyle(fontSize: 12.5, color: BColor.text),
                           ),
                         ],
                       ),
@@ -725,9 +701,9 @@ class ElicitationCard extends StatelessWidget {
             else
               Row(
                 children: [
-                  const Icon(Icons.hourglass_bottom_rounded, size: 14, color: BColor.amber),
+                  Icon(Icons.hourglass_bottom_rounded, size: 14, color: BColor.amber),
                   const SizedBox(width: 6),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Waiting for an answer on the PC',
                       style: TextStyle(fontSize: 12.5, color: BColor.amber),
@@ -752,7 +728,7 @@ class ElicitationCard extends StatelessWidget {
                           ),
                           child: Text(
                             _str(ch['label']),
-                            style: const TextStyle(fontSize: 12, color: BColor.dim),
+                            style: TextStyle(fontSize: 12, color: BColor.dim),
                           ),
                         ),
                   ],
@@ -790,7 +766,7 @@ class ErrorCard extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 1),
               child: Icon(Icons.error_outline_rounded, size: 17, color: BColor.red),
             ),
@@ -799,11 +775,11 @@ class ErrorCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(message, style: const TextStyle(fontSize: 13.5, height: 1.4, color: BColor.text)),
+                  Text(message, style: TextStyle(fontSize: 13.5, height: 1.4, color: BColor.text)),
                   if (code.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
-                      child: Text(code, style: const TextStyle(fontSize: 11.5, color: BColor.muted)),
+                      child: Text(code, style: TextStyle(fontSize: 11.5, color: BColor.muted)),
                     ),
                 ],
               ),
@@ -829,7 +805,7 @@ class DividerLabel extends StatelessWidget {
           const Expanded(child: Divider()),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Text(label, style: const TextStyle(fontSize: 12, color: BColor.muted)),
+            child: Text(label, style: TextStyle(fontSize: 12, color: BColor.muted)),
           ),
           const Expanded(child: Divider()),
         ],
@@ -853,7 +829,7 @@ class SlashCommandView extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(color: BColor.panel, borderRadius: BorderRadius.circular(8)),
-          child: Text(text, style: const TextStyle(fontSize: 12, color: BColor.dim)),
+          child: Text(text, style: TextStyle(fontSize: 12, color: BColor.dim)),
         ),
       ),
     );
@@ -882,24 +858,24 @@ class SubSessionCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: [
-                const Icon(Icons.account_tree_outlined, size: 17, color: BColor.dim),
+                Icon(Icons.account_tree_outlined, size: 17, color: BColor.dim),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Sub-session', style: TextStyle(fontSize: 11, color: BColor.muted)),
+                      Text('Sub-session', style: TextStyle(fontSize: 11, color: BColor.muted)),
                       const SizedBox(height: 2),
                       Text(
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: BColor.text),
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: BColor.text),
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded, size: 20, color: BColor.muted),
+                Icon(Icons.chevron_right_rounded, size: 20, color: BColor.muted),
               ],
             ),
           ),
@@ -924,7 +900,7 @@ class TurnSummaryLine extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
         child: Text(
           'Worked for ${formatDuration(durationMs.toDouble())}',
-          style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+          style: TextStyle(fontSize: 11.5, color: BColor.muted),
         ),
       ),
     );

@@ -905,6 +905,135 @@ class AccessInfo {
       );
 }
 
+/// Result of `GET /api/search?q=`.
+class SearchResult {
+  const SearchResult({
+    required this.projectId,
+    required this.sessionId,
+    required this.title,
+    this.projectName = '',
+    this.snippet = '',
+    this.ts = 0,
+  });
+
+  final String projectId;
+  final String sessionId;
+  final String title;
+  final String projectName;
+  final String snippet;
+  final int ts;
+
+  factory SearchResult.fromJson(Map<String, dynamic> j) => SearchResult(
+        projectId: _asString(j['projectId']),
+        sessionId: _asString(j['sessionId']),
+        title: _asString(j['title'], 'New chat'),
+        projectName: _asString(j['projectName']),
+        snippet: _asString(j['snippet']),
+        ts: _asInt(j['ts']),
+      );
+}
+
+class SearchResponse {
+  const SearchResponse({required this.ok, this.supported = true, this.source = '', this.results = const [], this.error});
+
+  final bool ok;
+  final bool supported;
+  final String source;
+  final List<SearchResult> results;
+  final String? error;
+
+  factory SearchResponse.fromJson(Map<String, dynamic> j) => SearchResponse(
+        ok: _asBool(j['ok']),
+        supported: j['supported'] != false,
+        source: _asString(j['source']),
+        error: _asStringOrNull(j['error']),
+        results: ((j['results'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => SearchResult.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}
+
+/// One delayed send stored on the gateway (`GET /api/control/scheduled`).
+class ScheduledMessage {
+  const ScheduledMessage({
+    required this.id,
+    required this.projectId,
+    required this.sessionId,
+    required this.text,
+    required this.sendAt,
+    this.attachments = 0,
+    this.createdAt = 0,
+    this.overdue = false,
+    this.lastError = '',
+  });
+
+  final String id;
+  final String projectId;
+  final String sessionId;
+  final String text;
+  final int sendAt;
+  final int attachments;
+  final int createdAt;
+  final bool overdue;
+  final String lastError;
+
+  DateTime get sendAtTime => DateTime.fromMillisecondsSinceEpoch(sendAt);
+
+  factory ScheduledMessage.fromJson(Map<String, dynamic> j) => ScheduledMessage(
+        id: _asString(j['id']),
+        projectId: _asString(j['projectId']),
+        sessionId: _asString(j['sessionId']),
+        text: _asString(j['text']),
+        sendAt: _asInt(j['sendAt']),
+        attachments: _asInt(j['attachments']),
+        createdAt: _asInt(j['createdAt']),
+        overdue: _asBool(j['overdue']),
+        lastError: _asString(j['lastError']),
+      );
+}
+
+/// Result of `POST /api/control/schedule`.
+class ScheduleResult {
+  const ScheduleResult({required this.ok, this.id = '', this.sendAt = 0, this.error});
+
+  final bool ok;
+  final String id;
+  final int sendAt;
+  final String? error;
+
+  factory ScheduleResult.fromJson(Map<String, dynamic> j) => ScheduleResult(
+        ok: _asBool(j['ok']),
+        id: _asString(j['id']),
+        sendAt: _asInt(j['sendAt']),
+        error: _asStringOrNull(j['error']),
+      );
+}
+
+/// Result of `GET /api/auth/info` (public).
+class AuthInfo {
+  const AuthInfo({
+    required this.hostname,
+    this.hostId = '',
+    this.version = '',
+    this.passwordSet = false,
+  });
+
+  final String hostname;
+
+  /// Stable non-secret id of the PC; the same across its Tailscale and Wi-Fi addresses.
+  final String hostId;
+  final String version;
+  final bool passwordSet;
+
+  factory AuthInfo.fromJson(Map<String, dynamic> j) => AuthInfo(
+        hostname: _asString(j['hostname']),
+        hostId: _asString(j['hostId']),
+        version: _asString(j['version']),
+        passwordSet: _asBool(j['passwordSet']),
+      );
+}
+
 /// Result of `POST /api/auth/request`: a pending pairing request on the PC.
 class AccessRequestInfo {
   const AccessRequestInfo({required this.requestId, required this.pollToken, required this.expiresAt});

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.1.1
+ * PocketHarness gateway v2.2.0
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -65,8 +65,9 @@ import { createNetManager, buildNetStatus, probeSystem, detectInterfaces, invali
 import { createAuditLog, formatAuditEvent } from './audit.mjs';
 import { createDiscoveryResponder, buildDiscoveryAnswer } from './discovery.mjs';
 import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
+import { createScheduler } from './scheduler.mjs';
 
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -281,6 +282,7 @@ const state = {
   discovery: null, // UDP LAN discovery responder (discovery.mjs)
   discoveryEnabled: false,
   tls: false, // listeners speak HTTPS
+  scheduler: null, // delayed sends (scheduler.mjs)
 };
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
@@ -317,6 +319,7 @@ const ACTION_CAPABILITY = {
   queue_edit: 'queue',
   queue_steer: 'queue',
   queue_send_now: 'queue',
+  queue_move: 'queue',
   shell_mode: 'shellMode',
   slash_command: 'slashCommands',
 };
@@ -692,6 +695,47 @@ async function handle(req, res) {
         return;
       }
 
+      // Delayed sends: the job lives on the PC and runs even when the phone is offline.
+      if (action === 'scheduled') {
+        if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+        if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+        const items = state.scheduler ? state.scheduler.list({
+          deviceId: principal.isMaster ? 'master' : principal.id,
+          projectId: url.searchParams.get('projectId') || '',
+          sessionId: url.searchParams.get('sessionId') || '',
+        }) : [];
+        sendJson(req, res, 200, { ok: true, items });
+        return;
+      }
+      if (action === 'schedule' || action === 'schedule_cancel') {
+        if (!hasScope(principal, 'send')) { denyScope(req, res, 'send'); return; }
+        if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+        if (!state.scheduler) { sendJson(req, res, 200, { ok: false, error: 'scheduler_unavailable' }); return; }
+        let body;
+        try { body = await readJsonBody(req); } catch (e) { sendError(req, res, 400, 'bad_request', e.message); return; }
+        const deviceId = principal.isMaster ? 'master' : (principal.id || 'master');
+        if (action === 'schedule_cancel') {
+          sendJson(req, res, 200, state.scheduler.cancel(body && body.id, deviceId));
+          return;
+        }
+        if (body && Array.isArray(body.attachments)) {
+          for (const scope of attachmentScopeKinds(body.attachments)) {
+            if (!hasScope(principal, scope)) { denyScope(req, res, scope); return; }
+          }
+        }
+        const out = state.scheduler.add({
+          projectId: body && body.projectId,
+          sessionId: body && body.sessionId,
+          text: body && body.text,
+          attachments: body && body.attachments,
+          sendAt: body && body.sendAt,
+          deviceId,
+          deviceName: principal.name || '',
+        });
+        sendJson(req, res, 200, out);
+        return;
+      }
+
       // POST /api/control/{open,prompt,interrupt,model,reasoning,new_chat,answer,...}
       const POST_ACTIONS = new Set(Object.keys(ACTION_CAPABILITY));
       if (POST_ACTIONS.has(action)) {
@@ -757,6 +801,39 @@ async function handle(req, res) {
         },
         adapters: listAdapters(),
       });
+      return;
+    }
+
+    // GET /api/search?q= — full-text search across chats (adapter-provided,
+    // metadata-only fallback for harnesses without a text index).
+    if (segments.length === 2 && segments[1] === 'search') {
+      if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      if (!hasScope(principal, 'view')) { denyScope(req, res, 'view'); return; }
+      const q = String(url.searchParams.get('q') || '').trim().slice(0, 200);
+      if (q.length < 2) { sendJson(req, res, 200, { ok: true, supported: true, results: [] }); return; }
+      const limit = Math.max(1, Math.min(60, Number(url.searchParams.get('limit')) || 40));
+      try {
+        if (typeof adapter.search === 'function') {
+          sendJson(req, res, 200, await adapter.search(q, { limit }));
+          return;
+        }
+        const needle = q.toLowerCase();
+        const pr = await adapter.projects();
+        const results = [];
+        for (const p of (pr && pr.projects) || []) {
+          if (results.length >= limit) break;
+          let ss;
+          try { ss = await adapter.sessions(p.id, { includeTransient: false }); } catch { continue; }
+          for (const s of (ss && ss.sessions) || []) {
+            const title = String(s.title || '');
+            const preview = String(s.preview || '');
+            if (!title.toLowerCase().includes(needle) && !preview.toLowerCase().includes(needle)) continue;
+            results.push({ projectId: p.id, sessionId: s.id, title, projectName: p.name || '', snippet: preview, ts: s.updatedAt || 0 });
+            if (results.length >= limit) break;
+          }
+        }
+        sendJson(req, res, 200, { ok: true, supported: true, source: 'titles', results });
+      } catch (e) { sendAdapterError(req, res, e); }
       return;
     }
 
@@ -915,16 +992,29 @@ function authenticateReq(req) {
   return p;
 }
 
-// Called when the PC user presses ■ Stop in the overlay inside Bionic: every
-// active remote device is disconnected right away. A remembered device is put
-// on a short hold and the overlay then asks "Revoke access?" (✓ removes it
-// from the remembered devices, ✕ keeps it); session devices are revoked for
-// good and never ask. See kick.mjs.
-function stopActiveRemoteDevices() {
-  const active = getActiveRemoteDevices();
-  state.remoteActivity.clear();
+// Called when the PC user presses ■ Stop in a device cell of the overlay inside
+// Bionic: those remote devices (all of them when [ids] is not given) are
+// disconnected right away. A remembered device is put on a short hold and the
+// overlay then asks "Revoke access?" (✓ removes it from the remembered
+// devices, ✕ keeps it); session devices are revoked for good and never ask.
+// See kick.mjs.
+function stopActiveRemoteDevices(ids = null) {
+  const all = getActiveRemoteDevices();
+  const active = Array.isArray(ids) && ids.length ? all.filter((d) => ids.includes(d.id)) : all;
+  for (const d of active) state.remoteActivity.delete(d.id);
   if (!state.kick) return { disconnected: 0, held: 0, revoked: 0 };
   return state.kick.stop(active);
+}
+
+// "Revoke access" on a device cell in the overlay: disconnect those devices
+// and remove them from the remembered devices for good (no question asked).
+function revokeActiveRemoteDevices(ids) {
+  const all = getActiveRemoteDevices();
+  const wanted = Array.isArray(ids) ? ids : [];
+  const active = wanted.length ? all.filter((d) => wanted.includes(d.id)) : all;
+  for (const d of active) state.remoteActivity.delete(d.id);
+  if (!state.kick) return { revoked: 0 };
+  return state.kick.revoke(active);
 }
 
 function isLoopback(req) {
@@ -1061,12 +1151,22 @@ function readJsonBody(req, limit = 1024 * 1024) {
 // Access management: public auth endpoints + admin API
 // ---------------------------------------------------------------------------
 
+// Stable, non-secret identifier of this PC. It lets the phone recognise the
+// same gateway behind two addresses (Tailscale and Wi-Fi) and reuse the
+// device key it was given when the PC remembered it. Derived from the master
+// key with a dedicated context, so rotating the master key changes it too.
+function gatewayHostId() {
+  if (!state.token) return '';
+  return 'phh_' + crypto.createHmac('sha256', String(state.token)).update('pocketharness-host-id-v1').digest('hex').slice(0, 32);
+}
+
 function authInfoPayload() {
   return {
     ok: true,
     app: APP_NAME,
     version: VERSION,
     hostname: os.hostname(),
+    hostId: gatewayHostId(),
     passwordSet: state.auth ? state.auth.passwordSet() : false,
     passwordUpdatedAt: state.auth ? state.auth.passwordUpdatedAt() : null,
   };
@@ -1580,6 +1680,25 @@ async function main() {
   state.adapter = adapter;
 
   // ---- Live events (SSE) ---------------------------------------------------------
+  // Delayed sends (the phone's "Send later"): runs on the PC, survives app restarts.
+  state.scheduler = createScheduler({
+    file: path.join(configPaths().dir, 'scheduled.json'),
+    log: (m) => console.log(m),
+    run: async (job) => {
+      const adapterNow = state.adapter;
+      if (!adapterNow) return { ok: false, error: 'adapter_unavailable' };
+      const out = await adapterNow.controlAction('prompt', {
+        projectId: job.projectId,
+        sessionId: job.sessionId,
+        text: job.text,
+        attachments: job.attachments || [],
+      });
+      if (out && out.ok && state.events) state.events.pulse();
+      return out || { ok: false, error: 'send_failed' };
+    },
+  });
+  state.scheduler.start();
+
   state.events = createEventHub({
     getAdapter: () => state.adapter,
     getAuth: () => state.auth,
@@ -1630,9 +1749,14 @@ async function main() {
       cdp: adapter.cdp,
       getActiveDevices: getActiveRemoteDevices,
       getAsk: () => (state.kick ? state.kick.ask() : null),
-      onStop: () => {
-        const r = stopActiveRemoteDevices();
+      onStop: (ids) => {
+        const r = stopActiveRemoteDevices(ids);
         if (state.audit) state.audit.add('overlay.stop', { disconnected: r.disconnected, held: r.held, revoked: r.revoked });
+        return r;
+      },
+      onRevoke: (ids) => {
+        const r = revokeActiveRemoteDevices(ids);
+        if (state.audit) state.audit.add('overlay.revoke', { revoked: r.revoked });
         return r;
       },
       onAnswer: (kind) => {
@@ -1728,6 +1852,7 @@ async function main() {
   }
 
   const shutdown = () => {
+    try { if (state.scheduler) state.scheduler.stop(); } catch {}
     try { if (state.indicator) state.indicator.stop(); } catch {}
     try { if (state.discovery) state.discovery.close(); } catch {}
     try { if (state.events) state.events.close(); } catch {}

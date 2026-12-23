@@ -157,15 +157,18 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   the device remembered (reconnect without a password); *Revoke access* calls
   the PC and revokes this device immediately — its key stops working at once.
 - **Remote-control overlay** in the harness window: while a remote device has
-  been active in the last 60 seconds, a bar in the top-left corner says
-  `● Remote control: <device> — <scopes>`. It collapses to a small square with
-  `!` (click to expand). The expanded bar has a **■ Stop** button that
-  disconnects the remote device immediately — its token stops working at once.
-  For a remembered device the bar then asks `Revoke access?`: **✓** removes it
-  from the remembered devices for good, **✕** keeps it remembered (the hold is
-  released and the phone can sign in silently again); an unanswered question
-  times out after 60 seconds and also keeps it remembered. A session device
-  (not remembered) is revoked right away and no question is shown.
+  been active in the last 60 seconds, a panel in the top-left corner says
+  `● Remote control · <N>`. Every active connection gets its **own cell** with
+  its own **■ Stop** and **Revoke access** buttons. **■ Stop** disconnects that
+  device immediately — its token stops working at once; for a remembered device
+  the overlay then asks `Revoke access?`: **✓** removes it from the remembered
+  devices for good, **✕** keeps it remembered (the hold is released and the
+  phone can sign in silently again); an unanswered question times out after
+  60 seconds and also keeps it remembered. A session device (not remembered) is
+  revoked right away and no question is shown. **Revoke access** in a cell
+  disconnects the device and removes it from the remembered devices right away,
+  without asking. Collapsed to the small “!” square, the overlay shows a badge
+  with the number of active connections in the bottom-right corner.
 
 **Agent notifications (Android)**
 
@@ -757,19 +760,24 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   above the threshold, once per crossing, and waits 60 seconds after an error.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
   device was active in the last 60 seconds; after a minute of silence it hides
-  itself. Its **Stop** disconnects the active remote devices immediately: the
-  phone loses access at once. A remembered device is only put on hold — the
-  phone cannot sign in until the PC answers `Revoke access?`: **✓** removes it
-  from the remembered devices for good, **✕** keeps it remembered and releases
-  the hold; an unanswered question times out after 60 seconds and keeps the
-  device remembered too. Session devices (not remembered) are revoked at once
-  with no question. A plain **Disconnect** on the phone (or losing its last
-  SSE stream) clears the active device at once, so the overlay disappears
-  promptly; the device stays remembered. After Stop the app sends no requests to the PC and waits
-  for **Reconnect** (or for the *Auto-reconnect after Stop on the PC* setting);
-  a cold start then shows the connect screen with a notice instead of signing
-  in silently. The Stop square in the app's composer is different: it
-  interrupts the agent's current turn.
+  itself. Every active connection has its own cell with its own **■ Stop** and
+  **Revoke access** buttons. **■ Stop** disconnects that device immediately:
+  the phone loses access at once. A remembered device is only put on hold —
+  the phone cannot sign in until the PC answers `Revoke access?`: **✓** removes
+  it from the remembered devices for good, **✕** keeps it remembered and
+  releases the hold; an unanswered question times out after 60 seconds and
+  keeps the device remembered too. Session devices (not remembered) are revoked
+  at once with no question. **Revoke access** in a cell disconnects the device
+  and removes it from the remembered devices right away, without asking; while
+  a question is open the cells of the other devices stay in place. Collapsed
+  to the “!” square, a badge in the bottom-right corner shows how many
+  connections are active. A plain **Disconnect** on the phone (or losing its
+  last SSE stream) clears the active device at once, so the overlay disappears
+  promptly; the device stays remembered. After Stop the app sends no requests
+  to the PC and waits for **Reconnect** (or for the *Auto-reconnect after Stop
+  on the PC* setting); a cold start then shows the connect screen with a
+  notice instead of signing in silently. The Stop square in the app's composer
+  is different: it interrupts the agent's current turn.
 - **Network listeners:** without `--host` the gateway binds `127.0.0.1`, the
   Tailscale address and the Wi-Fi/LAN address as separate sockets, switched in
   the Connections window (`http://127.0.0.1:8787/connections`, local PC only).
@@ -833,7 +841,7 @@ bridge/
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
   uploads.mjs             user storage: phone uploads (~/.pocketharness/uploads, kept 7 days, listed/removed over the API)
   hostfiles.mjs           host storage: folder listing + file reading inside the allowed PC roots (hostFiles scope)
-  indicator.mjs           "Remote control" overlay in the Bionic window (collapse, Stop, Revoke access? prompt)
+  indicator.mjs           "Remote control" overlay in the Bionic window (per-device cells with Stop / Revoke access, collapse with active-count badge, Revoke access? prompt)
   kick.mjs                Stop / Revoke access flow: immediate disconnect, temporary hold of remembered devices
   net.mjs                 PC listeners: interface detection, Windows firewall probe (netsh/PowerShell), status conditions, listener manager
   connections.html        Connections window: Tailscale / Wi-Fi switches, live IP:port, numbered conditions (✓/✗)
@@ -870,7 +878,7 @@ lib/
   widgets/auto_compact_sheet.dart  Auto-compact sheet: per-session switch + context threshold
   widgets/limits_sheet.dart       Billing-style sheet: plan and weekly / 5-hour usage limits
   l10n.dart               UI localization engine (English source keys, {0} placeholders, System + per-language picker)
-  l10n/*.dart             translation tables: ru, de, es, pl, ja, zh (add a file + a table entry for a new language)
+  l10n/*.dart             translation tables: ru, uk, de, fr, es, it, pt, pl, tr, vi, id, ja, ko, zh (add a file + a table entry for a new language)
   widgets/l10n_text.dart  drop-in Text widget that translates its string at build time
   theme.dart              palette
   screens/                connect / qr_scan (camera QR scanner) / access_pending / home (sidebar) / session (transcript + composer)

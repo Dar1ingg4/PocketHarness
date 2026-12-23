@@ -54,7 +54,7 @@ class SlashCommandPanel extends StatelessWidget {
     if (act != null) {
       child = _ActiveCommand(command: act, args: activeArgs);
     } else if (loading) {
-      child = const Padding(
+      child = Padding(
         padding: EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Row(
           children: [
@@ -71,7 +71,7 @@ class SlashCommandPanel extends StatelessWidget {
           shrinkWrap: true,
           padding: const EdgeInsets.symmetric(vertical: 4),
           itemCount: commands.length,
-          separatorBuilder: (_, _) => const Divider(height: 1, color: BColor.border),
+          separatorBuilder: (_, _) => Divider(height: 1, color: BColor.border),
           itemBuilder: (context, i) {
             final c = commands[i];
             return _CommandRow(command: c, onTap: onTap == null ? null : () => onTap!(c));
@@ -117,7 +117,7 @@ class _CommandRow extends StatelessWidget {
                   children: [
                     Text(
                       command.label,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: BColor.text),
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: BColor.text),
                     ),
                     if (command.description.isNotEmpty)
                       Padding(
@@ -126,7 +126,7 @@ class _CommandRow extends StatelessWidget {
                           command.description,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, height: 1.3, color: BColor.dim),
+                          style: TextStyle(fontSize: 12, height: 1.3, color: BColor.dim),
                         ),
                       ),
                   ],
@@ -134,14 +134,14 @@ class _CommandRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               if (command.needsDesktop)
-                const Tooltip(
+                Tooltip(
                   message: 'Opens in the harness on the PC',
                   child: Icon(Icons.desktop_windows_outlined, size: 15, color: BColor.muted),
                 )
               else if (command.takesArgs)
-                const Icon(Icons.edit_outlined, size: 15, color: BColor.muted)
+                Icon(Icons.edit_outlined, size: 15, color: BColor.muted)
               else
-                const Icon(Icons.keyboard_return_rounded, size: 16, color: BColor.muted),
+                Icon(Icons.keyboard_return_rounded, size: 16, color: BColor.muted),
             ],
           ),
         ),
@@ -190,7 +190,7 @@ class _ActiveCommand extends StatelessWidget {
                         command.keyword,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
@@ -204,7 +204,7 @@ class _ActiveCommand extends StatelessWidget {
                         command.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: BColor.text),
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: BColor.text),
                       ),
                     ),
                   ],
@@ -214,14 +214,14 @@ class _ActiveCommand extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       command.description,
-                      style: const TextStyle(fontSize: 12.5, height: 1.3, color: BColor.dim),
+                      style: TextStyle(fontSize: 12.5, height: 1.3, color: BColor.dim),
                     ),
                   ),
                 Padding(
                   padding: const EdgeInsets.only(top: 5),
                   child: Text(
                     _hint,
-                    style: const TextStyle(fontSize: 12, height: 1.35, color: BColor.amber),
+                    style: TextStyle(fontSize: 12, height: 1.35, color: BColor.amber),
                   ),
                 ),
               ],

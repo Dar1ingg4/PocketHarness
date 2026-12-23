@@ -56,7 +56,7 @@ function makeDom() {
     set innerHTML(v) {
       html = String(v);
       buttons.clear();
-      const re = /<button id="([^"]+)"/g;
+      const re = /<button[^>]*\bid="([^"]+)"/g;
       let m;
       while ((m = re.exec(html))) {
         const id = m[1];
@@ -114,10 +114,15 @@ function makeRig({ ttlMs = 60000 } = {}) {
     cdp: { evaluate: async (expr) => dom.run(expr) },
     getActiveDevices: () => active,
     getAsk: () => kick.ask(),
-    onStop: () => {
-      const list = active;
-      active = [];
+    onStop: (ids) => {
+      const list = Array.isArray(ids) && ids.length ? active.filter((d) => ids.includes(d.id)) : active;
+      active = active.filter((d) => !list.some((x) => x.id === d.id));
       return kick.stop(list);
+    },
+    onRevoke: (ids) => {
+      const list = Array.isArray(ids) && ids.length ? active.filter((d) => ids.includes(d.id)) : active;
+      active = active.filter((d) => !list.some((x) => x.id === d.id));
+      return kick.revoke(list);
     },
     onAnswer: (kind) => kick.answer(kind),
     log: (m) => logs.push(m),
@@ -135,19 +140,21 @@ test('Stop disconnects a remembered device at once; the cross keeps it remembere
   const phone = pair(auth, { name: 'Phone A', clientId: CLIENT_A, remember: true });
   rig.setActive([{ id: phone.id, name: phone.name, scopes: ['view', 'send'], remembered: true }]);
 
-  await indicator.tick(); // normal bar with the Stop button
+  await indicator.tick(); // normal bar with the device cell and its own Stop button
   assert.ok(dom.hostPresent());
-  assert.ok(dom.has('stop'));
-  assert.match(dom.html(), /Remote control: Phone A/);
+  assert.ok(dom.has('stop-' + phone.id));
+  assert.ok(dom.has('revoke-' + phone.id));
+  assert.match(dom.html(), /Remote control · 1/);
+  assert.match(dom.html(), /Phone A/);
 
-  dom.click('stop'); // the PC user presses Stop
+  dom.click('stop-' + phone.id); // the PC user presses Stop on that device
   assert.match(dom.html(), /Disconnecting…/);
-  assert.equal(dom.state().stopRequested, true);
+  assert.deepEqual(dom.state().stopIds, [phone.id]);
 
   await indicator.tick(); // stop is processed: disconnected, held, "Revoke access?" prompt
   assert.match(dom.html(), /Revoke access\?/);
   assert.ok(dom.has('ok') && dom.has('no'));
-  assert.equal(dom.state().stopping, false);
+  assert.deepEqual(dom.state().pending, {});
   assert.equal(revokedEvents.length, 1, 'the SSE stream gets device.revoked');
   assert.equal(revokedEvents[0], phone.id);
   assert.equal(auth.authenticate(phone.token), null, 'the key is refused right after Stop');
@@ -175,7 +182,7 @@ test('check mark on "Revoke access?" removes the remembered device for good', as
   rig.setActive([{ id: phone.id, name: phone.name, scopes: ['view'], remembered: true }]);
 
   await indicator.tick();
-  dom.click('stop');
+  dom.click('stop-' + phone.id);
   await indicator.tick();
   assert.match(dom.html(), /Revoke access\?/);
 
@@ -199,7 +206,7 @@ test('a session device (not remembered) is disconnected without any "Revoke acce
   rig.setActive([{ id: guest.id, name: guest.name, scopes: ['view'], remembered: false }]);
 
   await indicator.tick();
-  dom.click('stop');
+  dom.click('stop-' + guest.id);
   await indicator.tick();
   assert.equal(dom.hostPresent(), false, 'no prompt, the overlay is gone');
   assert.equal(dom.html().includes('Revoke access?'), false);
@@ -217,7 +224,7 @@ test('an unanswered "Revoke access?" expires on its own and keeps the device rem
   rig.setActive([{ id: phone.id, name: phone.name, scopes: ['view'], remembered: true }]);
 
   await indicator.tick();
-  dom.click('stop');
+  dom.click('stop-' + phone.id);
   await indicator.tick();
   assert.match(dom.html(), /Revoke access\?/);
   assert.equal(auth.authenticate(phone.token), null);
@@ -232,19 +239,27 @@ test('an unanswered "Revoke access?" expires on its own and keeps the device rem
   assert.ok(rig.logs.some((m) => m.includes('timed out')));
 });
 
-test('indicatorExpression: the normal bar has Stop + collapse, the ask bar has check mark and cross', () => {
+test('indicatorExpression: each device gets a cell with Stop + Revoke, the collapsed square shows the active count, the ask bar has check mark and cross', () => {
   const dom = makeDom();
-  let res = dom.run(indicatorExpression([{ name: 'Phone A', scopes: ['view', 'send'], remembered: true }], null));
+  const a = { id: 'dev_a', name: 'Phone A', scopes: ['view', 'send'], remembered: true };
+  const b = { id: 'dev_b', name: 'Tablet B', scopes: ['view'], remembered: false };
+  let res = dom.run(indicatorExpression([a, b], null));
   assert.equal(res.present, true);
-  assert.ok(dom.has('stop') && dom.has('mini'));
-  assert.match(dom.html(), /Remote control: Phone A/);
+  assert.ok(dom.has('stop-dev_a') && dom.has('revoke-dev_a'));
+  assert.ok(dom.has('stop-dev_b') && dom.has('revoke-dev_b'));
+  assert.ok(dom.has('mini'));
+  assert.match(dom.html(), /Remote control · 2/);
+  assert.match(dom.html(), /Phone A/);
+  assert.match(dom.html(), /Tablet B/);
   assert.match(dom.html(), /view · send/);
+  assert.match(dom.html(), /view only/);
 
-  dom.click('mini'); // collapse to the "!" square
-  res = dom.run(indicatorExpression([{ name: 'Phone A', scopes: ['view', 'send'], remembered: true }], null));
+  dom.click('mini'); // collapse to the "!" square with the active device count
+  res = dom.run(indicatorExpression([a, b], null));
   assert.equal(res.present, true);
   assert.equal(dom.state().collapsed, true);
   assert.ok(dom.has('sq'));
+  assert.match(dom.html(), /class="badge"[^>]*>2</);
 
   res = dom.run(indicatorExpression([], { names: ['Phone A'] }));
   assert.equal(res.present, true);
@@ -256,5 +271,76 @@ test('indicatorExpression: the normal bar has Stop + collapse, the ask bar has c
   res = dom.run(indicatorExpression([], { names: ['Phone A'] }));
   assert.equal(res.answer, 'revoke');
   assert.equal(res.present, false);
+  assert.equal(dom.hostPresent(), false);
+});
+
+test('per-device actions: Stop on one cell leaves the other device alone; Revoke access removes a remembered device without asking', async () => {
+  const rig = makeRig();
+  const { auth, dom, indicator, revokedEvents } = rig;
+  const phone = pair(auth, { name: 'Phone A', clientId: CLIENT_A, remember: true });
+  const tablet = pair(auth, { name: 'Tablet B', clientId: CLIENT_B, remember: true });
+  rig.setActive([
+    { id: phone.id, name: phone.name, scopes: ['view', 'send'], remembered: true },
+    { id: tablet.id, name: tablet.name, scopes: ['view'], remembered: true },
+  ]);
+
+  await indicator.tick();
+  assert.ok(dom.has('stop-' + phone.id) && dom.has('revoke-' + phone.id));
+  assert.ok(dom.has('stop-' + tablet.id) && dom.has('revoke-' + tablet.id));
+  assert.match(dom.html(), /Remote control · 2/);
+
+  // Revoke access on the tablet: gone for good, no "Revoke access?" prompt.
+  dom.click('revoke-' + tablet.id);
+  assert.match(dom.html(), /Revoking access…/);
+  assert.deepEqual(dom.state().revokeIds, [tablet.id]);
+  await indicator.tick();
+  assert.equal(rig.kick.ask(), null, 'no prompt for a direct revoke');
+  assert.equal(auth.authenticate(tablet.token), null);
+  assert.equal(auth.listDevices().some((d) => d.id === tablet.id), false);
+  assert.ok(revokedEvents.includes(tablet.id));
+  // The phone is still connected and still has its own buttons.
+  assert.ok(auth.authenticate(phone.token), 'the other device is not touched');
+  assert.ok(dom.has('stop-' + phone.id) && dom.has('revoke-' + phone.id));
+  assert.equal(dom.has('stop-' + tablet.id), false);
+  assert.match(dom.html(), /Remote control · 1/);
+
+  // Stop on the phone: it is held and the question is asked for it alone.
+  dom.click('stop-' + phone.id);
+  await indicator.tick();
+  assert.deepEqual(rig.kick.ask().names, ['Phone A']);
+  assert.match(dom.html(), /Revoke access\?/);
+  assert.equal(auth.authenticate(phone.token), null);
+  assert.equal(auth.isKicked(phone.id), true);
+  assert.ok(auth.listDevices().some((d) => d.id === phone.id), 'still remembered while the question is open');
+});
+
+test('a hold stays open when another device is stopped: the question lists both, the other cells stay clickable', async () => {
+  const rig = makeRig();
+  const { auth, dom, indicator } = rig;
+  const phone = pair(auth, { name: 'Phone A', clientId: CLIENT_A, remember: true });
+  const tablet = pair(auth, { name: 'Tablet B', clientId: CLIENT_B, remember: true });
+  rig.setActive([
+    { id: phone.id, name: phone.name, scopes: ['view'], remembered: true },
+    { id: tablet.id, name: tablet.name, scopes: ['view'], remembered: true },
+  ]);
+  await indicator.tick();
+  dom.click('stop-' + phone.id);
+  await indicator.tick();
+  assert.deepEqual(rig.kick.ask().names, ['Phone A']);
+  assert.match(dom.html(), /Revoke access\?/);
+  // The other device's cell stays visible and clickable while the question is open.
+  assert.ok(dom.has('stop-' + tablet.id) && dom.has('revoke-' + tablet.id));
+  dom.click('stop-' + tablet.id);
+  await indicator.tick();
+  assert.deepEqual(rig.kick.ask().names, ['Phone A', 'Tablet B']);
+  assert.equal(auth.isKicked(phone.id), true);
+  assert.equal(auth.isKicked(tablet.id), true);
+  assert.equal(dom.hostPresent(), true, 'the question stays on screen');
+  assert.match(dom.html(), /Revoke access\?/);
+  assert.match(dom.html(), /Phone A, Tablet B/);
+  // ✓ removes both for good.
+  dom.click('ok');
+  await indicator.tick();
+  assert.equal(auth.listDevices().some((d) => d.id === phone.id || d.id === tablet.id), false);
   assert.equal(dom.hostPresent(), false);
 });

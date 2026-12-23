@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_ph_stat"
+        android:shortcutShortLabel="@string/shortcut_new_chat"
+        android:shortcutLongLabel="@string/shortcut_new_chat">
+        <intent
+            android:action="dev.pocketharness.app.SHORTCUT"
+            android:data="pocketharness://shortcut/new_chat"
+            android:targetPackage="dev.pocketharness.app"
+            android:targetClass="dev.pocketharness.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_ph_stat"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutLongLabel="@string/shortcut_search">
+        <intent
+            android:action="dev.pocketharness.app.SHORTCUT"
+            android:data="pocketharness://shortcut/search"
+            android:targetPackage="dev.pocketharness.app"
+            android:targetClass="dev.pocketharness.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="updates"
+        android:enabled="true"
+        android:icon="@drawable/ic_ph_stat"
+        android:shortcutShortLabel="@string/shortcut_updates"
+        android:shortcutLongLabel="@string/shortcut_updates">
+        <intent
+            android:action="dev.pocketharness.app.SHORTCUT"
+            android:data="pocketharness://shortcut/updates"
+            android:targetPackage="dev.pocketharness.app"
+            android:targetClass="dev.pocketharness.app.MainActivity" />
+    </shortcut>
+</shortcuts>

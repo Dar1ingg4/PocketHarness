@@ -1,5 +1,7 @@
 import 'dart:io' show Platform;
 
+import 'dart:async';
+
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart' hide Text;
 import '../widgets/l10n_text.dart';
@@ -10,6 +12,7 @@ import '../app_settings.dart';
 import '../device_identity.dart';
 import '../discovery.dart';
 import '../models.dart';
+import '../platform_native.dart';
 import '../qr_payload.dart';
 import '../saved_hosts.dart';
 import '../theme.dart';
@@ -61,6 +64,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String? _notice;
   List<SavedHost> _hosts = [];
 
+  /// Gateway info fetched while probing the address (stable hostId + name).
+  AuthInfo? _probeInfo;
+
   /// Payload of the pairing QR code (address + optional one-time code). The
   /// code replaces the remote-control password for a single access request.
   PairPayload? _pair;
@@ -68,6 +74,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
   /// LAN discovery ("Find hosts on Wi-Fi").
   bool _discovering = false;
   List<DiscoveredHost> _found = const [];
+
+  /// Current network kind + availability of the saved hosts (null = checking).
+  String _netType = 'unknown';
+  final Map<String, bool?> _hostUp = {};
+  bool _probingHosts = false;
+  StreamSubscription<String>? _netSub;
 
   @override
   void initState() {
@@ -80,10 +92,53 @@ class _ConnectScreenState extends State<ConnectScreen> {
     _notice = widget.initialNotice;
     _hosts = HostStore.load(widget.prefs);
     if (_nameCtrl.text.isEmpty) _fillDeviceName();
+    _initNet();
+  }
+
+  void _initNet() {
+    NativePlatform.networkType().then((t) {
+      if (!mounted) return;
+      setState(() => _netType = t);
+      _probeHosts();
+    });
+    _netSub = NativePlatform.networkChanges.listen((t) {
+      if (!mounted) return;
+      setState(() => _netType = t);
+      _probeHosts();
+    });
+    _probeHosts();
+  }
+
+  /// Checks which saved PCs answer right now (short 2.5 s probe through every
+  /// known address of the host: Wi-Fi and Tailscale).
+  Future<void> _probeHosts() async {
+    if (_probingHosts) return;
+    _probingHosts = true;
+    final hosts = List<SavedHost>.of(_hosts);
+    if (mounted) {
+      setState(() {
+        for (final h in hosts) {
+          _hostUp[h.id] = null;
+        }
+      });
+    }
+    await Future.wait(hosts.map((h) async {
+      var up = false;
+      for (final addr in HostAddressBook.probeAddresses(widget.prefs, h, _netType)) {
+        final info = await ApiClient.authInfo(baseUrl: addr, timeout: const Duration(milliseconds: 2500));
+        if (info != null) {
+          up = true;
+          break;
+        }
+      }
+      if (mounted) setState(() => _hostUp[h.id] = up);
+    }));
+    _probingHosts = false;
   }
 
   @override
   void dispose() {
+    _netSub?.cancel();
     _urlCtrl.dispose();
     _passwordCtrl.dispose();
     _nameCtrl.dispose();
@@ -135,7 +190,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
     });
     try {
       final clientId = await DeviceIdentityStore.clientId(widget.prefs);
-      final cred = DeviceIdentityStore.load(widget.prefs, url);
+      // The gateway is identified by its stable hostId, so a phone remembered
+      // through the Tailscale address is also recognised through Wi-Fi.
+      final info = await ApiClient.authInfo(baseUrl: url);
+      _probeInfo = info;
+      final byUrl = DeviceIdentityStore.load(widget.prefs, url);
+      final byHost = info != null && info.hostId.isNotEmpty ? DeviceIdentityStore.loadByHostId(widget.prefs, info.hostId) : null;
+      final cred = byHost ?? byUrl;
       final res = await ApiClient.login(baseUrl: url, clientId: clientId, token: cred?.token);
       if (!mounted) return;
       if (res.status == 'approved' && res.token != null) {
@@ -183,7 +244,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
           isMaster: false,
         ),
       );
-      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+      final info = _probeInfo ?? await ApiClient.authInfo(baseUrl: url);
+      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token, hostId: info?.hostId);
+      final hostId = info?.hostId ?? '';
+      if (hostId.isNotEmpty) {
+        final net = await NativePlatform.networkType();
+        await HostAddressBook.remember(widget.prefs, hostId, client.baseUrl, net);
+        await HostStore.setHostId(widget.prefs, client.baseUrl, hostId);
+      }
       await StopHoldStore.clear(widget.prefs, client.baseUrl);
       if (!mounted) {
         client.close();
@@ -321,6 +389,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     if (!mounted) return;
     setState(() => _hosts = list);
     _toast('Saved “${h.name.isNotEmpty ? h.name : h.address}” to Quick connect');
+    _probeHosts();
   }
 
   void _toast(String text) {
@@ -347,19 +416,30 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final list = await HostStore.add(widget.prefs, saved);
     if (!mounted) return;
     setState(() => _hosts = list);
+    _probeHosts();
   }
 
   Future<void> _removeHost(SavedHost h) async {
     final list = await HostStore.remove(widget.prefs, h.id);
     if (!mounted) return;
-    setState(() => _hosts = list);
+    setState(() {
+      _hosts = list;
+      _hostUp.remove(h.id);
+    });
   }
 
   /// Fills the address from a saved host and immediately asks the PC whether
   /// it remembers this device (remembered -> straight in, no password).
-  void _useHost(SavedHost h) {
-    _urlCtrl.text = h.address;
+  /// The address is picked for the current network: Wi-Fi at home, Tailscale
+  /// on mobile data (both addresses are remembered per PC).
+  Future<void> _useHost(SavedHost h) async {
+    var net = _netType;
+    if (net == 'unknown') net = await NativePlatform.networkType();
+    final addr = HostAddressBook.pick(widget.prefs, h, net);
+    _urlCtrl.text = addr;
+    if (!mounted) return;
     setState(() {
+      _netType = net;
       _error = null;
       _needsPassword = false;
       _pair = null;
@@ -395,20 +475,20 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     children: [
                       IconButton(
                         tooltip: tr(context, 'Menu'),
-                        icon: const Icon(Icons.menu_rounded, color: BColor.dim),
+                        icon: Icon(Icons.menu_rounded, color: BColor.dim),
                         onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                       ),
                       const Spacer(),
                       if (_hosts.isNotEmpty)
                         Text(
                           '${_hosts.length} saved ${_hosts.length == 1 ? 'host' : 'hosts'}',
-                          style: const TextStyle(fontSize: 12, color: BColor.muted),
+                          style: TextStyle(fontSize: 12, color: BColor.muted),
                         ),
                     ],
                   ),
                   const Center(child: BrandWideLogo(height: 108)),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'Your AI agent harness in your pocket',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 14, color: BColor.dim),
@@ -436,7 +516,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       hintText: '100.64.0.10:8787',
                       prefixIcon: const Icon(Icons.lan_outlined),
                       helperText: tr(context, 'IP or host:port — no http:// needed.'),
-                      helperStyle: const TextStyle(color: BColor.muted, fontSize: 12),
+                      helperStyle: TextStyle(color: BColor.muted, fontSize: 12),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -454,7 +534,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: BColor.border),
                       ),
-                      child: const Row(
+                      child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Padding(
@@ -502,7 +582,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         hintText: 'Pixel 8',
                         prefixIcon: const Icon(Icons.phone_android_rounded),
                         helperText: tr(context, 'Shown on the PC in the approval request'),
-                        helperStyle: const TextStyle(color: BColor.muted, fontSize: 12),
+                        helperStyle: TextStyle(color: BColor.muted, fontSize: 12),
                       ),
                     ),
                   ],
@@ -519,7 +599,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.only(top: 1),
                               child: Icon(Icons.info_outline_rounded, size: 16, color: BColor.amber),
                             ),
@@ -527,7 +607,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                             Expanded(
                               child: Text(
                                 _notice!,
-                                style: const TextStyle(fontSize: 13, height: 1.35, color: BColor.amber),
+                                style: TextStyle(fontSize: 13, height: 1.35, color: BColor.amber),
                               ),
                             ),
                           ],
@@ -547,7 +627,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.only(top: 1),
                               child: Icon(Icons.error_outline_rounded, size: 16, color: BColor.red),
                             ),
@@ -581,7 +661,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: BColor.border),
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -635,7 +715,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               key: const Key('connect-find-hosts'),
               onPressed: _busy || _discovering ? null : _findHosts,
               icon: _discovering
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 15,
                       height: 15,
                       child: CircularProgressIndicator(strokeWidth: 2, color: BColor.dim),
@@ -670,12 +750,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ),
         child: Row(
           children: [
-            const Icon(Icons.qr_code_2_rounded, size: 16, color: BColor.green),
+            Icon(Icons.qr_code_2_rounded, size: 16, color: BColor.green),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 text,
-                style: const TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
+                style: TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
               ),
             ),
             IconButton(
@@ -683,7 +763,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              icon: const Icon(Icons.close_rounded, size: 16, color: BColor.muted),
+              icon: Icon(Icons.close_rounded, size: 16, color: BColor.muted),
               onPressed: _busy ? null : () => setState(() => _pair = null),
             ),
           ],
@@ -708,12 +788,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
               padding: const EdgeInsets.fromLTRB(12, 9, 8, 4),
               child: Row(
                 children: [
-                  const Icon(Icons.wifi_rounded, size: 15, color: BColor.green),
+                  Icon(Icons.wifi_rounded, size: 15, color: BColor.green),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       'Found on this network (${_found.length})',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BColor.dim),
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: BColor.dim),
                     ),
                   ),
                   IconButton(
@@ -721,7 +801,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                    icon: const Icon(Icons.close_rounded, size: 16, color: BColor.muted),
+                    icon: Icon(Icons.close_rounded, size: 16, color: BColor.muted),
                     onPressed: () => setState(() => _found = const []),
                   ),
                 ],
@@ -731,15 +811,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ListTile(
                 dense: true,
                 visualDensity: VisualDensity.compact,
-                leading: const Icon(Icons.dns_outlined, size: 20, color: BColor.dim),
-                title: Text(h.label, style: const TextStyle(fontSize: 14, color: BColor.text)),
+                leading: Icon(Icons.dns_outlined, size: 20, color: BColor.dim),
+                title: Text(h.label, style: TextStyle(fontSize: 14, color: BColor.text)),
                 subtitle: Text(
                   h.detail,
-                  style: const TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
+                  style: TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
                 ),
                 trailing: IconButton(
                   tooltip: tr(context, 'Save to Quick connect'),
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 20, color: BColor.dim),
+                  icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: BColor.dim),
                   onPressed: _busy ? null : () => _saveFound(h),
                 ),
                 onTap: _busy ? null : () => _connectFound(h),
@@ -756,9 +836,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
       children: [
         Row(
           children: [
-            const Icon(Icons.bolt_rounded, size: 16, color: BColor.amber),
+            Icon(Icons.bolt_rounded, size: 16, color: BColor.amber),
             const SizedBox(width: 4),
-            const Expanded(
+            Expanded(
               child: Text(
                 'Quick connect',
                 maxLines: 1,
@@ -779,7 +859,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           ],
         ),
         if (_hosts.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(left: 20, top: 2, bottom: 2),
             child: Text(
               'No saved hosts yet. Type an address above and tap “Add host”.',
@@ -793,15 +873,22 @@ class _ConnectScreenState extends State<ConnectScreen> {
             children: [
               for (final h in _hosts)
                 InputChip(
-                  avatar: const Icon(Icons.dns_outlined, size: 16, color: BColor.dim),
+                  avatar: Icon(
+                    Icons.circle,
+                    size: 10,
+                    color: _hostUp[h.id] == true
+                        ? BColor.green
+                        : (_hostUp[h.id] == false ? BColor.red : BColor.muted),
+                  ),
                   label: Text(h.label, style: const TextStyle(fontSize: 12.5)),
-                  tooltip: h.baseUrl,
+                  tooltip: '${HostAddressBook.pick(widget.prefs, h, _netType)}\n'
+                      '${_hostUp[h.id] == true ? 'Online' : (_hostUp[h.id] == false ? 'Offline' : 'Checking…')}',
                   onPressed: _busy ? null : () => _useHost(h),
                   onDeleted: _busy ? null : () => _removeHost(h),
                   deleteButtonTooltipMessage: 'Remove from quick connect',
                   visualDensity: VisualDensity.compact,
                   backgroundColor: BColor.panel,
-                  side: const BorderSide(color: BColor.border),
+                  side: BorderSide(color: BColor.border),
                 ),
             ],
           ),
@@ -822,7 +909,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 children: [
                   const BrandLogo(size: 34, radius: 9),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -840,10 +927,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: BColor.border),
+            Divider(height: 1, color: BColor.border),
             Expanded(
               child: _hosts.isEmpty
-                  ? const Padding(
+                  ? Padding(
                       padding: EdgeInsets.all(18),
                       child: Text(
                         'Saved hosts will appear here. Add the PC address you connect to most often for one-tap access.',
@@ -855,15 +942,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       children: [
                         for (final h in _hosts)
                           ListTile(
-                            leading: const Icon(Icons.dns_outlined, color: BColor.dim),
-                            title: Text(h.label, style: const TextStyle(fontSize: 14.5, color: BColor.text)),
+                            leading: Icon(
+                              Icons.circle,
+                              size: 12,
+                              color: _hostUp[h.id] == true
+                                  ? BColor.green
+                                  : (_hostUp[h.id] == false ? BColor.red : BColor.muted),
+                            ),
+                            title: Text(h.label, style: TextStyle(fontSize: 14.5, color: BColor.text)),
                             subtitle: Text(
-                              h.address,
-                              style: const TextStyle(fontSize: 12, color: BColor.dim, fontFamily: 'monospace'),
+                              '${HostAddressBook.pick(widget.prefs, h, _netType)}\n'
+                              '${_hostUp[h.id] == true ? 'Online' : (_hostUp[h.id] == false ? 'Offline' : 'Checking…')} · '
+                              '${_netType == 'wifi' ? 'Wi-Fi' : (_netType == 'mobile' ? 'mobile data' : _netType)}',
+                              style: TextStyle(fontSize: 12, color: BColor.dim, fontFamily: 'monospace'),
                             ),
                             trailing: IconButton(
                               tooltip: tr(context, 'Remove'),
-                              icon: const Icon(Icons.delete_outline_rounded, size: 19, color: BColor.muted),
+                              icon: Icon(Icons.delete_outline_rounded, size: 19, color: BColor.muted),
                               onPressed: _busy ? null : () => _removeHost(h),
                             ),
                             onTap: _busy
@@ -876,7 +971,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       ],
                     ),
             ),
-            const Divider(height: 1, color: BColor.border),
+            Divider(height: 1, color: BColor.border),
             Padding(
               padding: const EdgeInsets.all(10),
               child: Column(
@@ -931,7 +1026,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                                 key: const Key('connect-update-dot'),
                                 width: 8,
                                 height: 8,
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                   color: BColor.accent,
                                   shape: BoxShape.circle,
                                 ),

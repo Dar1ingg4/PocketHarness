@@ -4,12 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'app_lock.dart';
 import 'app_settings.dart';
 import 'device_identity.dart';
 import 'l10n.dart';
+import 'platform_native.dart';
+import 'saved_hosts.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
 import 'theme.dart';
+import 'theme_controller.dart';
 import 'update_center.dart';
 import 'widgets/brand_logo.dart';
 
@@ -17,6 +21,8 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
   await L10n.load(prefs);
+  await ThemeController.instance.load(prefs);
+  unawaited(NativePlatform.init());
   // Automatic update check on every app start. It runs in the background,
   // never blocks the UI, and feeds the "Update available" indicator in the
   // menus and the banner on Home.
@@ -31,15 +37,29 @@ class PocketHarnessApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PocketHarness',
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(),
-      builder: (context, child) => L10nScope(
-        notifier: L10n.language,
-        child: child ?? const SizedBox.shrink(),
+    final theme = ThemeController.instance;
+    return ListenableBuilder(
+      listenable: theme,
+      builder: (context, _) => MaterialApp(
+        title: 'PocketHarness',
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(),
+        builder: (context, child) {
+          Widget out = L10nScope(
+            notifier: L10n.language,
+            child: child ?? const SizedBox.shrink(),
+          );
+          if ((theme.fontScale - 1.0).abs() > 0.001) {
+            final mq = MediaQuery.of(context);
+            out = MediaQuery(
+              data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(14) / 14 * theme.fontScale)),
+              child: out,
+            );
+          }
+          return AppLockGate(prefs: prefs, child: out);
+        },
+        home: _StartGate(prefs: prefs),
       ),
-      home: _StartGate(prefs: prefs),
     );
   }
 }
@@ -84,10 +104,13 @@ class _StartGateState extends State<_StartGate> {
     }
     final clientId = await DeviceIdentityStore.clientId(widget.prefs);
     // Silent sign-in: a device the PC remembers gets in without a password.
-    // For a device remembered by an older version this also upgrades its token
-    // to a key derived from the PC's master key.
+    // The credential is looked up by the PC's stable hostId too, so a phone
+    // remembered via Tailscale signs in through Wi-Fi as well (and vice versa).
     try {
-      final res = await ApiClient.login(baseUrl: saved.baseUrl, clientId: clientId, token: saved.token);
+      final resolved = await DeviceIdentityStore.resolveWithInfo(widget.prefs, saved.baseUrl);
+      final info = resolved.info;
+      final cred = resolved.credential;
+      final res = await ApiClient.login(baseUrl: saved.baseUrl, clientId: clientId, token: cred?.token ?? saved.token);
       if (res.status != 'approved' || res.token == null) {
         if (!mounted) return;
         setState(() => _page = ConnectScreen(
@@ -115,7 +138,13 @@ class _StartGateState extends State<_StartGate> {
           isMaster: false,
         ),
       );
-      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token);
+      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token, hostId: info?.hostId);
+      final hostId = info?.hostId ?? '';
+      if (hostId.isNotEmpty) {
+        final net = await NativePlatform.networkType();
+        await HostAddressBook.remember(widget.prefs, hostId, client.baseUrl, net);
+        await HostStore.setHostId(widget.prefs, client.baseUrl, hostId);
+      }
       await StopHoldStore.clear(widget.prefs, client.baseUrl);
       if (!mounted) {
         client.close();

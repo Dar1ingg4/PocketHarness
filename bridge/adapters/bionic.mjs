@@ -417,7 +417,29 @@ function toolResultObj(pid, part) {
   let fileChanged = null;
   const pa = details.presentAs;
   if (pa && pa.type === 'fileChanged') {
-    fileChanged = { path: pa.filePath || null, added: pa.added == null ? null : pa.added, removed: pa.removed == null ? null : pa.removed };
+    // Bionic keeps the actual edit as from/to snippets per change; pass a
+    // bounded copy so the phone can draw a real +/- diff instead of just counts.
+    const changes = [];
+    for (const c of (Array.isArray(pa.changes) ? pa.changes : []).slice(0, 24)) {
+      const from = c && c.from && typeof c.from.text === 'string' ? c.from.text : '';
+      const to = c && c.to && typeof c.to.text === 'string' ? c.to.text : '';
+      if (!from && !to) continue;
+      changes.push({
+        from: from.slice(0, 12000),
+        to: to.slice(0, 12000),
+        fromTruncated: from.length > 12000,
+        toTruncated: to.length > 12000,
+        fromLine: c.from && Number.isFinite(c.from.lineOffset) ? c.from.lineOffset : null,
+        toLine: c.to && Number.isFinite(c.to.lineOffset) ? c.to.lineOffset : null,
+      });
+    }
+    fileChanged = {
+      path: pa.filePath || null,
+      added: pa.added == null ? null : pa.added,
+      removed: pa.removed == null ? null : pa.removed,
+      changes,
+      changesTruncated: Array.isArray(pa.changes) && pa.changes.length > changes.length,
+    };
   }
   return {
     id: part.uniqueToolCallId || null,
@@ -1034,6 +1056,21 @@ function queueOccurrence(items, index) {
   return n;
 }
 
+// Reorders the unscheduled part of a queue: moves the item with id `qid` to
+// `toIndex` (0-based) and returns the new array. Pure so it can be unit-tested.
+export function reorderQueueItems(items, qid, toIndex) {
+  const list = Array.isArray(items) ? items.slice() : [];
+  const normal = list.filter((x) => !x.scheduledForTimestamp);
+  const from = normal.findIndex((x) => x.id === qid);
+  if (from < 0) return { ok: false, error: 'queue_item_gone' };
+  const target = Math.max(0, Math.min(normal.length - 1, Number(toIndex) | 0));
+  if (target === from) return { ok: true, changed: false, items: list, normal };
+  const order = normal.slice();
+  const [moved] = order.splice(from, 1);
+  order.splice(target, 0, moved);
+  return { ok: true, changed: true, items: list, normal, order, from, target };
+}
+
 // Turns prompt attachments into { name, mime, b64 } for the composer.
 //   { id }                — a file from the user's storage (uploaded from the
 //                           phone); removed from the store once the prompt is sent
@@ -1187,6 +1224,48 @@ async function runControlAction(action, body) {
   }
 
   // ---- Send queue actions ----------------------------------------------------
+  if (action === 'queue_move') {
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    const qid = typeof body.queuedUserTurnId === 'string' ? body.queuedUserTurnId : '';
+    if (!qid) return { ok: false, error: 'queuedUserTurnId_required' };
+    const items = readQueue(pid, sid);
+    const plan = reorderQueueItems(items, qid, body.toIndex);
+    if (!plan.ok) return plan;
+    if (!plan.changed) return { ok: true, moved: false, index: plan.from };
+    const normal = plan.normal;
+    const order = plan.order;
+    // Find the first position that actually changes: only that suffix has to
+    // be removed and re-added through Bionic's own queue UI.
+    let k = 0;
+    while (k < normal.length && normal[k].id === order[k].id) k++;
+    if (normal.slice(k).some((x) => x.attachments > 0)) return { ok: false, error: 'queue_move_attachments' };
+    const eo = await ensureOpen();
+    if (!eo.ok) return eo;
+    const st = await control.status();
+    const label = (st && st.composer && st.composer.primaryLabel) || '';
+    if (!/queue/i.test(label)) return { ok: false, error: 'session_not_queueing', label };
+    // Remove the changed suffix from the end so earlier occurrences stay stable.
+    for (let i = normal.length - 1; i >= k; i--) {
+      const cur = readQueue(pid, sid);
+      const idx = cur.findIndex((x) => x.id === normal[i].id);
+      if (idx < 0) continue;
+      const r = await control.queueRemove(sid, cur[idx].text, queueOccurrence(cur, idx));
+      if (!r.ok) return r;
+      await waitUntil(() => !readQueue(pid, sid).some((x) => x.id === normal[i].id), 2500);
+    }
+    // Re-add the suffix in the wanted order; Bionic appends each queued turn.
+    for (let i = k; i < order.length; i++) {
+      const r = await control.prompt(sid, order[i].text);
+      if (!r.ok || !r.queued) return { ok: false, error: 'queue_move_readd_failed', detail: r };
+      const want = i - k + 1;
+      await waitUntil(() => (readQueue(pid, sid).filter((x) => !x.scheduledForTimestamp).length >= (normal.length - (normal.length - k)) + want ? true : null), 2500);
+      await pause(120);
+    }
+    const after = readQueue(pid, sid).filter((x) => !x.scheduledForTimestamp);
+    const verified = after.length === order.length && after.every((x, i) => x.text === order[i].text);
+    return { ok: true, moved: true, index: plan.target, verified };
+  }
+
   if (action === 'queue_remove' || action === 'queue_edit' || action === 'queue_steer' || action === 'queue_send_now') {
     if (!sid) return { ok: false, error: 'sessionId_required' };
     const qid = typeof body.queuedUserTurnId === 'string' ? body.queuedUserTurnId : '';
@@ -1398,6 +1477,35 @@ function startProjectWatch(projectsRoot, onChange) {
   };
 }
 
+// Finds a readable snippet around `needle` inside a raw entry JSON.
+function snippetFromEntryJson(raw, needle) {
+  const lower = String(needle || '').toLowerCase();
+  if (!lower) return '';
+  let found = '';
+  const walk = (v) => {
+    if (found || v == null) return;
+    if (typeof v === 'string') {
+      const i = v.toLowerCase().indexOf(lower);
+      if (i >= 0) {
+        const s = Math.max(0, i - 70);
+        const e = Math.min(v.length, i + needle.length + 110);
+        found = (s > 0 ? '…' : '') + v.slice(s, e).replace(/\s+/g, ' ').trim() + (e < v.length ? '…' : '');
+      }
+      return;
+    }
+    if (Array.isArray(v)) { for (const x of v) { walk(x); if (found) return; } return; }
+    if (typeof v === 'object') { for (const k of Object.keys(v)) { walk(v[k]); if (found) return; } }
+  };
+  try { walk(JSON.parse(raw)); } catch {}
+  if (found) return found;
+  try {
+    const s = String(raw || '');
+    const i = s.toLowerCase().indexOf(lower);
+    if (i >= 0) return s.slice(Math.max(0, i - 60), i + needle.length + 100).replace(/\\n/g, ' ').replace(/[{}\[\]"]+/g, ' ').replace(/\s+/g, ' ').trim();
+  } catch {}
+  return '';
+}
+
 // ---------------------------------------------------------------------------
 // Adapter factory
 // ---------------------------------------------------------------------------
@@ -1604,6 +1712,50 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
     queue(pid, sid) {
       const { row } = openSessionRow(pid, sid);
       return { ok: true, projectId: pid, sessionId: sid, items: queueItemsFromRow(row) };
+    },
+
+    search(q, { limit = 40 } = {}) {
+      const needle = String(q || '').trim();
+      if (!needle) return { ok: true, supported: true, source: 'fulltext', results: [] };
+      const lower = needle.toLowerCase();
+      const like = '%' + needle.replace(/[\\%_]/g, '\\$&') + '%';
+      const cap = Math.max(1, Math.min(60, Number(limit) || 40));
+      const results = [];
+      const perSession = `WITH RECURSIVE chain(id) AS (
+        SELECT committed_head_entry_id FROM sessions WHERE session_id = ?
+        UNION ALL
+        SELECT c.previous_id FROM chat_entries c JOIN chain ch ON c.id = ch.id WHERE c.previous_id IS NOT NULL
+      ) SELECT c.id AS id, c.entry_json AS entry_json FROM chat_entries c JOIN chain ch ON c.id = ch.id
+        WHERE c.entry_json LIKE ? ESCAPE '\\' ORDER BY c.rowid DESC LIMIT 1`;
+      for (const pid of listProjectIds()) {
+        if (results.length >= cap) break;
+        const proj = openProject(pid);
+        if (!proj) continue;
+        let rows = [];
+        try { rows = stmt(proj, `SELECT ${SESSION_COLUMNS} FROM sessions WHERE is_transient = 0 ORDER BY updated_timestamp DESC`).all(); } catch { continue; }
+        for (const row of rows) {
+          if (results.length >= cap) break;
+          let meta;
+          try { meta = enrichSession(proj, row); } catch { continue; }
+          let hit = null;
+          try { hit = stmt(proj, perSession).get(row.session_id, like); } catch {}
+          const title = String(meta.title || '');
+          const preview = String(meta.preview || '');
+          const metaHit = title.toLowerCase().includes(lower) || preview.toLowerCase().includes(lower);
+          if (!hit && !metaHit) continue;
+          let snippet = preview;
+          if (hit) snippet = snippetFromEntryJson(hit.entry_json, needle) || preview || title;
+          results.push({
+            projectId: pid,
+            sessionId: row.session_id,
+            title,
+            projectName: proj.project.name || pid,
+            snippet,
+            ts: Number(row.updated_timestamp) || 0,
+          });
+        }
+      }
+      return { ok: true, supported: true, source: 'fulltext', results };
     },
 
     async evaluate(expression) {

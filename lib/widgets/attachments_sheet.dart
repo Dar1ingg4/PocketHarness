@@ -214,7 +214,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
       child: Container(
         key: const ValueKey('attach-sheet'),
         constraints: BoxConstraints(maxHeight: maxH),
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: BColor.panel,
           borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
           border: Border(top: BorderSide(color: BColor.borderHi)),
@@ -232,9 +232,9 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
               padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
               child: Row(
                 children: [
-                  const Icon(Icons.attach_file_rounded, size: 19, color: BColor.dim),
+                  Icon(Icons.attach_file_rounded, size: 19, color: BColor.dim),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Attach files',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text),
@@ -246,12 +246,12 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                       decoration: BoxDecoration(color: BColor.chip, borderRadius: BorderRadius.circular(10)),
                       child: Text(
                         '${_attached.length} of ${widget.maxAttachments}',
-                        style: const TextStyle(fontSize: 11.5, color: BColor.dim),
+                        style: TextStyle(fontSize: 11.5, color: BColor.dim),
                       ),
                     ),
                   IconButton(
                     tooltip: tr(context, 'Close'),
-                    icon: const Icon(Icons.close_rounded, size: 21, color: BColor.dim),
+                    icon: Icon(Icons.close_rounded, size: 21, color: BColor.dim),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -312,7 +312,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(42)),
           ),
         ),
-        const Padding(
+        Padding(
           padding: EdgeInsets.fromLTRB(16, 2, 16, 8),
           child: Text(
             'Files stay on the PC for a week and can be attached to any task.',
@@ -363,7 +363,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
               ? const SizedBox(width: 36, height: 36, child: Padding(padding: EdgeInsets.all(9), child: CircularProgressIndicator(strokeWidth: 2)))
               : IconButton(
                   tooltip: tr(context, 'Delete from storage'),
-                  icon: const Icon(Icons.delete_outline_rounded, size: 19, color: BColor.muted),
+                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: BColor.muted),
                   onPressed: _removingId != null ? null : () => _removeUserFile(f),
                 ),
         );
@@ -384,7 +384,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
               IconButton(
                 key: const ValueKey('attach-host-up'),
                 tooltip: tr(context, 'Up one folder'),
-                icon: const Icon(Icons.arrow_upward_rounded, size: 20, color: BColor.dim),
+                icon: Icon(Icons.arrow_upward_rounded, size: 20, color: BColor.dim),
                 onPressed: (l?.parent != null && !_hostLoading) ? () => _loadHost(l!.parent) : null,
               ),
               Expanded(
@@ -393,12 +393,12 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
                   key: const ValueKey('attach-host-path'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, color: BColor.dim),
+                  style: TextStyle(fontSize: 12.5, color: BColor.dim),
                 ),
               ),
               IconButton(
                 tooltip: tr(context, 'Refresh'),
-                icon: const Icon(Icons.refresh_rounded, size: 20, color: BColor.dim),
+                icon: Icon(Icons.refresh_rounded, size: 20, color: BColor.dim),
                 onPressed: _hostLoading ? null : () => _loadHost(l?.path),
               ),
             ],
@@ -460,7 +460,7 @@ class _AttachmentsSheetState extends State<AttachmentsSheet> {
       separatorBuilder: (_, _) => const Divider(height: 1, indent: 46),
       itemBuilder: (context, i) {
         if (i >= l.entries.length) {
-          return const Padding(
+          return Padding(
             padding: EdgeInsets.all(12),
             child: Text(
               'Showing the first 500 entries — open a subfolder to see the rest.',
@@ -608,14 +608,14 @@ class _FileTile extends StatelessWidget {
     required this.subtitle,
     required this.attached,
     required this.onTap,
-    this.iconColor = BColor.dim,
+    this.iconColor,
     this.trailing,
     this.chevron = false,
     this.showAddState = true,
   });
 
   final IconData icon;
-  final Color iconColor;
+  final Color? iconColor;
   final String name;
   final String subtitle;
   final bool attached;
@@ -634,7 +634,7 @@ class _FileTile extends StatelessWidget {
           children: [
             SizedBox(
               width: 28,
-              child: Icon(icon, size: 20, color: iconColor),
+              child: Icon(icon, size: 20, color: iconColor ?? BColor.dim),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -646,14 +646,14 @@ class _FileTile extends StatelessWidget {
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, color: BColor.text),
+                    style: TextStyle(fontSize: 14, color: BColor.text),
                   ),
                   const SizedBox(height: 1),
                   Text(
                     subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                    style: TextStyle(fontSize: 11.5, color: BColor.muted),
                   ),
                 ],
               ),
@@ -670,7 +670,7 @@ class _FileTile extends StatelessWidget {
             if (trailing != null)
               trailing!
             else if (chevron)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.symmetric(horizontal: 6),
                 child: Icon(Icons.chevron_right_rounded, size: 20, color: BColor.muted),
               ),
@@ -708,14 +708,14 @@ class _SheetMessage extends StatelessWidget {
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 14, color: BColor.text, fontWeight: FontWeight.w500),
+            style: TextStyle(fontSize: 14, color: BColor.text, fontWeight: FontWeight.w500),
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 6),
             Text(
               subtitle!,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
+              style: TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
             ),
           ],
           if (actionLabel != null && onAction != null) ...[
@@ -738,9 +738,9 @@ class _NoStorageAccess extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.lock_outline_rounded, size: 30, color: BColor.amber),
+          Icon(Icons.lock_outline_rounded, size: 30, color: BColor.amber),
           const SizedBox(height: 10),
-          const Text(
+          Text(
             'Attachments are off for this device',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: BColor.text),
@@ -752,7 +752,7 @@ class _NoStorageAccess extends StatelessWidget {
             '• Host files — browse folders on the PC and attach files from there\n\n'
             'On the PC open http://127.0.0.1:8787/admin, find this device and tick the permissions you need. They apply immediately.',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim),
+            style: TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim),
           ),
         ],
       ),

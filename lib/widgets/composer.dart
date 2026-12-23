@@ -4,6 +4,7 @@ import 'l10n_text.dart';
 import '../auto_compact.dart';
 import '../control_text.dart';
 import '../models.dart';
+import '../quick_phrases.dart';
 import '../theme.dart';
 
 /// Pending approval request (elicitation) scraped from Bionic's composer.
@@ -42,12 +43,12 @@ class PendingApprovalCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.hourglass_top_rounded, size: 15, color: BColor.amber),
+              Icon(Icons.hourglass_top_rounded, size: 15, color: BColor.amber),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: BColor.text),
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: BColor.text),
                 ),
               ),
               if (busy)
@@ -59,7 +60,7 @@ class PendingApprovalCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: Text(
                 description,
-                style: const TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
+                style: TextStyle(fontSize: 12.5, height: 1.35, color: BColor.dim),
               ),
             ),
           if (question.isNotEmpty)
@@ -67,11 +68,11 @@ class PendingApprovalCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 question,
-                style: const TextStyle(fontSize: 13.5, height: 1.45, color: BColor.text),
+                style: TextStyle(fontSize: 13.5, height: 1.45, color: BColor.text),
               ),
             ),
           if (!canAnswer)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 'Answer on the PC — this device is not allowed to answer.',
@@ -79,7 +80,7 @@ class PendingApprovalCard extends StatelessWidget {
               ),
             )
           else if (choices.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
                 'Open the harness on the PC to answer this request.',
@@ -170,6 +171,12 @@ class ComposerBar extends StatelessWidget {
     this.onShellTap,
     this.autoCompact,
     this.onAutoCompactTap,
+    this.quickPhrases = const [],
+    this.onQuickPhrase,
+    this.onSendLaterTap,
+    this.scheduling = false,
+    this.onPasteImage,
+    this.pasteBusy = false,
   });
 
   final TextEditingController controller;
@@ -204,6 +211,18 @@ class ComposerBar extends StatelessWidget {
   /// (harness without slash commands, or a view-only device).
   final AutoCompactConfig? autoCompact;
   final VoidCallback? onAutoCompactTap;
+
+  /// Editable quick phrases shown right above the input (tap to insert).
+  final List<QuickPhrase> quickPhrases;
+  final ValueChanged<QuickPhrase>? onQuickPhrase;
+
+  /// Opens the "send later" picker (null hides the clock button).
+  final VoidCallback? onSendLaterTap;
+  final bool scheduling;
+
+  /// Uploads an image from the phone's clipboard (null hides the button).
+  final VoidCallback? onPasteImage;
+  final bool pasteBusy;
 
   @override
   Widget build(BuildContext context) {
@@ -240,6 +259,24 @@ class ComposerBar extends StatelessWidget {
                 ],
               ),
             ),
+          if (quickPhrases.isNotEmpty && onQuickPhrase != null)
+            SizedBox(
+              height: 40,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                children: [
+                  for (final p in quickPhrases)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _QuickPhraseChip(
+                        phrase: p,
+                        onTap: enabled && !busy ? () => onQuickPhrase!(p) : null,
+                      ),
+                    ),
+                ],
+              ),
+            ),
           TextField(
             controller: controller,
             focusNode: focusNode,
@@ -249,10 +286,10 @@ class ComposerBar extends StatelessWidget {
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
             onChanged: onChanged,
-            style: const TextStyle(fontSize: 15, height: 1.4, color: BColor.text),
+            style: TextStyle(fontSize: 15, height: 1.4, color: BColor.text),
             decoration: InputDecoration(
               hintText: tr(context, hint),
-              hintStyle: const TextStyle(fontSize: 15, color: BColor.muted),
+              hintStyle: TextStyle(fontSize: 15, color: BColor.muted),
               filled: false,
               isDense: true,
               border: InputBorder.none,
@@ -274,6 +311,14 @@ class ComposerBar extends StatelessWidget {
                     busy: uploading,
                     onTap: enabled && !uploading ? onAttachTap : null,
                   ),
+                if (onPasteImage != null)
+                  _ComposerIconButton(
+                    key: const ValueKey('composer-paste-image'),
+                    tooltip: tr(context, 'Paste image from clipboard'),
+                    icon: Icons.content_paste_rounded,
+                    busy: pasteBusy,
+                    onTap: enabled && !pasteBusy && !uploading ? onPasteImage : null,
+                  ),
                 Flexible(
                   flex: 5,
                   child: Align(
@@ -290,6 +335,15 @@ class ComposerBar extends StatelessWidget {
                   ),
                 if (shellMode != null)
                   _ShellModeButton(mode: shellMode!, onTap: enabled ? onShellTap : null),
+                if (onSendLaterTap != null && (hasText || hasAtt))
+                  _ComposerIconButton(
+                    key: const ValueKey('composer-send-later'),
+                    tooltip: tr(context, 'Send later'),
+                    icon: Icons.schedule_send_rounded,
+                    color: BColor.amber,
+                    busy: scheduling,
+                    onTap: enabled && !busy && !scheduling ? onSendLaterTap : null,
+                  ),
                 if (onVoiceTap != null)
                   _ComposerIconButton(
                     key: const ValueKey('composer-voice'),
@@ -329,6 +383,37 @@ class ComposerBar extends StatelessWidget {
   }
 }
 
+class _QuickPhraseChip extends StatelessWidget {
+  const _QuickPhraseChip({required this.phrase, this.onTap});
+
+  final QuickPhrase phrase;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: BColor.panelHi,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        key: ValueKey('quick-phrase-${phrase.text}'),
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: BColor.borderHi),
+          ),
+          child: Text(
+            phrase.label,
+            style: TextStyle(fontSize: 12.5, color: onTap == null ? BColor.muted : BColor.dim),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AttachmentChip extends StatelessWidget {
   const _AttachmentChip({required this.file, this.onRemove});
 
@@ -355,16 +440,16 @@ class _AttachmentChip extends StatelessWidget {
               file.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12.5, color: BColor.text),
+              style: TextStyle(fontSize: 12.5, color: BColor.text),
             ),
           ),
           const SizedBox(width: 5),
-          Text(formatFileSize(file.size), style: const TextStyle(fontSize: 11, color: BColor.muted)),
+          Text(formatFileSize(file.size), style: TextStyle(fontSize: 11, color: BColor.muted)),
           if (onRemove != null)
             InkWell(
               borderRadius: BorderRadius.circular(14),
               onTap: onRemove,
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.all(6),
                 child: Icon(Icons.close_rounded, size: 14, color: BColor.dim),
               ),
@@ -400,7 +485,7 @@ class _UploadingChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: BColor.borderHi),
       ),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -477,13 +562,13 @@ class _ComposerIconButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
-    this.color = BColor.dim,
+    this.color,
     this.busy = false,
   });
 
   final String tooltip;
   final IconData icon;
-  final Color color;
+  final Color? color;
   final bool busy;
   final VoidCallback? onTap;
 
@@ -500,9 +585,9 @@ class _ComposerIconButton extends StatelessWidget {
           child: busy
               ? Padding(
                   padding: const EdgeInsets.all(10),
-                  child: CircularProgressIndicator(strokeWidth: 2, color: color),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: color ?? BColor.dim),
                 )
-              : Icon(icon, size: 20, color: onTap == null ? BColor.muted : color),
+              : Icon(icon, size: 20, color: onTap == null ? BColor.muted : (color ?? BColor.dim)),
         ),
       ),
     );
@@ -530,25 +615,25 @@ class _ModelChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_outlined, size: 15, color: BColor.dim),
+              Icon(Icons.cloud_outlined, size: 15, color: BColor.dim),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   name.isEmpty ? 'Model' : name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: BColor.text),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: BColor.text),
                 ),
               ),
               if (reasoning.isNotEmpty) ...[
                 const SizedBox(width: 6),
                 Text(
                   reasoning,
-                  style: const TextStyle(fontSize: 12.5, color: BColor.muted),
+                  style: TextStyle(fontSize: 12.5, color: BColor.muted),
                 ),
               ],
               const SizedBox(width: 2),
-              const Icon(Icons.expand_more_rounded, size: 16, color: BColor.muted),
+              Icon(Icons.expand_more_rounded, size: 16, color: BColor.muted),
             ],
           ),
         ),

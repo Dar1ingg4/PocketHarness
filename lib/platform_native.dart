@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 
 /// What the Android side reports about voice dictation (MainActivity.speechDiagnose).
@@ -165,11 +168,196 @@ VoiceProblem voiceProblemFor(SpeechDiagnosis d) {
   );
 }
 
+/// A file handed over by Android: shared from another app or copied from the
+/// clipboard. The bytes live in the app cache until the app asks for them.
+class NativeSharedFile {
+  const NativeSharedFile({required this.path, required this.name, this.mime = 'application/octet-stream', this.size = 0});
+
+  final String path;
+  final String name;
+  final String mime;
+  final int size;
+
+  Future<List<int>> readBytes() => File(path).readAsBytes();
+
+  static NativeSharedFile? fromMap(Map<Object?, Object?> m) {
+    final path = '${m['path'] ?? ''}'.trim();
+    if (path.isEmpty) return null;
+    return NativeSharedFile(
+      path: path,
+      name: '${m['name'] ?? 'file'}',
+      mime: '${m['mime'] ?? 'application/octet-stream'}',
+      size: m['size'] is num ? (m['size'] as num).toInt() : 0,
+    );
+  }
+}
+
+/// Content shared into PocketHarness from another app ("Share to").
+class NativeSharePayload {
+  const NativeSharePayload({this.text = '', this.subject = '', this.files = const []});
+
+  final String text;
+  final String subject;
+  final List<NativeSharedFile> files;
+
+  bool get isEmpty => text.trim().isEmpty && subject.trim().isEmpty && files.isEmpty;
+
+  static NativeSharePayload? fromMap(Map<Object?, Object?> m) {
+    final files = <NativeSharedFile>[];
+    final rawFiles = m['files'];
+    if (rawFiles is List) {
+      for (final f in rawFiles) {
+        if (f is Map) {
+          final parsed = NativeSharedFile.fromMap(f);
+          if (parsed != null) files.add(parsed);
+        }
+      }
+    }
+    final p = NativeSharePayload(
+      text: '${m['text'] ?? ''}',
+      subject: '${m['subject'] ?? ''}',
+      files: files,
+    );
+    return p.isEmpty ? null : p;
+  }
+}
+
+/// A launch request from the home-screen widget, Quick Settings tile, an app
+/// shortcut or a notification: `open_session` / `new_chat` / `search` / `updates`.
+class NativeLaunchRequest {
+  const NativeLaunchRequest({required this.action, this.projectId = '', this.sessionId = ''});
+
+  final String action;
+  final String projectId;
+  final String sessionId;
+
+  static NativeLaunchRequest? fromMap(Map<Object?, Object?> m) {
+    final action = '${m['action'] ?? ''}'.trim();
+    final projectId = '${m['projectId'] ?? ''}'.trim();
+    final sessionId = '${m['sessionId'] ?? ''}'.trim();
+    if (action.isEmpty && projectId.isEmpty && sessionId.isEmpty) return null;
+    return NativeLaunchRequest(action: action.isEmpty ? 'open' : action, projectId: projectId, sessionId: sessionId);
+  }
+}
+
 /// Bridge to the Android platform channel ("dev.pocketharness.app/platform").
 /// Every call degrades gracefully (null / false) on other platforms or when
 /// the channel is missing.
 class NativePlatform {
   static const MethodChannel _ch = MethodChannel('dev.pocketharness.app/platform');
+
+  static final StreamController<NativeLaunchRequest> _launchCtl = StreamController<NativeLaunchRequest>.broadcast();
+  static final StreamController<NativeSharePayload> _shareCtl = StreamController<NativeSharePayload>.broadcast();
+  static final StreamController<String> _networkCtl = StreamController<String>.broadcast();
+  static bool _listening = false;
+
+  /// Widget / tile / shortcut launches while the app is running.
+  static Stream<NativeLaunchRequest> get launches => _launchCtl.stream;
+
+  /// Content shared into the app while it is running.
+  static Stream<NativeSharePayload> get shares => _shareCtl.stream;
+
+  /// Network kind changes: `wifi` / `mobile` / `other` / `none`.
+  static Stream<String> get networkChanges => _networkCtl.stream;
+
+  /// Installs the channel handler and starts listening for native events.
+  static Future<void> init() async {
+    if (_listening) return;
+    _listening = true;
+    _ch.setMethodCallHandler((call) async {
+      try {
+        final m = call.arguments;
+        if (m is! Map) return null;
+        switch (call.method) {
+          case 'onLaunch':
+            final req = NativeLaunchRequest.fromMap(m);
+            if (req != null) _launchCtl.add(req);
+            break;
+          case 'onShare':
+            final payload = NativeSharePayload.fromMap(m);
+            if (payload != null) _shareCtl.add(payload);
+            break;
+          case 'onNetworkChanged':
+            final type = '${m['type'] ?? ''}'.trim();
+            if (type.isNotEmpty) _networkCtl.add(type);
+            break;
+        }
+      } catch (_) {}
+      return null;
+    });
+    try {
+      await _ch.invokeMethod<bool>('listen');
+    } catch (_) {
+      // Channel missing (tests / other platforms): stay silent.
+    }
+  }
+
+  /// Current network kind: wifi / mobile / other / none / unknown.
+  static Future<String> networkType() async {
+    try {
+      return await _ch.invokeMethod<String>('networkType') ?? 'unknown';
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  /// Launch request queued while Dart was not listening (cold start).
+  static Future<NativeLaunchRequest?> consumeLaunch() async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('consumeLaunch');
+      return m == null ? null : NativeLaunchRequest.fromMap(m);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Share payload queued while Dart was not listening (cold start).
+  static Future<NativeSharePayload?> consumeShare() async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('consumeShare');
+      return m == null ? null : NativeSharePayload.fromMap(m);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Pushes the quick-access snapshot (working / approvals / done + chat) to
+  /// the home-screen widget and the Quick Settings tile.
+  static Future<bool> updateQuickAccess(Map<String, dynamic> status) async {
+    try {
+      return await _ch.invokeMethod<bool>('updateQuickAccess', status) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// An image in the clipboard copied into the app cache, or null.
+  static Future<NativeSharedFile?> clipboardImage() async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('clipboardImage');
+      return m == null ? null : NativeSharedFile.fromMap(m);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Asks for the phone's screen lock (fingerprint / face / PIN).
+  /// Returns true when the user unlocked or when the phone has no screen lock.
+  static Future<bool> authenticate({String title = 'Unlock PocketHarness', String subtitle = ''}) async {
+    try {
+      return await _ch.invokeMethod<bool>('authenticate', {'title': title, 'subtitle': subtitle}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> isDeviceSecure() async {
+    try {
+      return await _ch.invokeMethod<bool>('isDeviceSecure') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   static Future<SpeechDiagnosis?> speechDiagnose() async {
     try {

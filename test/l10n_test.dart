@@ -57,6 +57,42 @@ void main() {
       expect(L10n.resolve('de'), 'de');
       expect(L10n.resolve('nope'), 'en');
     });
+
+    test('every language table covers the same keys and placeholders as Russian', () {
+      final base = L10n.tables['ru']!;
+      final ph = RegExp(r'\{\d+\}');
+      for (final entry in L10n.tables.entries) {
+        expect(entry.value.keys.toSet(), base.keys.toSet(), reason: '${entry.key} key set differs from ru');
+        for (final e in entry.value.entries) {
+          final want = ph.allMatches(e.key).map((m) => m.group(0)).toSet();
+          final got = ph.allMatches(e.value).map((m) => m.group(0)).toSet();
+          expect(got, want, reason: '${entry.key} placeholders for "${e.key}"');
+        }
+      }
+    });
+
+    test('new languages are translated and selectable', () {
+      for (final code in ['fr', 'it', 'pt', 'uk', 'ko', 'tr', 'vi', 'id']) {
+        expect(L10n.nativeNames.containsKey(code), isTrue, reason: code);
+        expect(L10n.tables.containsKey(code), isTrue, reason: code);
+        expect(L10n.resolve(code), code);
+        expect(L10n.lookup(code, 'Connect'), isNot('Connect'), reason: code);
+        expect(L10n.lookup(code, 'Settings'), isNot('Settings'), reason: code);
+      }
+      expect(L10n.lookup('fr', 'Connect'), 'Se connecter');
+      expect(L10n.lookup('fr', '3 new messages'), '3 nouveaux messages');
+      expect(L10n.lookup('it', 'Settings'), 'Impostazioni');
+      expect(L10n.lookup('pt', 'Settings'), 'Configurações');
+      expect(L10n.lookup('uk', 'Settings'), 'Налаштування');
+      expect(L10n.lookup('ko', 'Settings'), '설정');
+      expect(L10n.lookup('tr', 'Settings'), 'Ayarlar');
+      expect(L10n.lookup('vi', 'Settings'), 'Cài đặt');
+      expect(L10n.lookup('id', 'Settings'), 'Pengaturan');
+      expect(L10n.lookup('id', 'Updated 5m'), 'Diperbarui 5m');
+      expect(L10n.lookup('pt', 'PocketHarness 2.1.1 is available'), 'PocketHarness 2.1.1 está disponível');
+      expect(L10n.resolve('system', systemCode: 'fr'), 'fr');
+      expect(L10n.resolve('system', systemCode: 'uk'), 'uk');
+    });
   });
 
   testWidgets('the connect screen follows the saved language and switches live', (tester) async {

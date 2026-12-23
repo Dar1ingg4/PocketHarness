@@ -86,6 +86,10 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       return 'The session is still working. Wait for it to finish or stop it first.';
     case 'session_became_busy':
       return 'The session started working again. Try Send now once more.';
+    case 'queue_move_attachments':
+      return 'Messages with attachments cannot be moved on the phone — reorder them on the PC.';
+    case 'session_not_queueing':
+      return 'The queue can only be reordered while the agent is still working on a turn.';
     case 'queue_item_gone':
       return 'This queued message is no longer in the queue.';
     case 'queuedUserTurnId_required':

@@ -101,7 +101,7 @@ class _QrScanScreenState extends State<QrScanScreen> {
                             ? 'Camera permission is needed to scan the QR code. Allow the camera in Android settings, or type the PC address manually.'
                             : 'The camera is not available on this device. Type the PC address manually.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 13.5, height: 1.45, color: BColor.dim),
+                        style: TextStyle(fontSize: 13.5, height: 1.45, color: BColor.dim),
                       ),
                       const SizedBox(height: 16),
                       OutlinedButton(

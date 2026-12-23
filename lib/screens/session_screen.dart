@@ -10,12 +10,14 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../api.dart';
 import '../app_settings.dart';
 import '../auto_compact.dart';
+import '../chat_prefs.dart';
 import '../control_text.dart';
 import '../drafts.dart';
 import '../events.dart';
 import '../models.dart';
 import '../notification_center.dart';
 import '../platform_native.dart';
+import '../quick_phrases.dart';
 import '../reconnect_flow.dart';
 import '../slash_commands.dart';
 import '../theme.dart';
@@ -45,6 +47,9 @@ class SessionScreen extends StatefulWidget {
     required this.projectName,
     required this.sessionId,
     this.initialTitle,
+    this.initialText = '',
+    this.initialAttachments = const [],
+    this.embedded = false,
   });
 
   final ApiClient client;
@@ -53,6 +58,15 @@ class SessionScreen extends StatefulWidget {
   final String projectName;
   final String sessionId;
   final String? initialTitle;
+
+  /// Text to put into the composer when the screen opens (share target).
+  final String initialText;
+
+  /// Files already uploaded on the PC to attach to the first message.
+  final List<UploadedFile> initialAttachments;
+
+  /// Shown inside HomeScreen's two-pane layout: no back arrow.
+  final bool embedded;
 
   @override
   State<SessionScreen> createState() => _SessionScreenState();
@@ -88,6 +102,26 @@ class _SessionScreenState extends State<SessionScreen> {
   final Set<String> _openGroups = {};
   final Set<String> _openReasoning = {};
   final Set<String> _openTools = {};
+
+  // In-chat search: filters the transcript to matching items.
+  bool _searchOpen = false;
+  final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  String _searchQuery = '';
+
+  // Delayed sends stored on the PC.
+  List<ScheduledMessage> _scheduled = const [];
+  String? _scheduledBusyId;
+  bool _scheduling = false;
+  Timer? _scheduledTimer;
+
+  // Share target / pasted attachments waiting for the user to send them.
+  bool _pasting = false;
+  StreamSubscription<String>? _networkSub;
+
+  // Quick phrases shown above the keyboard.
+  List<QuickPhrase> _quickPhrases = const [];
+  bool _muted = false;
 
   // Remote control state (CDP bridge)
   ControlStatus? _control;
@@ -152,6 +186,8 @@ class _SessionScreenState extends State<SessionScreen> {
   void initState() {
     super.initState();
     _autoCompact = AutoCompactStore.load(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
+    _quickPhrases = QuickPhraseStore.load(widget.prefs);
+    _muted = ChatPrefsStore.isMuted(widget.prefs, widget.projectId, widget.sessionId);
     _load();
     _bindEvents();
     _pollControl();
@@ -165,9 +201,28 @@ class _SessionScreenState extends State<SessionScreen> {
       _composer.text = draft;
       _hasText = true;
     }
+    if (widget.initialText.trim().isNotEmpty) {
+      final base = _composer.text.trim();
+      _composer.text = base.isEmpty ? widget.initialText : '$base\n${widget.initialText}';
+      _hasText = true;
+    }
+    for (final f in widget.initialAttachments) {
+      if (_pendingAttachments.length >= _maxAttachments) break;
+      if (!_pendingAttachments.any((x) => x.key == f.key)) _pendingAttachments.add(f);
+    }
     _scroll.addListener(_onScroll);
     _events.focus(widget.projectId, widget.sessionId);
     _syncPolling();
+    _networkSub = NativePlatform.networkChanges.listen((_) {
+      if (!mounted || _accessLost) return;
+      if (!_events.isLive) widget.client.events.restart();
+      _poll();
+      _pollControl();
+      _pollQueue();
+      _loadScheduled();
+    });
+    _scheduledTimer = Timer.periodic(const Duration(seconds: 20), (_) => _loadScheduled());
+    _loadScheduled();
   }
 
   void _onScroll() {
@@ -301,6 +356,10 @@ class _SessionScreenState extends State<SessionScreen> {
     _timer?.cancel();
     _autoReconnectTimer?.cancel();
     _draftTimer?.cancel();
+    _scheduledTimer?.cancel();
+    _networkSub?.cancel();
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
     if (_composer.text.isNotEmpty) {
       unawaited(DraftStore.save(
         widget.prefs,
@@ -376,6 +435,7 @@ class _SessionScreenState extends State<SessionScreen> {
       });
       _scrollToBottomSoon();
       _pollQueue();
+      _loadScheduled();
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException && e.statusCode == 401) _markAccessLost();
@@ -1069,6 +1129,276 @@ class _SessionScreenState extends State<SessionScreen> {
     await _queueAction(item, 'queue_edit', extra: {'text': res}, busyAction: 'edit');
   }
 
+  /// Moves a queued message up (-1) or down (+1). Bionic's queue has no drag
+  /// and drop, so the bridge removes and re-adds the changed suffix of the queue.
+  Future<void> _queueMove(QueueItem item, int delta) async {
+    if (_queueBusyId != null) return;
+    if (!_canSend) {
+      _toast('This device is not allowed to manage the queue');
+      return;
+    }
+    if (item.hasAttachments) {
+      _toast('Messages with attachments cannot be moved on the phone — reorder them on the PC.');
+      return;
+    }
+    final normal = _queueItems.where((x) => !x.isScheduled).toList();
+    final from = normal.indexWhere((x) => x.id == item.id);
+    if (from < 0) return;
+    final to = (from + delta).clamp(0, normal.length - 1);
+    if (to == from) return;
+    setState(() {
+      _queueBusyId = item.id;
+      _queueBusyAction = delta < 0 ? 'up' : 'down';
+    });
+    final r = await widget.client.controlPost('queue_move', {
+      'projectId': widget.projectId,
+      'sessionId': widget.sessionId,
+      'queuedUserTurnId': item.id,
+      'toIndex': to,
+    });
+    if (!mounted) return;
+    setState(() {
+      _queueBusyId = null;
+      _queueBusyAction = null;
+    });
+    if (r.ok) {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      await _pollQueue();
+      _poll();
+      _pollControl();
+    } else {
+      _toast(controlErrorText(r.error, fallback: 'Could not reorder the queue'));
+      _pollQueue();
+      _pollControl();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delayed sends (send later): the job lives on the PC, so it fires even when
+  // the phone is offline. The list below the queue can cancel them.
+  // ---------------------------------------------------------------------------
+
+  Future<void> _loadScheduled() async {
+    if (!mounted || _accessLost || !_canSend) return;
+    try {
+      final items = await widget.client.scheduledMessages(projectId: widget.projectId, sessionId: widget.sessionId);
+      if (!mounted) return;
+      var same = items.length == _scheduled.length;
+      if (same) {
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].id != _scheduled[i].id || items[i].sendAt != _scheduled[i].sendAt || items[i].text != _scheduled[i].text) {
+            same = false;
+            break;
+          }
+        }
+      }
+      if (!same) setState(() => _scheduled = items);
+    } catch (_) {
+      // Keep the last good list; the next tick retries.
+    }
+  }
+
+  Future<void> _cancelScheduled(ScheduledMessage item) async {
+    if (_scheduledBusyId != null) return;
+    if (!_canSend) {
+      _toast('This device is not allowed to manage scheduled messages');
+      return;
+    }
+    setState(() => _scheduledBusyId = item.id);
+    final ok = await widget.client.cancelScheduled(item.id);
+    if (!mounted) return;
+    setState(() => _scheduledBusyId = null);
+    if (ok) {
+      setState(() => _scheduled = _scheduled.where((x) => x.id != item.id).toList());
+      _toast('Scheduled send cancelled');
+    } else {
+      _toast('Could not cancel the scheduled send');
+      await _loadScheduled();
+    }
+  }
+
+  Future<void> _openSendLaterSheet() async {
+    if (!_canSend) {
+      _toast('This device is not allowed to send tasks');
+      return;
+    }
+    if (_controlBusy || _scheduling) return;
+    if (_composer.text.trim().isEmpty && _pendingAttachments.isEmpty) {
+      _toast('Type a message first, then pick when to send it');
+      return;
+    }
+    _dismissKeyboard();
+    final now = DateTime.now();
+    final tomorrow9 = DateTime(now.year, now.month, now.day).add(const Duration(days: 1, hours: 9));
+    final option = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: BColor.panel,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+              child: Row(
+                children: [
+                  Icon(Icons.schedule_send_rounded, size: 18, color: BColor.amber),
+                  const SizedBox(width: 8),
+                  Text('Send later', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text)),
+                ],
+              ),
+            ),
+            for (final o in [
+              ('15m', 'In 15 minutes', Icons.timer_outlined),
+              ('1h', 'In 1 hour', Icons.schedule_rounded),
+              ('3h', 'In 3 hours', Icons.schedule_rounded),
+              ('tomorrow', 'Tomorrow at 9:00', Icons.wb_twilight_rounded),
+              ('custom', 'Pick date and time…', Icons.edit_calendar_outlined),
+            ])
+              ListTile(
+                key: ValueKey('send-later-${o.$1}'),
+                dense: true,
+                leading: Icon(o.$3, size: 20, color: BColor.dim),
+                title: Text(o.$2, style: TextStyle(fontSize: 14.5, color: BColor.text)),
+                onTap: () => Navigator.of(ctx).pop(o.$1),
+              ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+    if (option == null || !mounted) return;
+    DateTime? when;
+    switch (option) {
+      case '15m':
+        when = DateTime.now().add(const Duration(minutes: 15));
+      case '1h':
+        when = DateTime.now().add(const Duration(hours: 1));
+      case '3h':
+        when = DateTime.now().add(const Duration(hours: 3));
+      case 'tomorrow':
+        when = tomorrow9;
+      case 'custom':
+        final day = await showDatePicker(
+          context: context,
+          initialDate: DateTime.now().add(const Duration(hours: 1)),
+          firstDate: DateTime.now(),
+          lastDate: DateTime.now().add(const Duration(days: 30)),
+        );
+        if (day == null || !mounted) return;
+        final time = await showTimePicker(
+          context: context,
+          initialTime: TimeOfDay.now(),
+        );
+        if (time == null) return;
+        when = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+    }
+    if (when == null) return;
+    if (when.isBefore(DateTime.now().add(const Duration(seconds: 30)))) {
+      _toast('Pick a time in the future');
+      return;
+    }
+    await _scheduleSend(when);
+  }
+
+  Future<void> _scheduleSend(DateTime when) async {
+    if (!_canSend || _scheduling) return;
+    final text = _composer.text.trim();
+    final files = List<UploadedFile>.of(_pendingAttachments);
+    if (text.isEmpty && files.isEmpty) return;
+    if (_voiceListening) await _stopVoice();
+    if (!mounted) return;
+    setState(() => _scheduling = true);
+    final res = await widget.client.schedulePrompt(
+      projectId: widget.projectId,
+      sessionId: widget.sessionId,
+      text: text,
+      sendAt: when.millisecondsSinceEpoch,
+      attachments: files,
+    );
+    if (!mounted) return;
+    setState(() => _scheduling = false);
+    if (res.ok) {
+      _composer.clear();
+      _clearDraft();
+      setState(() {
+        _hasText = false;
+        _pendingAttachments.clear();
+      });
+      _toast('Scheduled for ${formatScheduleTime(when)}');
+      await _loadScheduled();
+    } else {
+      _toast(controlErrorText(res.error, fallback: 'Could not schedule the message'));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Composer helpers: quick phrases, clipboard image, chat mute, in-chat search
+  // ---------------------------------------------------------------------------
+
+  void _applyQuickPhrase(QuickPhrase p) {
+    final cur = _composer.text;
+    final text = cur.trim().isEmpty ? p.text : '${cur.trimRight()} ${p.text}';
+    _composer.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    final has = text.trim().isNotEmpty;
+    if (has != _hasText) setState(() => _hasText = has);
+    _composerFocus.requestFocus();
+  }
+
+  Future<void> _pasteClipboardImage() async {
+    if (_pasting || !_canSend) return;
+    if (!widget.client.can('userFiles') || !widget.client.harnessCan('attachments')) {
+      _toast('This device is not allowed to attach files');
+      return;
+    }
+    if (_pendingAttachments.length >= _maxAttachments) {
+      _toast('Up to $_maxAttachments attachments per message');
+      return;
+    }
+    final img = await NativePlatform.clipboardImage();
+    if (img == null) {
+      if (mounted) _toast('No image in the clipboard');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _pasting = true);
+    try {
+      final bytes = await img.readBytes();
+      final f = await widget.client.uploadFile(name: img.name, bytes: bytes, mime: img.mime);
+      if (!mounted) return;
+      _addPendingAttachment(f);
+      _toast('Image pasted');
+    } catch (e) {
+      if (mounted) _toast('Could not paste the image: $e');
+    } finally {
+      if (mounted) setState(() => _pasting = false);
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    final next = !_muted;
+    await ChatPrefsStore.setMuted(widget.prefs, widget.projectId, widget.sessionId, next);
+    if (!mounted) return;
+    setState(() => _muted = next);
+    NotificationCenter.current?.muteChanged(widget.projectId, widget.sessionId);
+    _toast(next ? 'Chat muted — only approvals and finished alerts' : 'Chat unmuted');
+  }
+
+  void _toggleSearch() {
+    _dismissKeyboard();
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _searchQuery = '';
+        _searchCtrl.clear();
+      }
+    });
+    if (_searchOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _searchFocus.requestFocus());
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Attachments: pick files from the user's storage (phone uploads) or the
   // host's storage (folders on the PC), then attach them to the next message
@@ -1513,17 +1843,18 @@ class _SessionScreenState extends State<SessionScreen> {
       onDrawerChanged: _onDrawerChanged,
       appBar: AppBar(
         toolbarHeight: 60,
-        leadingWidth: 96,
+        leadingWidth: widget.embedded ? 48 : 96,
         leading: Row(
           children: [
-            IconButton(
-              tooltip: tr(context, 'Back'),
-              icon: const Icon(Icons.arrow_back_rounded, color: BColor.dim),
-              onPressed: () => Navigator.of(context).maybePop(),
-            ),
+            if (!widget.embedded)
+              IconButton(
+                tooltip: tr(context, 'Back'),
+                icon: Icon(Icons.arrow_back_rounded, color: BColor.dim),
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
             IconButton(
               tooltip: tr(context, 'Menu'),
-              icon: const Icon(Icons.menu_rounded, color: BColor.dim),
+              icon: Icon(Icons.menu_rounded, color: BColor.dim),
               onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             ),
           ],
@@ -1537,7 +1868,7 @@ class _SessionScreenState extends State<SessionScreen> {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text),
             ),
             const SizedBox(height: 2),
             Row(
@@ -1549,7 +1880,7 @@ class _SessionScreenState extends State<SessionScreen> {
                     subtitleParts.join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400, color: BColor.dim),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400, color: BColor.dim),
                   ),
                 ),
               ],
@@ -1557,6 +1888,26 @@ class _SessionScreenState extends State<SessionScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            key: const ValueKey('session-mute'),
+            tooltip: tr(context, _muted ? 'Unmute chat' : 'Mute chat'),
+            icon: Icon(
+              _muted ? Icons.notifications_off_outlined : Icons.notifications_none_rounded,
+              size: 21,
+              color: _muted ? BColor.amber : BColor.dim,
+            ),
+            onPressed: _toggleMute,
+          ),
+          IconButton(
+            key: const ValueKey('session-search'),
+            tooltip: tr(context, 'Search in this chat'),
+            icon: Icon(
+              _searchOpen ? Icons.search_off_rounded : Icons.search_rounded,
+              size: 21,
+              color: _searchOpen ? BColor.accent : BColor.dim,
+            ),
+            onPressed: _toggleSearch,
+          ),
           IconButton(
             tooltip: tr(context, 'Refresh'),
             icon: const Icon(Icons.refresh_rounded),
@@ -1567,6 +1918,7 @@ class _SessionScreenState extends State<SessionScreen> {
       body: Column(
         children: [
           if (meta?.isAwaitingApproval == true) const _ApprovalBanner(),
+          if (_searchOpen) _buildSearchBar(context),
           Expanded(
             child: Stack(
               children: [
@@ -1612,6 +1964,15 @@ class _SessionScreenState extends State<SessionScreen> {
               onSteer: _queueSteer,
               onEdit: _queueEdit,
               onRemove: _queueRemove,
+              onMoveUp: (item) => _queueMove(item, -1),
+              onMoveDown: (item) => _queueMove(item, 1),
+            ),
+          if (_canSend && _scheduled.isNotEmpty)
+            ScheduledPanel(
+              items: _scheduled,
+              canAct: _canSend,
+              busyId: _scheduledBusyId,
+              onCancel: _cancelScheduled,
             ),
           if (_pendingHere != null)
             PendingApprovalCard(
@@ -1642,6 +2003,13 @@ class _SessionScreenState extends State<SessionScreen> {
               onAutoCompactTap: _openAutoCompactSheet,
               shellMode: _canShellMode ? (meta?.shellMode ?? 'autoReview') : null,
               onShellTap: _openShellSheet,
+              quickPhrases: _quickPhrases,
+              onQuickPhrase: _applyQuickPhrase,
+              onSendLaterTap: _openSendLaterSheet,
+              scheduling: _scheduling,
+              onPasteImage:
+                  widget.client.can('userFiles') && widget.client.harnessCan('attachments') ? _pasteClipboardImage : null,
+              pasteBusy: _pasting,
               onChanged: _onComposerChanged,
               onSend: _send,
               onStop: _interrupt,
@@ -1659,7 +2027,7 @@ class _SessionScreenState extends State<SessionScreen> {
                       key: const ValueKey('session-reconnect'),
                       onPressed: _reconnecting ? null : _reconnect,
                       icon: _reconnecting
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 13,
                               height: 13,
                               child: CircularProgressIndicator(strokeWidth: 2, color: BColor.dim),
@@ -1686,6 +2054,59 @@ class _SessionScreenState extends State<SessionScreen> {
     );
   }
 
+  Widget _buildSearchBar(BuildContext context) {
+    final q = _searchQuery.trim().toLowerCase();
+    final count = q.isEmpty
+        ? 0
+        : buildTranscriptItems(_blocks).where((it) => transcriptItemText(it).toLowerCase().contains(q)).length;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 2, 4, 4),
+      decoration: BoxDecoration(
+        color: BColor.panel,
+        border: Border(bottom: BorderSide(color: BColor.border)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.search_rounded, size: 18, color: BColor.dim),
+          const SizedBox(width: 6),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('session-search-field'),
+              controller: _searchCtrl,
+              focusNode: _searchFocus,
+              onChanged: (v) => setState(() => _searchQuery = v),
+              textInputAction: TextInputAction.search,
+              style: TextStyle(fontSize: 14, color: BColor.text),
+              decoration: InputDecoration(
+                hintText: tr(context, 'Search in this chat'),
+                hintStyle: TextStyle(fontSize: 14, color: BColor.muted),
+                filled: false,
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ),
+          if (q.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Text(
+                count == 0 ? '0' : '$count',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: count == 0 ? BColor.red : BColor.dim),
+              ),
+            ),
+          IconButton(
+            tooltip: tr(context, 'Close search'),
+            icon: Icon(Icons.close_rounded, size: 18, color: BColor.dim),
+            onPressed: _toggleSearch,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -1697,12 +2118,12 @@ class _SessionScreenState extends State<SessionScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_off_rounded, size: 36, color: BColor.muted),
+              Icon(Icons.cloud_off_rounded, size: 36, color: BColor.muted),
               const SizedBox(height: 12),
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13.5, color: BColor.dim),
+                style: TextStyle(fontSize: 13.5, color: BColor.dim),
               ),
               const SizedBox(height: 16),
               FilledButton(
@@ -1716,12 +2137,28 @@ class _SessionScreenState extends State<SessionScreen> {
       );
     }
     if (_blocks.isEmpty) {
-      return const Center(
+      return Center(
         child: Text('This session has no messages yet', style: TextStyle(fontSize: 14, color: BColor.muted)),
       );
     }
-    final hasOlderButton = _nextOlder != null;
-    final items = buildTranscriptItems(_blocks);
+    final q = _searchQuery.trim().toLowerCase();
+    final allItems = buildTranscriptItems(_blocks);
+    final items = q.isEmpty
+        ? allItems
+        : allItems.where((it) => transcriptItemText(it).toLowerCase().contains(q)).toList();
+    if (items.isEmpty && q.isNotEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No messages in this chat match “${_searchQuery.trim()}”',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13.5, color: BColor.dim),
+          ),
+        ),
+      );
+    }
+    final hasOlderButton = q.isEmpty && _nextOlder != null;
     final lastIndex = items.length - 1;
     return ListView.builder(
       controller: _scroll,
@@ -1761,7 +2198,6 @@ class _SessionScreenState extends State<SessionScreen> {
           block: item.block,
           client: widget.client,
           onOpenSession: _openSubSession,
-          onCopyText: _copyText,
         );
       case BlockItem():
         return BlockView(block: item.block, client: widget.client, onOpenSession: _openSubSession);
@@ -1847,7 +2283,7 @@ class _NoticeBar extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(14, 7, action == null ? 14 : 6, 7),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: BColor.panel,
         border: Border(top: BorderSide(color: BColor.border)),
       ),
@@ -1898,9 +2334,9 @@ class _ApprovalBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
         color: BColor.amber.withValues(alpha: 0.12),
-        border: const Border(bottom: BorderSide(color: BColor.border)),
+        border: Border(bottom: BorderSide(color: BColor.border)),
       ),
-      child: const Row(
+      child: Row(
         children: [
           Icon(Icons.hourglass_top_rounded, size: 15, color: BColor.amber),
           SizedBox(width: 8),
@@ -1936,7 +2372,7 @@ class _StatusBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: BColor.bg,
         border: Border(top: BorderSide(color: BColor.border)),
       ),
@@ -1951,7 +2387,7 @@ class _StatusBar extends StatelessWidget {
                   projectName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                  style: TextStyle(fontSize: 11.5, color: BColor.muted),
                 ),
               ),
               if (queuedCount > 0)
@@ -1960,11 +2396,11 @@ class _StatusBar extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.playlist_add_rounded, size: 13, color: BColor.accent),
+                      Icon(Icons.playlist_add_rounded, size: 13, color: BColor.accent),
                       const SizedBox(width: 3),
                       Text(
                         '$queuedCount queued',
-                        style: const TextStyle(fontSize: 11.5, color: BColor.accent),
+                        style: TextStyle(fontSize: 11.5, color: BColor.accent),
                       ),
                     ],
                   ),
@@ -1974,7 +2410,7 @@ class _StatusBar extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 10),
                   child: Text(
                     '$totalEntries entries',
-                    style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                    style: TextStyle(fontSize: 11.5, color: BColor.muted),
                   ),
                 ),
               Tooltip(
@@ -1992,7 +2428,7 @@ class _StatusBar extends StatelessWidget {
               const SizedBox(width: 4),
               Text(
                 formatTokens(contextTokens),
-                style: const TextStyle(fontSize: 11.5, color: BColor.muted),
+                style: TextStyle(fontSize: 11.5, color: BColor.muted),
               ),
             ],
           ),

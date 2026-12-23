@@ -1,10 +1,16 @@
 package dev.pocketharness.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.AppOpsManager
+import android.app.KeyguardManager
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,14 +44,22 @@ class MainActivity : FlutterActivity() {
     private val notificationsChannelName = "dev.pocketharness.app/notifications"
     private val recordAudioRequestCode = 28522
     private val notificationPermissionRequestCode = 28523
+    private val deviceAuthRequestCode = 28524
     private var pendingRecordAudioResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+    private var pendingAuthResult: MethodChannel.Result? = null
     private var notificationsChannel: MethodChannel? = null
+    private var platformChannel: MethodChannel? = null
+    @Volatile
+    private var platformListening = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastNetworkType: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appContext = applicationContext
         PhNotificationBridge.ensureChannels(applicationContext)
         super.onCreate(savedInstanceState)
+        listenNetwork()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -104,21 +118,98 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, platformChannelName).setMethodCallHandler { call, result ->
+        val platform = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, platformChannelName)
+        platformChannel = platform
+        platform.setMethodCallHandler { call, result ->
             when (call.method) {
                 "speechDiagnose" -> result.success(speechDiagnose())
                 "requestRecordAudio" -> requestRecordAudio(result)
                 "openAppSettings" -> result.success(openAppDetails(call.argument<String>("package")))
                 "openVoiceInputSettings" -> result.success(openVoiceInputSettings())
+                "listen" -> {
+                    // Cold-start launches are taken by Dart via consumeLaunch() /
+                    // consumeShare(): notifying here would fire before HomeScreen
+                    // subscribes and lose the launch.
+                    platformListening = true
+                    lastNetworkType = currentNetworkType()
+                    result.success(true)
+                }
+                "networkType" -> result.success(currentNetworkType())
+                "clipboardImage" -> result.success(clipboardImage())
+                "consumeShare" -> result.success(PhShareBridge.consume())
+                "consumeLaunch" -> result.success(PhQuickAccess.consumeLaunch(this))
+                "updateQuickAccess" -> {
+                    val status = call.arguments as? Map<String, Any?>
+                    if (status == null) {
+                        result.success(false)
+                    } else {
+                        runOnUiThread {
+                            try {
+                                PhQuickAccess.update(this, status)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        result.success(true)
+                    }
+                }
+                "authenticate" -> requestDeviceAuth(
+                    call.argument<String>("title") ?: "Unlock PocketHarness",
+                    call.argument<String>("subtitle") ?: "",
+                    result
+                )
+                "isDeviceSecure" -> result.success(isDeviceSecure())
                 else -> result.notImplemented()
             }
         }
+        handleIncoming(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncoming(intent)
+    }
+
+    /** Routes a launch intent: notification actions, shortcuts, widget/tile, share targets. */
+    private fun handleIncoming(intent: Intent?) {
+        if (intent == null) return
         PhNotificationBridge.queueFromIntent(intent)
+        PhQuickAccess.queueFromIntent(intent)
+        try {
+            if (intent.action == "dev.pocketharness.app.SHORTCUT") {
+                val data = intent.data?.toString() ?: ""
+                val action = data.substringAfter("pocketharness://shortcut/", "").trim('/').ifBlank { "new_chat" }
+                PhQuickAccess.queueLaunch(action, "", "")
+            }
+        } catch (_: Exception) {
+        }
+        if (PhShareBridge.capture(this, intent)) {
+            // Do not capture the same share again on a configuration change.
+            try {
+                intent.action = null
+                intent.removeExtra(Intent.EXTRA_STREAM)
+                intent.removeExtra(Intent.EXTRA_TEXT)
+                intent.removeExtra(Intent.EXTRA_SUBJECT)
+            } catch (_: Exception) {
+            }
+            notifyShare()
+        }
+        notifyLaunchIfPending()
+    }
+
+    private fun notifyLaunchIfPending() {
+        if (!platformListening) return
+        val launch = PhQuickAccess.consumeLaunch(this) ?: return
+        platformChannel?.invokeMethod("onLaunch", HashMap(launch))
+    }
+
+    private fun notifyShare() {
+        if (!platformListening) return
+        // Consumed: a warm-app share arrives as an event; a cold-start one
+        // stays pending until Dart calls consumeShare().
+        val share = PhShareBridge.consume() ?: return
+        @Suppress("UNCHECKED_CAST")
+        platformChannel?.invokeMethod("onShare", share as Map<String, Any?>)
     }
 
     override fun onDestroy() {
@@ -127,10 +218,26 @@ class MainActivity : FlutterActivity() {
         }
         notificationsChannel = null
         PhNotificationBridge.dartListening = false
+        platformListening = false
+        platformChannel = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            networkCallback?.let { cm?.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {
+        }
+        networkCallback = null
         // The Flutter engine dies with the activity, so the SSE stream is gone:
         // never leave a stale "Connected" foreground notification behind.
         PhConnectionService.stop(this)
         super.onDestroy()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == deviceAuthRequestCode) {
+            pendingAuthResult?.success(resultCode == Activity.RESULT_OK)
+            pendingAuthResult = null
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -371,6 +478,141 @@ class MainActivity : FlutterActivity() {
             } catch (e2: Exception) {
                 false
             }
+        }
+    }
+
+    // ---- Network changes (Wi-Fi <-> LTE) ------------------------------------
+
+    /** Reports the current network kind: wifi / mobile / other / none. */
+    private fun currentNetworkType(): String {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "unknown"
+        try {
+            // Prefer Wi-Fi when the phone is on Wi-Fi even if Tailscale's VPN is active.
+            for (n in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(n) ?: continue
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                ) {
+                    return "wifi"
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val active = cm.activeNetwork ?: return "none"
+        val caps = cm.getNetworkCapabilities(active) ?: return "none"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            else -> "other"
+        }
+    }
+
+    private fun listenNetwork() {
+        if (networkCallback != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                sendNetworkChange()
+            }
+
+            override fun onLost(network: Network) {
+                sendNetworkChange()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                sendNetworkChange()
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun sendNetworkChange() {
+        val type = currentNetworkType()
+        if (type == lastNetworkType) return
+        lastNetworkType = type
+        if (!platformListening) return
+        runOnUiThread { platformChannel?.invokeMethod("onNetworkChanged", mapOf("type" to type)) }
+    }
+
+    // ---- Clipboard image ------------------------------------------------------
+
+    /** Copies an image from the clipboard into the app cache; null when there is none. */
+    private fun clipboardImage(): Map<String, Any?>? {
+        return try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+            val clip = cm.primaryClip ?: return null
+            val desc = clip.description
+            val uri: Uri? = if (clip.itemCount > 0) clip.getItemAt(0).uri else null
+            if (uri != null) {
+                var mime = ""
+                try {
+                    mime = contentResolver.getType(uri) ?: ""
+                } catch (_: Exception) {
+                }
+                if (mime.isEmpty()) {
+                    try {
+                        if (desc != null && desc.mimeTypeCount > 0) mime = desc.getMimeType(0) ?: ""
+                    } catch (_: Exception) {
+                    }
+                }
+                if (mime.startsWith("image/")) {
+                    return PhShareBridge.copyUri(this, uri, mime, "clipboard")
+                }
+            }
+            if (clip.itemCount > 0) {
+                val intent = clip.getItemAt(0).intent
+                if (intent != null && intent.type?.startsWith("image/") == true) {
+                    @Suppress("DEPRECATION")
+                    val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    val target = intent.data ?: stream
+                    if (target != null) {
+                        return PhShareBridge.copyUri(this, target, intent.type ?: "image/png", "clipboard")
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---- App lock (screen lock: fingerprint / face / PIN) -----------------------
+
+    private fun isDeviceSecure(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) km.isDeviceSecure else {
+            @Suppress("DEPRECATION")
+            km.isKeyguardSecure
+        }
+    }
+
+    private fun requestDeviceAuth(title: String, subtitle: String, result: MethodChannel.Result) {
+        if (!isDeviceSecure()) {
+            // No lock screen on the phone: there is nothing to ask, let the user in.
+            result.success(true)
+            return
+        }
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val intent = km?.createConfirmDeviceCredentialIntent(title, subtitle)
+        if (intent == null) {
+            result.success(false)
+            return
+        }
+        if (pendingAuthResult != null) {
+            pendingAuthResult?.success(false)
+            pendingAuthResult = null
+        }
+        pendingAuthResult = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, deviceAuthRequestCode)
+        } catch (_: Exception) {
+            pendingAuthResult = null
+            result.success(false)
         }
     }
 
