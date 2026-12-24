@@ -242,11 +242,11 @@ class _DiffRow extends StatelessWidget {
     switch (op) {
       case DiffOp.add:
         bg = BColor.green.withValues(alpha: 0.16);
-        fg = const Color(0xFF9FE4AC);
+        fg = BColor.successText;
         sign = '+';
       case DiffOp.remove:
         bg = BColor.red.withValues(alpha: 0.16);
-        fg = const Color(0xFFFFA2A4);
+        fg = BColor.errorText;
         sign = '−';
       case DiffOp.context:
         bg = Colors.transparent;

@@ -141,7 +141,7 @@ test('Claude Code adapter: stream-json transcript, tools, resume, model switch, 
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'claude');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue']);
     assert.equal(h.data.claude.configured, true);
     const r = await api(g.base, 'POST', '/api/control/new_chat', { ...t, body: {} });
     assert.equal(r.data.ok, true);
@@ -208,17 +208,59 @@ test('Claude Code adapter: stream-json transcript, tools, resume, model switch, 
     const failed = await waitForBlocks(g.base, g.token, sid, (bs) => bs.some((b) => b.kind === 'error'));
     assert.ok(failed.find((b) => b.kind === 'error').message.includes('boom'));
 
-    // Interrupt while working.
+    // While a turn is running, a new prompt is queued instead of rejected.
     await sendPrompt(g.base, g.token, sid, 'slow job');
     await sleep(250);
     const st = await api(g.base, 'GET', '/api/control/status', t);
     assert.equal(st.data.ui.composer.primaryLabel, 'Interrupt');
-    const busy = await api(g.base, 'POST', '/api/control/prompt', { ...t, body: { sessionId: sid, text: 'one more' } });
-    assert.equal(busy.data.error, 'session_busy');
+    const queued = await api(g.base, 'POST', '/api/control/prompt', { ...t, body: { sessionId: sid, text: 'one more' } });
+    assert.equal(queued.data.ok, true);
+    assert.equal(queued.data.queued, true);
+    const qid = queued.data.queuedUserTurnId;
+    assert.ok(qid);
+    let q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`, t);
+    assert.equal(q.data.items.length, 1);
+    assert.equal(q.data.items[0].id, qid);
+    assert.equal(q.data.items[0].text, 'one more');
+    let sm = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}`, t);
+    assert.equal(sm.data.session.queuedCount, 1);
+
+    // Edit, steer and reorder the queue.
+    let qa = await api(g.base, 'POST', '/api/control/queue_edit', { ...t, body: { sessionId: sid, queuedUserTurnId: qid, text: 'edited one' } });
+    assert.equal(qa.data.ok, true);
+    qa = await api(g.base, 'POST', '/api/control/queue_steer', { ...t, body: { sessionId: sid, queuedUserTurnId: qid, steering: true } });
+    assert.equal(qa.data.ok, true);
+    q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`, t);
+    assert.equal(q.data.items[0].text, 'edited one');
+    assert.equal(q.data.items[0].isSteering, true);
+
+    // Stop interrupts the current turn; the queue waits for the user afterwards.
     const intr = await api(g.base, 'POST', '/api/control/interrupt', { ...t, body: { sessionId: sid } });
     assert.equal(intr.data.ok, true);
     const after = await waitForBlocks(g.base, g.token, sid, (bs) => bs.some((b) => b.kind === 'interrupted'));
     assert.ok(after.some((b) => b.kind === 'interrupted'));
+    q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`, t);
+    assert.equal(q.data.items.length, 1);
+
+    // "Send now" runs the queued message right away.
+    qa = await api(g.base, 'POST', '/api/control/queue_send_now', { ...t, body: { sessionId: sid, queuedUserTurnId: qid } });
+    assert.equal(qa.data.ok, true);
+    await waitForBlocks(g.base, g.token, sid, (bs) => bs.some((b) => b.kind === 'assistant' && b.segments.some((s) => s.type === 'text' && s.text === 'Claude reply to: edited one')));
+    for (let i = 0; i < 40; i++) {
+      q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`, t);
+      if (q.data.items.length === 0) break;
+      await sleep(50);
+    }
+    assert.equal(q.data.items.length, 0);
+
+    // Reasoning effort is passed as --effort after picking a level.
+    const rs = await api(g.base, 'POST', '/api/control/reasoning', { ...t, body: { sessionId: sid, level: 'high' } });
+    assert.equal(rs.data.ok, true);
+    await sendPrompt(g.base, g.token, sid, 'effort check');
+    await waitForBlocks(g.base, g.token, sid, (bs) => bs.some((b) => b.kind === 'assistant' && b.segments.some((s) => s.type === 'text' && s.text === 'Claude reply to: effort check')));
+    runs = readArgs(argsFile);
+    const lastRun = runs[runs.length - 1];
+    assert.deepEqual(lastRun.slice(lastRun.indexOf('--effort'), lastRun.indexOf('--effort') + 2), ['--effort', 'high']);
 
     // The transcript survives a gateway restart (stored in claude.json).
     const blocksAfter = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/blocks?limit=60`, t);
@@ -240,7 +282,8 @@ test('Codex adapter: JSONL transcript, shell tool, resume, interrupt, failure', 
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'codex');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'newChat']);
+    // --codex-model is configured here, so the model picker is available too.
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue']);
     const r = await api(g.base, 'POST', '/api/control/new_chat', { ...t, body: {} });
     const sid = r.data.sessionId;
 

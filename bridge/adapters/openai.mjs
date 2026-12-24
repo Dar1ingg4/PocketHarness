@@ -7,7 +7,12 @@
  * no projects — chats are stored locally by the gateway in
  * ~/.pocketharness/adapters/openai.json and shown in the app under "Chats".
  *
- * Capabilities: view, send, interrupt, models, newChat.
+ * Extras: --openai-extra-body JSON is merged into every chat request (e.g.
+ * {"chat_template_kwargs":{"enable_thinking":false}} for LM Studio/llama.cpp),
+ * and --openai-reasoning-levels low,medium,high enables the reasoning picker
+ * (sent as `reasoning_effort`).
+ *
+ * Capabilities: view, send, interrupt, models, (reasoning), newChat.
  */
 
 import { adapterError } from './errors.mjs';
@@ -16,8 +21,10 @@ import { JsonStore, newId, sessionMeta, titleFromText, sliceBlocks } from './sto
 const PROJECT_ID = 'no-project';
 const PROJECT_NAME = 'No Project';
 
-export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () => {} }) {
+export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody = null, reasoningLevels = [], defaultReasoning = '', log = () => {} }) {
   const base = String(baseUrl || '').replace(/\/+$/, '');
+  const extra = extraBody && typeof extraBody === 'object' && !Array.isArray(extraBody) ? extraBody : null;
+  const levels = Array.isArray(reasoningLevels) ? reasoningLevels.filter((x) => typeof x === 'string' && x) : [];
   const store = new JsonStore(`${dataDir}/openai.json`, () => ({ version: 1, sessions: {}, settings: { model: '' } }));
   const busy = new Map(); // sid -> AbortController
   let lastActiveSid = '';
@@ -79,6 +86,9 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () =>
     }
     const payload = { messages, stream: false };
     if (model) payload.model = model;
+    const effort = s.reasoning || defaultReasoning || '';
+    if (effort) payload.reasoning_effort = effort;
+    if (extra) for (const [k, v] of Object.entries(extra)) { if (!(k in payload)) payload[k] = v; }
     const guard = setTimeout(() => { try { ctrl.abort(); } catch {} }, 15 * 60 * 1000);
     try {
       const res = await fetch(`${base}/chat/completions`, {
@@ -152,7 +162,7 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () =>
     const id = newId();
     const model = store.load().settings.model || '';
     store.update((d) => {
-      d.sessions[id] = { id, title: 'New chat', createdAt: now, updatedAt: now, model, blocks: [] };
+      d.sessions[id] = { id, title: 'New chat', createdAt: now, updatedAt: now, model, reasoning: null, blocks: [] };
     });
     return id;
   }
@@ -161,7 +171,7 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () =>
     id: 'openai',
     name: 'OpenAI-compatible API',
     description: 'LM Studio Server, Ollama, llama.cpp, OpenAI — any /v1/chat/completions server. Chats are stored locally.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat'],
+    capabilities: ['view', 'send', 'interrupt', 'models', ...(levels.length ? ['reasoning'] : []), 'newChat'],
     offlineHint: 'is the OpenAI-compatible server running? (--openai-base)',
     dataInfo: `Server: ${base}`,
 
@@ -249,7 +259,7 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () =>
             primaryLabel: lastActiveSid && busy.has(lastActiveSid) ? 'Interrupt' : 'Send',
             editorText: '',
             model,
-            reasoning: '',
+            reasoning: (lastActiveSid && d.sessions[lastActiveSid] && d.sessions[lastActiveSid].reasoning) || defaultReasoning || '',
           },
           pending: null,
           tabs: [],
@@ -266,11 +276,12 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () =>
       }
       const d = store.load();
       const current = (sid && d.sessions[sid] && d.sessions[sid].model) || d.settings.model || '';
+      const rCur = (sid && d.sessions[sid] && d.sessions[sid].reasoning) || defaultReasoning || '';
       return {
         ok: true,
         models: ids.map((id) => ({ name: id, selected: id === current })),
-        reasoning: { current: '', levels: [] },
-        composer: { sessionId: sid || lastActiveSid, primaryLabel: '', editorText: '', model: current, reasoning: '' },
+        reasoning: { current: rCur, levels: [...levels] },
+        composer: { sessionId: sid || lastActiveSid, primaryLabel: '', editorText: '', model: current, reasoning: rCur },
       };
     },
 
@@ -295,7 +306,13 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, log = () =>
         return { ok: true, model: name };
       }
       if (action === 'reasoning') {
-        return { ok: false, error: 'not_supported' };
+        if (!levels.length) return { ok: false, error: 'not_supported' };
+        const level = typeof body.level === 'string' ? body.level.trim() : '';
+        if (level && !levels.includes(level)) return { ok: false, error: 'bad_reasoning_level' };
+        if (!sid) return { ok: false, error: 'sessionId_required' };
+        getSession(sid);
+        store.update((d) => { if (d.sessions[sid]) { d.sessions[sid].reasoning = level || null; d.sessions[sid].updatedAt = Date.now(); } });
+        return { ok: true, reasoning: level };
       }
       if (action === 'prompt') {
         const text = typeof body.text === 'string' ? body.text : '';

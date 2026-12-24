@@ -640,7 +640,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                             Expanded(
                               child: Text(
                                 _error!,
-                                style: const TextStyle(fontSize: 13, height: 1.35, color: Color(0xFFFFB3B5)),
+                                style: TextStyle(fontSize: 13, height: 1.35, color: BColor.errorText),
                               ),
                             ),
                           ],
@@ -1154,7 +1154,7 @@ class _HostEditorDialogState extends State<_HostEditorDialog> {
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(_error!, style: const TextStyle(fontSize: 12.5, color: Color(0xFFFFB3B5))),
+                child: Text(_error!, style: TextStyle(fontSize: 12.5, color: BColor.errorText)),
               ),
           ],
         ),

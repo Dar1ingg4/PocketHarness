@@ -60,7 +60,7 @@ export class JsonStore {
 }
 
 /** Small helper to build a SessionMeta-shaped object. */
-export function sessionMeta(s, { status = 'idle', preview = '', childrenCount = 0 } = {}) {
+export function sessionMeta(s, { status = 'idle', preview = '', childrenCount = 0, queuedCount = 0 } = {}) {
   return {
     id: s.id,
     title: s.title || 'New chat',
@@ -71,7 +71,7 @@ export function sessionMeta(s, { status = 'idle', preview = '', childrenCount = 
     parentSessionId: null,
     companionSessionAs: null,
     hasUnread: false,
-    queuedCount: 0,
+    queuedCount: queuedCount || 0,
     status,
     childrenCount,
     model: s.model || null,

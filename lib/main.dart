@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -22,6 +23,9 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
   await L10n.load(prefs);
   await ThemeController.instance.load(prefs);
+  ThemeController.instance.setSystemBrightness(
+    WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
+  );
   unawaited(NativePlatform.init());
   // Automatic update check on every app start (Settings → Updates can turn
   // it off). It runs in the background, never blocks the UI, and feeds the
@@ -32,10 +36,41 @@ void main() async {
   runApp(PocketHarnessApp(prefs: prefs));
 }
 
-class PocketHarnessApp extends StatelessWidget {
+class PocketHarnessApp extends StatefulWidget {
   const PocketHarnessApp({super.key, required this.prefs});
 
   final SharedPreferences prefs;
+
+  @override
+  State<PocketHarnessApp> createState() => _PocketHarnessAppState();
+}
+
+class _PocketHarnessAppState extends State<PocketHarnessApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // The "System" theme follows the phone's light/dark switch live.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ThemeController.instance.setSystemBrightness(
+        WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
+      );
+    });
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    ThemeController.instance.setSystemBrightness(
+      WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -58,9 +93,15 @@ class PocketHarnessApp extends StatelessWidget {
               child: out,
             );
           }
-          return AppLockGate(prefs: prefs, child: out);
+          // Status bar icons flip with the palette so they stay visible in the
+          // light theme (screens with an AppBar still set their own style).
+          out = AnnotatedRegion<SystemUiOverlayStyle>(
+            value: BColor.isLight ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light,
+            child: out,
+          );
+          return AppLockGate(prefs: widget.prefs, child: out);
         },
-        home: _StartGate(prefs: prefs),
+        home: _StartGate(prefs: widget.prefs),
       ),
     );
   }

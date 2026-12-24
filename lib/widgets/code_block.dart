@@ -31,7 +31,7 @@ const Set<String> _dashCommentOnlyLangs = {'sql'};
 /// else is kept as plain monospace text. The source text is never altered.
 TextSpan highlightCode(String source, String? language, {TextStyle? baseStyle}) {
   final lang = (language ?? '').toLowerCase().trim();
-  final base = baseStyle ?? const TextStyle(fontFamily: 'monospace', fontSize: 12.3, height: 1.45, color: CodeColor.base);
+  final base = baseStyle ?? TextStyle(fontFamily: 'monospace', fontSize: 12.3, height: 1.45, color: CodeColor.base);
   final hashComments = _hashCommentLangs.any(lang.startsWith);
   final dashComments = _dashCommentLangs.contains(lang);
   final spans = <TextSpan>[];

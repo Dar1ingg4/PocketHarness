@@ -226,7 +226,7 @@ class _ModelSheetState extends State<ModelSheet> {
                   borderRadius: BorderRadius.circular(9),
                   border: Border.all(color: BColor.red.withValues(alpha: 0.4)),
                 ),
-                child: Text(_error!, style: const TextStyle(fontSize: 12.5, height: 1.35, color: Color(0xFFFFB4B6))),
+                child: Text(_error!, style: TextStyle(fontSize: 12.5, height: 1.35, color: BColor.errorText)),
               ),
             const Divider(height: 1),
             Expanded(child: _buildList(models)),

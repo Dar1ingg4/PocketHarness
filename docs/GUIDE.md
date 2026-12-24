@@ -12,10 +12,16 @@ node bridge/bridge.mjs --harness <id>
 
 | Harness | `<id>` | Extra flags / requirements |
 | --- | --- | --- |
+| Auto-detect | `auto` | Finds what is installed on the PC (CLI or Bionic, otherwise a local OpenAI server); the gateway log shows the pick: `[auto] harness: <id>` |
 | LM Studio Bionic | `bionic` | Start Bionic with `--remote-debugging-port=9222` (or `scripts\start-bionic-debug.cmd`) for control; without it the app is view-only. |
 | OpenAI-compatible API (LM Studio Server, Ollama, vLLM…) | `openai` | `--openai-base http://127.0.0.1:1234/v1` (`--openai-key` if needed) |
 | Claude Code CLI | `claude` | `claude` installed and logged in; optional `--claude-cwd`, `--claude-model`, `--claude-permission-mode` |
-| OpenAI Codex CLI | `codex` | `codex` installed and logged in; optional `--codex-cwd`, `--codex-model` |
+| OpenAI Codex CLI | `codex` | `codex` installed and logged in; optional `--codex-cwd`, `--codex-model`, `--codex-models` |
+| DeepSeek Harness CLI | `deepseek` | `dsh` installed and configured; optional `--dsh-cwd`, `--dsh-permission-mode`, `--dsh-approval-policy` |
+| Google Antigravity CLI | `antigravity` | `agy` installed and logged in; optional `--agy-cwd`, `--agy-model`, `--agy-effort` |
+| Gemini CLI | `gemini` | `gemini` installed and logged in; optional `--gemini-cwd`, `--gemini-model`, `--gemini-approval-mode` |
+| Qwen Code CLI | `qwen` | `qwen` installed and logged in; optional `--qwen-cwd`, `--qwen-model`, `--qwen-approval-mode` |
+| OpenCode CLI | `opencode` | `opencode` installed and configured; optional `--opencode-cwd`, `--opencode-model`, `--opencode-thinking` |
 | Any command-line agent | `cli` | `--cli-command "my-agent --flag"`, optional `--cli-cwd` |
 
 `node bridge/bridge.mjs --list-harnesses` prints the list. Adapters other than
@@ -63,9 +69,13 @@ shown on the `/connections` page or in the gateway output.
 - **QR says the code is wrong/expired** — pairing codes are single-use and live
   5 minutes; press *New code* on `/pair` and scan again.
 - **Remote control offline** — the harness does not support control or is not
-  reachable (Bionic: started without `--remote-debugging-port=9222`; Claude /
-  Codex: CLI not installed or not logged in — check `--claude-command` /
-  `--codex-command`).
+  reachable (Bionic: started without `--remote-debugging-port=9222`; any CLI:
+  not installed or not logged in — check `--claude-command` /
+  `--codex-command` / `--dsh-command` / `--agy-command` / `--gemini-command` /
+  `--qwen-command` / `--opencode-command`).
+- **`--harness auto` picked the wrong one** — look at the `[auto] harness: ...`
+  line in the gateway log; pin the right adapter with an explicit
+  `--harness <id>` or a command flag (for example `--dsh-command`).
 - **Switching harness** — one harness per gateway process: restart the gateway
   with another `--harness`, or run a second gateway on another port
   (`--port 8788`) and save it as a second host in the app.

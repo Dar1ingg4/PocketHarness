@@ -17,7 +17,9 @@ Future<void> showAppSettingsSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
-    backgroundColor: BColor.panel,
+    // Transparent surface: the background is painted by the content below, so
+    // switching the theme in Appearance repaints the sheet together with the app.
+    backgroundColor: Colors.transparent,
     showDragHandle: true,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
@@ -62,9 +64,14 @@ Future<void> showAppSettingsSheet(
           );
         }
 
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 18),
+        return Material(
+          color: BColor.panel,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          clipBehavior: Clip.antiAlias,
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -82,14 +89,23 @@ Future<void> showAppSettingsSheet(
                   },
                 ),
                 const _SectionLabel('Appearance'),
-                switchTile(
-                  key: const ValueKey('settings-amoled'),
-                  value: ThemeController.instance.amoled,
-                  onSave: (v) => ThemeController.instance.setAmoled(prefs, v),
-                  title: 'AMOLED black',
-                  subtitle: 'True-black background for OLED screens (saves battery in the dark).',
+                _ThemePicker(
+                  prefs: prefs,
+                  onChanged: () => setSheetState(() {}),
                 ),
+                if (!BColor.isLight)
+                  switchTile(
+                    key: const ValueKey('settings-amoled'),
+                    value: ThemeController.instance.amoled,
+                    onSave: (v) => ThemeController.instance.setAmoled(prefs, v),
+                    title: 'AMOLED black',
+                    subtitle: 'True-black background for OLED screens (saves battery in the dark).',
+                  ),
                 _AccentPicker(
+                  prefs: prefs,
+                  onChanged: () => setSheetState(() {}),
+                ),
+                _TextColorPicker(
                   prefs: prefs,
                   onChanged: () => setSheetState(() {}),
                 ),
@@ -202,6 +218,7 @@ Future<void> showAppSettingsSheet(
                 ),
               ],
             ),
+          ),
           ),
         );
       },
@@ -382,6 +399,546 @@ class _NotificationToolsState extends State<_NotificationTools> {
   }
 }
 
+/// Theme cards (Settings → Appearance): System, Light, Dark and Custom, each
+/// with a small preview of the palette it applies.
+class _ThemePicker extends StatelessWidget {
+  const _ThemePicker({required this.prefs, required this.onChanged});
+
+  final SharedPreferences prefs;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tc = ThemeController.instance;
+    final current = tc.theme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Theme', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+          const SizedBox(height: 2),
+          Text(
+            'Light, dark, follow the phone or your own colours.',
+            style: TextStyle(fontSize: 12, color: BColor.dim),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final id in kThemeChoices) ...[
+                if (id != kThemeChoices.first) const SizedBox(width: 8),
+                Expanded(
+                  child: _ThemeCard(
+                    key: ValueKey('theme-$id'),
+                    id: id,
+                    selected: current == id,
+                    onTap: () async {
+                      await tc.setTheme(prefs, id);
+                      onChanged();
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (current == 'custom') ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('theme-customize'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              icon: Icon(Icons.tune_rounded, size: 17, color: BColor.accent),
+              label: const Text('Customise theme'),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => _CustomThemeDialog(prefs: prefs, onApplied: onChanged),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ThemeCard extends StatelessWidget {
+  const _ThemeCard({super.key, required this.id, required this.selected, required this.onTap});
+
+  final String id;
+  final bool selected;
+  final VoidCallback onTap;
+
+  String get _label {
+    switch (id) {
+      case 'light':
+        return 'Light';
+      case 'dark':
+        return 'Dark';
+      case 'custom':
+        return 'Custom';
+      default:
+        return 'System';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = themePreviewFor(id);
+    final label = tr(context, _label);
+    return Semantics(
+      label: label,
+      selected: selected,
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 52,
+              decoration: BoxDecoration(
+                color: p.bg,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: selected ? BColor.accent : BColor.borderHi, width: selected ? 2 : 1),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    height: 13,
+                    color: p.panel,
+                    alignment: Alignment.centerRight,
+                    padding: const EdgeInsets.only(right: 5),
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(color: BColor.accent, shape: BoxShape.circle),
+                    ),
+                  ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            height: 4,
+                            width: 32,
+                            decoration: BoxDecoration(color: p.text, borderRadius: BorderRadius.circular(2)),
+                          ),
+                          const SizedBox(height: 4),
+                          Container(
+                            height: 4,
+                            width: 20,
+                            decoration: BoxDecoration(color: p.dim, borderRadius: BorderRadius.circular(2)),
+                          ),
+                          const Spacer(),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              width: 22,
+                              height: 7,
+                              decoration: BoxDecoration(color: BColor.accent, borderRadius: BorderRadius.circular(4)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 5),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (selected) ...[
+                  Icon(Icons.check_circle_rounded, size: 13, color: BColor.accent),
+                  const SizedBox(width: 3),
+                ],
+                Flexible(
+                  child: Text(
+                    _label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: selected ? BColor.text : BColor.dim,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Custom theme editor: background, panel and text colours with a live
+/// preview of the chat surface.
+class _CustomThemeDialog extends StatefulWidget {
+  const _CustomThemeDialog({required this.prefs, required this.onApplied});
+
+  final SharedPreferences prefs;
+  final VoidCallback onApplied;
+
+  @override
+  State<_CustomThemeDialog> createState() => _CustomThemeDialogState();
+}
+
+class _CustomThemeDialogState extends State<_CustomThemeDialog> {
+  late Color _bg;
+  late Color _panel;
+  late Color _text;
+  bool _textTouched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final tc = ThemeController.instance;
+    _bg = tc.customBg;
+    _panel = tc.customPanel;
+    _text = tc.textColor;
+  }
+
+  bool get _light => _bg.computeLuminance() > 0.45;
+
+  /// Text colour the custom theme will end up with: the picked one, the fixed
+  /// preset from the settings, or the theme default when it is set to Default.
+  Color get _pendingText {
+    if (_textTouched) return _text;
+    final tc = ThemeController.instance;
+    if (tc.textColorId == 'default') return _light ? const Color(0xFF172026) : const Color(0xFFE7EBEE);
+    return _text;
+  }
+
+  Color get _bubble => Color.lerp(_panel, _pendingText, 0.04)!;
+  Color get _border => Color.lerp(_bg, _pendingText, 0.12)!;
+  Color get _dim => Color.lerp(_pendingText, _bg, 0.36)!;
+
+  Future<void> _apply() async {
+    await ThemeController.instance.setCustomTheme(
+      widget.prefs,
+      bg: _bg,
+      panel: _panel,
+      customText: _textTouched ? _text : null,
+    );
+    widget.onApplied();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _editColor(String prefix, String title, Color initial, ValueChanged<Color> onPicked) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _ColorPaletteDialog(
+        keyPrefix: prefix,
+        title: title,
+        initial: initial,
+        onApply: (c) async => onPicked(c),
+        previewBuilder: (ctx, c) {
+          if (prefix == 'theme-text') {
+            return _TextColorSample(
+              color: c,
+              dim: Color.lerp(c, _bg, 0.36)!,
+              bg: _bg,
+              border: _border,
+            );
+          }
+          final bg = prefix == 'theme-bg' ? c : _bg;
+          final panel = prefix == 'theme-panel' ? c : _panel;
+          final textC = _pendingText;
+          return _ChatThemeSample(
+            bg: bg,
+            panel: panel,
+            bubble: Color.lerp(panel, textC, 0.04)!,
+            border: Color.lerp(bg, textC, 0.12)!,
+            text: textC,
+            dim: Color.lerp(textC, bg, 0.36)!,
+            accent: BColor.accent,
+            height: 96,
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _pendingText;
+    return AlertDialog(
+      backgroundColor: BColor.panel,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(22, 20, 22, 8),
+      contentPadding: const EdgeInsets.fromLTRB(22, 4, 22, 4),
+      actionsPadding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+      title: Row(
+        children: [
+          Icon(Icons.palette_outlined, size: 20, color: BColor.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Custom theme', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text)),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 320,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                decoration: BoxDecoration(
+                  color: BColor.panelHi,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: BColor.borderHi),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Preview', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: BColor.muted)),
+                    const SizedBox(height: 8),
+                    _ChatThemeSample(
+                      key: const ValueKey('theme-preview'),
+                      bg: _bg,
+                      panel: _panel,
+                      bubble: _bubble,
+                      border: _border,
+                      text: text,
+                      dim: _dim,
+                      accent: BColor.accent,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ThemeColorRow(
+                key: const ValueKey('theme-bg'),
+                label: 'Background',
+                color: _bg,
+                onTap: () => _editColor('theme-bg', 'Background', _bg, (c) => setState(() => _bg = c)),
+              ),
+              _ThemeColorRow(
+                key: const ValueKey('theme-panel'),
+                label: 'Panel',
+                color: _panel,
+                onTap: () => _editColor('theme-panel', 'Panel', _panel, (c) => setState(() => _panel = c)),
+              ),
+              _ThemeColorRow(
+                key: const ValueKey('theme-text'),
+                label: 'Text colour',
+                color: text,
+                onTap: () => _editColor('theme-text', 'Text colour', text, (c) => setState(() {
+                  _text = c;
+                  _textTouched = true;
+                })),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('theme-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('theme-apply'),
+          style: FilledButton.styleFrom(
+            backgroundColor: BColor.accent,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(92, 42),
+          ),
+          onPressed: _apply,
+          child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
+
+/// One colour slot inside the custom theme dialog.
+class _ThemeColorRow extends StatelessWidget {
+  const _ThemeColorRow({super.key, required this.label, required this.color, required this.onTap});
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: BColor.panelHi,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: BColor.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: color,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: BColor.borderHi),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(label, style: TextStyle(fontSize: 13.5, color: BColor.text)),
+              ),
+              Text(
+                hex,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: BColor.dim, fontFamily: 'monospace'),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, size: 18, color: BColor.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Mini chat mock shown in theme previews.
+class _ChatThemeSample extends StatelessWidget {
+  const _ChatThemeSample({
+    super.key,
+    required this.bg,
+    required this.panel,
+    required this.bubble,
+    required this.border,
+    required this.text,
+    required this.dim,
+    required this.accent,
+    this.height = 118,
+  });
+
+  final Color bg;
+  final Color panel;
+  final Color bubble;
+  final Color border;
+  final Color text;
+  final Color dim;
+  final Color accent;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 28,
+            color: panel,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 6),
+                Text('PocketHarness', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: text)),
+                const Spacer(),
+                Container(
+                  width: 26,
+                  height: 5,
+                  decoration: BoxDecoration(color: dim.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(3)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: bubble,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: border),
+                    ),
+                    child: Text(
+                      'Agent reply in your colours',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: text),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          height: 22,
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          decoration: BoxDecoration(
+                            color: panel,
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: border),
+                          ),
+                          child: Text(
+                            'Message…',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 10.5, color: dim),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        width: 30,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(11)),
+                        child: const Icon(Icons.arrow_upward_rounded, size: 13, color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Accent colour swatches (Settings → Appearance).
 class _AccentPicker extends StatelessWidget {
   const _AccentPicker({required this.prefs, required this.onChanged});
@@ -445,10 +1002,12 @@ class _AccentPicker extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                     onTap: () => showDialog<void>(
                       context: context,
-                      builder: (_) => _CustomAccentDialog(
-                        prefs: prefs,
+                      builder: (_) => _ColorPaletteDialog(
                         initial: tc.customColor,
-                        onApplied: onChanged,
+                        onApply: (c) async {
+                          await ThemeController.instance.setCustomAccent(prefs, c);
+                          onChanged();
+                        },
                       ),
                     ),
                     child: Container(
@@ -501,20 +1060,311 @@ class _AccentPicker extends StatelessWidget {
   }
 }
 
-/// Pop-up palette for the custom accent slot: a saturation/brightness field,
-/// a hue bar and a live preview on a sample button, link and dot.
-class _CustomAccentDialog extends StatefulWidget {
-  const _CustomAccentDialog({required this.prefs, required this.initial, required this.onApplied});
+/// Text colour swatches (Settings → Appearance).
+class _TextColorPicker extends StatelessWidget {
+  const _TextColorPicker({required this.prefs, required this.onChanged});
 
   final SharedPreferences prefs;
-  final Color initial;
-  final VoidCallback onApplied;
+  final VoidCallback onChanged;
 
   @override
-  State<_CustomAccentDialog> createState() => _CustomAccentDialogState();
+  Widget build(BuildContext context) {
+    final tc = ThemeController.instance;
+    final current = tc.textColorId;
+    final customSelected = current == kCustomTextId;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Text colour', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+          const SizedBox(height: 2),
+          Text(
+            'Messages, headings and labels. Secondary text follows automatically.',
+            style: TextStyle(fontSize: 12, color: BColor.dim),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              for (final t in kTextChoices)
+                Semantics(
+                  label: t.label,
+                  selected: t.id == current,
+                  button: true,
+                  child: Tooltip(
+                    message: t.label,
+                    child: InkWell(
+                      key: ValueKey('text-${t.id}'),
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () async {
+                        await tc.setTextColor(prefs, t.id);
+                        onChanged();
+                      },
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: t.color == 0 ? tc.defaultTextColor : Color(t.color),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: t.id == current ? BColor.accent : BColor.borderHi,
+                            width: t.id == current ? 2.5 : 1,
+                          ),
+                        ),
+                        child: t.id == current
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 18,
+                                color: (t.color == 0 ? tc.defaultTextColor : Color(t.color)).computeLuminance() > 0.5
+                                    ? const Color(0xDD000000)
+                                    : Colors.white,
+                              )
+                            : Text(
+                                'A',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: (t.color == 0 ? tc.defaultTextColor : Color(t.color)).computeLuminance() > 0.5
+                                      ? const Color(0xDD000000)
+                                      : Colors.white,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              Tooltip(
+                message: tr(context, 'Custom colour'),
+                child: Semantics(
+                  label: tr(context, 'Custom colour'),
+                  selected: customSelected,
+                  button: true,
+                  child: InkWell(
+                    key: const ValueKey('text-custom'),
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => _ColorPaletteDialog(
+                        keyPrefix: 'text-custom',
+                        title: 'Text colour',
+                        initial: tc.customTextColor,
+                        onApply: (c) async {
+                          await tc.setCustomText(prefs, c);
+                          onChanged();
+                        },
+                        previewBuilder: (ctx, c) => _TextColorSample(
+                          color: c,
+                          dim: Color.lerp(c, BColor.bg, 0.36)!,
+                          bg: BColor.bg,
+                          border: BColor.border,
+                        ),
+                      ),
+                    ),
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: customSelected ? tc.customTextColor : BColor.panelHi,
+                        border: Border.all(
+                          color: customSelected ? BColor.accent : BColor.borderHi,
+                          width: customSelected ? 2.5 : 1,
+                        ),
+                      ),
+                      child: customSelected
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: tc.customTextColor.computeLuminance() > 0.5 ? const Color(0xDD000000) : Colors.white,
+                            )
+                          : Container(
+                              margin: const EdgeInsets.all(3),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: SweepGradient(
+                                  colors: [
+                                    Color(0xFFFF3B30),
+                                    Color(0xFFFFCC00),
+                                    Color(0xFF34C759),
+                                    Color(0xFF00C7BE),
+                                    Color(0xFF007AFF),
+                                    Color(0xFFAF52DE),
+                                    Color(0xFFFF3B30),
+                                  ],
+                                ),
+                              ),
+                              child: Center(
+                                child: Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(color: BColor.panelHi, shape: BoxShape.circle),
+                                  child: Icon(Icons.format_color_text_rounded, size: 12, color: BColor.dim),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _CustomAccentDialogState extends State<_CustomAccentDialog> {
+/// Sample text rendered in the candidate colour for the text colour palette.
+class _TextColorSample extends StatelessWidget {
+  const _TextColorSample({required this.color, required this.dim, required this.bg, required this.border});
+
+  final Color color;
+  final Color dim;
+  final Color bg;
+  final Color border;
+
+  @override
+  Widget build(BuildContext context) {
+    final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'The agent reply looks like this.',
+            style: TextStyle(fontSize: 13.5, height: 1.3, fontWeight: FontWeight.w500, color: color),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            'Secondary text follows the main colour.',
+            style: TextStyle(fontSize: 11.5, height: 1.35, color: dim),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: color, width: 1.2),
+                ),
+                child: Text(
+                  hex,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color, fontFamily: 'monospace'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Sample used when no custom preview is supplied: the accent on a button,
+/// a link-like line and the hex value.
+class _AccentPreview extends StatelessWidget {
+  const _AccentPreview({required this.color, required this.hex});
+
+  final Color color;
+  final String hex;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: const Icon(Icons.check_rounded, size: 17, color: Colors.white),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Container(
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(17)),
+                child: Text(
+                  'Send',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Buttons, links, selection and indicators.',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: color),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: color, width: 1.2),
+              ),
+              child: Text(
+                hex,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color, fontFamily: 'monospace'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Pop-up palette for any custom colour slot: a saturation/brightness field,
+/// a hue bar, a live preview and Apply / Cancel.
+class _ColorPaletteDialog extends StatefulWidget {
+  const _ColorPaletteDialog({
+    required this.initial,
+    required this.onApply,
+    this.title = 'Pick a colour',
+    this.keyPrefix = 'accent-custom',
+    this.previewBuilder,
+  });
+
+  final Color initial;
+  final Future<void> Function(Color color) onApply;
+  final String title;
+  final String keyPrefix;
+  final Widget Function(BuildContext context, Color color)? previewBuilder;
+
+  @override
+  State<_ColorPaletteDialog> createState() => _ColorPaletteDialogState();
+}
+
+class _ColorPaletteDialogState extends State<_ColorPaletteDialog> {
   late HSVColor _hsv;
 
   @override
@@ -543,8 +1393,7 @@ class _CustomAccentDialogState extends State<_CustomAccentDialog> {
   }
 
   Future<void> _apply() async {
-    await ThemeController.instance.setCustomAccent(widget.prefs, _color);
-    widget.onApplied();
+    await widget.onApply(_color);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -562,7 +1411,7 @@ class _CustomAccentDialogState extends State<_CustomAccentDialog> {
           Icon(Icons.palette_outlined, size: 20, color: selected),
           const SizedBox(width: 8),
           Expanded(
-            child: Text('Pick a colour', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text)),
+            child: Text(widget.title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: BColor.text)),
           ),
         ],
       ),
@@ -585,59 +1434,7 @@ class _CustomAccentDialogState extends State<_CustomAccentDialog> {
                   children: [
                     Text('Preview', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: BColor.muted)),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(color: selected, shape: BoxShape.circle),
-                          child: const Icon(Icons.check_rounded, size: 17, color: Colors.white),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            height: 34,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(color: selected, borderRadius: BorderRadius.circular(17)),
-                            child: Text(
-                              'Send',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(color: selected, shape: BoxShape.circle),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'Buttons, links, selection and indicators.',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: selected),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: selected, width: 1.2),
-                          ),
-                          child: Text(
-                            _hex,
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: selected, fontFamily: 'monospace'),
-                          ),
-                        ),
-                      ],
-                    ),
+                    widget.previewBuilder?.call(context, selected) ?? _AccentPreview(color: selected, hex: _hex),
                   ],
                 ),
               ),
@@ -648,7 +1445,7 @@ class _CustomAccentDialogState extends State<_CustomAccentDialog> {
                   return ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: GestureDetector(
-                      key: const ValueKey('accent-custom-sv'),
+                      key: ValueKey('${widget.keyPrefix}-sv'),
                       behavior: HitTestBehavior.opaque,
                       onTapDown: (d) => _setSv(d.localPosition, size),
                       onPanDown: (d) => _setSv(d.localPosition, size),
@@ -672,7 +1469,7 @@ class _CustomAccentDialogState extends State<_CustomAccentDialog> {
                   return SizedBox(
                     height: 28,
                     child: GestureDetector(
-                      key: const ValueKey('accent-custom-hue'),
+                      key: ValueKey('${widget.keyPrefix}-hue'),
                       behavior: HitTestBehavior.opaque,
                       onTapDown: (d) => _setHue(d.localPosition, width),
                       onPanDown: (d) => _setHue(d.localPosition, width),
@@ -691,12 +1488,12 @@ class _CustomAccentDialogState extends State<_CustomAccentDialog> {
       ),
       actions: [
         TextButton(
-          key: const ValueKey('accent-custom-cancel'),
+          key: ValueKey('${widget.keyPrefix}-cancel'),
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          key: const ValueKey('accent-custom-apply'),
+          key: ValueKey('${widget.keyPrefix}-apply'),
           style: FilledButton.styleFrom(
             backgroundColor: selected,
             foregroundColor: Colors.white,

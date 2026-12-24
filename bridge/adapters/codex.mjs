@@ -3,7 +3,7 @@
  *
  * Drives the Codex CLI in JSON mode:
  *   codex exec [resume <thread-id>] --json --skip-git-repo-check
- *         [--model <name>] -
+ *         [--model <name>] [--effort <level> | -c model_reasoning_effort=<level>] -
  * The prompt is written to stdin ("-"). stdout is a stream of JSON lines:
  *   thread.started {thread_id}
  *   turn.started
@@ -15,19 +15,43 @@
  *
  * The thread id from thread.started is stored per chat and passed back with
  * `codex exec resume <id>` on the next prompt, so the conversation continues.
- * Capabilities: view, send, interrupt, newChat.
+ * Reasoning effort: newer Codex builds accept `codex exec --effort <level>`
+ * (detected once via `codex exec --help`); older ones get
+ * `-c model_reasoning_effort=<level>`.
+ * Capabilities: view, send, interrupt, (models), reasoning, newChat,
+ * attachments, queue.
  */
 
+import { spawnSync } from 'node:child_process';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, truncate, collapseWs } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
-export function buildCodexArgs({ model = '', resumeId = '' } = {}) {
+export const CODEX_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export function buildCodexArgs({ model = '', resumeId = '', effort = '', effortFlag = false, extraArgs = [] } = {}) {
   const args = ['exec'];
   if (resumeId) args.push('resume', resumeId);
   args.push('--json', '--skip-git-repo-check');
+  if (effort) {
+    if (effortFlag) args.push('--effort', effort);
+    else args.push('-c', `model_reasoning_effort="${effort}"`);
+  }
   if (model) args.push('--model', model);
+  for (const a of extraArgs) args.push(a);
   args.push('-');
   return args;
+}
+
+/** True when `codex exec --help` lists the --effort flag (Codex CLI >= 0.17x). */
+export function codexSupportsEffortFlag(command) {
+  if (!command) return false;
+  try {
+    const r = spawnSync(`${command} exec --help`, { shell: true, encoding: 'utf8', timeout: 6000, windowsHide: true, env: process.env });
+    const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+    return /--effort[\s<]/.test(out);
+  } catch {
+    return false;
+  }
 }
 
 function itemText(item) {
@@ -163,21 +187,30 @@ export function codexOnEvent(ev, api) {
 }
 
 export function createCodexAdapter({
-  command = 'codex', cwd = '', model = '', timeoutMs = 10 * 60 * 1000, dataDir, log = () => {},
+  command = 'codex', cwd = '', model = '', models = [], effort = '', effortFlag = null, extraArgs = [],
+  timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
 } = {}) {
+  const cmd = command || 'codex';
+  const useEffortFlag = effortFlag === null ? codexSupportsEffortFlag(cmd) : !!effortFlag;
   return createAgentCliAdapter({
     id: 'codex',
     name: 'OpenAI Codex CLI',
-    description: 'OpenAI Codex CLI (codex exec --json): shell commands, file edits, reasoning and conversation resume. Chats are stored locally by the gateway.',
-    command: command || 'codex',
+    description: 'OpenAI Codex CLI (codex exec --json): shell commands, file edits, reasoning, effort, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
+    command: cmd,
     cwd,
     timeoutMs,
     dataDir,
-    models: [],
+    uploads,
+    readHostFile,
+    models: [...models],
     defaultModel: model || '',
+    reasoningLevels: CODEX_REASONING_LEVELS,
+    defaultReasoning: effort || '',
+    enableAttachments: true,
+    enableQueue: true,
     offlineHint: 'is the Codex CLI installed and logged in? (--codex-command)',
-    dataInfo: `Codex CLI: ${command || 'codex'}${cwd ? ` · cwd ${cwd}` : ''}`,
-    buildArgs: ({ model: m, resumeId }) => buildCodexArgs({ model: m, resumeId }),
+    dataInfo: `Codex CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${useEffortFlag ? ' · --effort' : ' · -c model_reasoning_effort'}`,
+    buildArgs: ({ model: m, reasoning, resumeId }) => buildCodexArgs({ model: m, resumeId, effort: reasoning || '', effortFlag: useEffortFlag, extraArgs }),
     onEvent: codexOnEvent,
     log,
   });

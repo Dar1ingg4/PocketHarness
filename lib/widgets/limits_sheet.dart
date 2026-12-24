@@ -51,14 +51,18 @@ class LimitsSheet extends StatefulWidget {
 }
 
 class _LimitsSheetState extends State<LimitsSheet> {
-  // Bionic's Billing tab palette (measured from the app).
-  static const _card = Color(0xFF22272B); // rgba(251,252,252,0.03) over the panel
-  static const _track = Color(0xFF272C31);
+  // Bionic's Billing tab palette (measured from the app); the light theme
+  // flips the neutral overlays to dark ink so the cards stay readable.
+  static bool get _light => BColor.isLight;
+  static Color get _card => _light ? const Color(0xFFEDF0F3) : const Color(0xFF22272B);
+  static Color get _track => _light ? const Color(0xFFDDE2E7) : const Color(0xFF272C31);
   static const _fill = Color(0xFF5C53F5);
-  static const _sectionTitle = Color(0xD9FBFCFC); // rgba(251,252,252,0.85)
-  static const _label = Color(0xABFFFFFF); // rgba(255,255,255,0.67)
-  static const _value = Color(0xF0FFFFFF); // rgba(255,255,255,0.94)
-  static const _hint = Color(0x87FFFFFF); // rgba(255,255,255,0.53)
+  static Color get _sectionTitle => _light ? const Color(0xD91B2026) : const Color(0xD9FBFCFC);
+  static Color get _label => _light ? const Color(0xAB1B2026) : const Color(0xABFFFFFF);
+  static Color get _value => _light ? const Color(0xF01B2026) : const Color(0xF0FFFFFF);
+  static Color get _hint => _light ? const Color(0x871B2026) : const Color(0x87FFFFFF);
+  static Color get _pillBg => _light ? const Color(0x14000000) : const Color(0x26FFFFFF);
+  static Color get _pillBorder => _light ? const Color(0x1F1B2026) : const Color(0x33FBFCFC);
 
   BillingInfo? _info;
   bool _loading = true;
@@ -240,7 +244,7 @@ class _Section extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
               child: Text(
                 title!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   height: 18 / 14,
                   fontWeight: FontWeight.w500,
@@ -273,12 +277,12 @@ class _AccountCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Billing account',
                   style: TextStyle(fontSize: 13, height: 18 / 13, letterSpacing: -0.065, color: _LimitsSheetState._value),
                 ),
                 const SizedBox(height: 2),
-                const Text(
+                Text(
                   'Cloud inference requests are billed to your account.',
                   style: TextStyle(fontSize: 12, height: 16 / 12, color: _LimitsSheetState._label),
                 ),
@@ -289,13 +293,13 @@ class _AccountCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
             decoration: BoxDecoration(
-              color: const Color(0x26FFFFFF),
+              color: _LimitsSheetState._pillBg,
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: const Color(0x33FBFCFC)),
+              border: Border.all(color: _LimitsSheetState._pillBorder),
             ),
             child: Text(
               label,
-              style: const TextStyle(fontSize: 11, color: _LimitsSheetState._value),
+              style: TextStyle(fontSize: 11, color: _LimitsSheetState._value),
             ),
           ),
         ],
@@ -318,13 +322,13 @@ class _PlanCard extends StatelessWidget {
         children: [
           Text(
             plan.name,
-            style: const TextStyle(fontSize: 13, height: 18 / 13, letterSpacing: -0.065, color: _LimitsSheetState._value),
+            style: TextStyle(fontSize: 13, height: 18 / 13, letterSpacing: -0.065, color: _LimitsSheetState._value),
           ),
           if (price != null) ...[
             const SizedBox(height: 1),
             Text(
               price,
-              style: const TextStyle(fontSize: 12, height: 16 / 12, color: _LimitsSheetState._label),
+              style: TextStyle(fontSize: 12, height: 16 / 12, color: _LimitsSheetState._label),
             ),
           ],
         ],
@@ -371,7 +375,7 @@ class _LimitBlock extends StatelessWidget {
               limit.modelName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, height: 16 / 12, color: _LimitsSheetState._label),
+              style: TextStyle(fontSize: 12, height: 16 / 12, color: _LimitsSheetState._label),
             ),
           ),
         if (limit.fiveHour != null)
@@ -413,7 +417,7 @@ class _LimitWindow extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
                   height: 18 / 13,
                   letterSpacing: -0.065,
@@ -424,7 +428,7 @@ class _LimitWindow extends StatelessWidget {
             const SizedBox(width: 12),
             Text(
               formatPercentRemaining(window.remainingBasisPoints),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 height: 18 / 13,
                 letterSpacing: -0.065,
@@ -457,7 +461,7 @@ class _LimitWindow extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             'Resets $reset',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               height: 16 / 12,
               fontFeatures: [FontFeature.tabularFigures()],

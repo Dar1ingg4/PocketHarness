@@ -12,10 +12,16 @@ node bridge/bridge.mjs --harness <id>
 
 | Харнесс | `<id>` | Дополнительно |
 | --- | --- | --- |
+| Автодетект | `auto` | Сам находит, что установлено на ПК (CLI или Bionic, иначе локальный OpenAI-сервер); что выбрано — видно в логе шлюза: `[auto] harness: <id>` |
 | LM Studio Bionic | `bionic` | Запустите Bionic с `--remote-debugging-port=9222` (или `scripts\start-bionic-debug.cmd`) для управления; без этого приложение работает только на просмотр. |
 | OpenAI-совместимый API (LM Studio Server, Ollama, vLLM…) | `openai` | `--openai-base http://127.0.0.1:1234/v1` (`--openai-key`, если нужен) |
 | Claude Code CLI | `claude` | Установленный и залогиненный `claude`; опционально `--claude-cwd`, `--claude-model`, `--claude-permission-mode` |
-| OpenAI Codex CLI | `codex` | Установленный и залогиненный `codex`; опционально `--codex-cwd`, `--codex-model` |
+| OpenAI Codex CLI | `codex` | Установленный и залогиненный `codex`; опционально `--codex-cwd`, `--codex-model`, `--codex-models` |
+| DeepSeek Harness CLI | `deepseek` | Установленный и настроенный `dsh`; опционально `--dsh-cwd`, `--dsh-permission-mode`, `--dsh-approval-policy` |
+| Google Antigravity CLI | `antigravity` | Установленный и залогиненный `agy`; опционально `--agy-cwd`, `--agy-model`, `--agy-effort` |
+| Gemini CLI | `gemini` | Установленный и залогиненный `gemini`; опционально `--gemini-cwd`, `--gemini-model`, `--gemini-approval-mode` |
+| Qwen Code CLI | `qwen` | Установленный и залогиненный `qwen`; опционально `--qwen-cwd`, `--qwen-model`, `--qwen-approval-mode` |
+| OpenCode CLI | `opencode` | Установленный и настроенный `opencode`; опционально `--opencode-cwd`, `--opencode-model`, `--opencode-thinking` |
 | Любой консольный агент | `cli` | `--cli-command "my-agent --flag"`, опционально `--cli-cwd` |
 
 Список адаптеров: `node bridge/bridge.mjs --list-harnesses`. Адаптеры кроме
@@ -63,9 +69,13 @@ Wi-Fi поставьте Tailscale на оба устройства и испо�
 - **QR пишет, что код неверный/истёк** — код одноразовый и живёт 5 минут;
   нажмите *New code* на `/pair` и отсканируйте заново.
 - **Remote control offline** — харнесс не поддерживает управление или
-  недоступен (Bionic запущен без `--remote-debugging-port=9222`; Claude /
-  Codex — CLI не установлен или не залогинен, проверьте `--claude-command` /
-  `--codex-command`).
+  недоступен (Bionic запущен без `--remote-debugging-port=9222`; любой CLI —
+  не установлен или не залогинен, проверьте `--claude-command` /
+  `--codex-command` / `--dsh-command` / `--agy-command` / `--gemini-command` /
+  `--qwen-command` / `--opencode-command`).
+- **`--harness auto` выбрал не то** — посмотрите строку `[auto] harness: ...`
+  в логе шлюза; нужный адаптер можно закрепить явным `--harness <id>` или
+  флагом команды (например `--dsh-command`).
 - **Смена харнесса** — один харнесс на процесс шлюза: перезапустите шлюз с
   другим `--harness` или запустите второй шлюз на другом порту
   (`--port 8788`) и сохраните его как второй хост в приложении.

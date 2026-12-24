@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.2.1
+ * PocketHarness gateway v2.3.0
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -16,14 +16,20 @@
  *     the Stop button that disconnects active remote devices.
  *
  * The harness itself lives behind a pluggable adapter (see adapters/):
- *   bionic  - LM Studio Bionic (SQLite + CDP; projects, approvals, models)
- *   claude  - Claude Code CLI (stream-json; tools, model choice, resume)
- *   codex   - OpenAI Codex CLI (codex exec --json; tools, resume)
- *   openai  - any OpenAI-compatible /v1/chat/completions server
- *   cli     - a generic command-line harness (prompt on stdin, stdout is the answer)
+ *   bionic      - LM Studio Bionic (SQLite + CDP; projects, approvals, models)
+ *   claude      - Claude Code CLI (stream-json; tools, models, effort, resume)
+ *   codex       - OpenAI Codex CLI (codex exec --json; tools, effort, resume)
+ *   deepseek    - DeepSeek Harness CLI (dsh --profile headless --json)
+ *   antigravity - Google Antigravity CLI (agy --output-format stream-json)
+ *   gemini      - Google Gemini CLI (gemini -p --output-format stream-json)
+ *   qwen        - Qwen Code CLI (qwen --output-format stream-json)
+ *   opencode    - OpenCode CLI (opencode run --format json)
+ *   openai      - any OpenAI-compatible /v1/chat/completions server
+ *   cli         - a generic command-line harness (prompt on stdin, stdout is the answer)
+ *   auto        - picks the first harness available on this PC
  *
  * Usage:
- *   node bridge.mjs [--port 8787] [--host 0.0.0.0] [--harness bionic|claude|codex|openai|cli]
+ *   node bridge.mjs [--port 8787] [--host 0.0.0.0] [--harness bionic|claude|codex|deepseek|antigravity|gemini|qwen|opencode|openai|cli|auto]
  *   node bridge.mjs --list-harnesses
  *   node bridge.mjs --set-password [password]
  *   node bridge.mjs --clear-password
@@ -67,7 +73,7 @@ import { createDiscoveryResponder, buildDiscoveryAnswer } from './discovery.mjs'
 import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
 import { createScheduler } from './scheduler.mjs';
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -87,10 +93,20 @@ const LEGACY_CONFIG_DIR_NAME = '.bionic-remote';
 function parseArgs(argv) {
   const out = {
     port: null, host: null, bionicHome: null, cdpPort: null,
-    harness: null, openaiBase: null, openaiKey: null,
+    harness: null, openaiBase: null, openaiKey: null, openaiExtraBody: null,
+    openaiReasoningLevels: null, openaiReasoningEffort: null,
     cliCommand: null, cliCwd: null, cliTimeout: null,
     claudeCommand: null, claudeCwd: null, claudeModel: null, claudePermissionMode: null, claudeTimeout: null,
+    claudeEffort: null, claudeModels: null, claudeExtraArgs: [],
     codexCommand: null, codexCwd: null, codexModel: null, codexTimeout: null,
+    codexModels: null, codexReasoningEffort: null, codexExtraArgs: [],
+    dshCommand: null, dshCwd: null, dshProfile: null, dshPermissionMode: null, dshApprovalPolicy: null, dshTimeout: null, dshAddDirs: [], dshExtraArgs: [],
+    agyCommand: null, agyCwd: null, agyModel: null, agyModels: null, agyEffort: null, agyMode: null, agyTimeout: null, agyAddDirs: [], agyExtraArgs: [],
+    agySkipPermissions: false, agyArgPrompt: false,
+    geminiCommand: null, geminiCwd: null, geminiModel: null, geminiModels: null, geminiApprovalMode: null, geminiTimeout: null, geminiExtraArgs: [],
+    qwenCommand: null, qwenCwd: null, qwenModel: null, qwenModels: null, qwenApprovalMode: null, qwenTimeout: null, qwenExtraArgs: [],
+    opencodeCommand: null, opencodeCwd: null, opencodeModel: null, opencodeModels: null, opencodeAgent: null, opencodeTimeout: null, opencodeExtraArgs: [],
+    opencodeThinking: false,
     noDiscovery: false, tlsCert: null, tlsKey: null, rotateMasterKey: false, listAudit: null,
     help: false, listHarnesses: false, removedFlag: null,
     setPassword: undefined, clearPassword: false, listDevices: false, revokeDevice: null,
@@ -116,6 +132,56 @@ function parseArgs(argv) {
     else if (a === '--codex-cwd') out.codexCwd = argv[++i];
     else if (a === '--codex-model') out.codexModel = argv[++i];
     else if (a === '--codex-timeout') out.codexTimeout = Number(argv[++i]);
+    else if (a === '--codex-models') out.codexModels = argv[++i];
+    else if (a === '--codex-reasoning-effort') out.codexReasoningEffort = argv[++i];
+    else if (a === '--codex-extra-arg') out.codexExtraArgs.push(argv[++i]);
+    else if (a === '--claude-effort') out.claudeEffort = argv[++i];
+    else if (a === '--claude-models') out.claudeModels = argv[++i];
+    else if (a === '--claude-extra-arg') out.claudeExtraArgs.push(argv[++i]);
+    else if (a === '--dsh-command') out.dshCommand = argv[++i];
+    else if (a === '--dsh-cwd') out.dshCwd = argv[++i];
+    else if (a === '--dsh-profile') out.dshProfile = argv[++i];
+    else if (a === '--dsh-permission-mode') out.dshPermissionMode = argv[++i];
+    else if (a === '--dsh-approval-policy') out.dshApprovalPolicy = argv[++i];
+    else if (a === '--dsh-add-dir') out.dshAddDirs.push(argv[++i]);
+    else if (a === '--dsh-extra-arg') out.dshExtraArgs.push(argv[++i]);
+    else if (a === '--dsh-timeout') out.dshTimeout = Number(argv[++i]);
+    else if (a === '--agy-command') out.agyCommand = argv[++i];
+    else if (a === '--agy-cwd') out.agyCwd = argv[++i];
+    else if (a === '--agy-model') out.agyModel = argv[++i];
+    else if (a === '--agy-models') out.agyModels = argv[++i];
+    else if (a === '--agy-effort') out.agyEffort = argv[++i];
+    else if (a === '--agy-mode') out.agyMode = argv[++i];
+    else if (a === '--agy-add-dir') out.agyAddDirs.push(argv[++i]);
+    else if (a === '--agy-extra-arg') out.agyExtraArgs.push(argv[++i]);
+    else if (a === '--agy-timeout') out.agyTimeout = Number(argv[++i]);
+    else if (a === '--agy-skip-permissions') out.agySkipPermissions = true;
+    else if (a === '--agy-arg-prompt') out.agyArgPrompt = true;
+    else if (a === '--gemini-command') out.geminiCommand = argv[++i];
+    else if (a === '--gemini-cwd') out.geminiCwd = argv[++i];
+    else if (a === '--gemini-model') out.geminiModel = argv[++i];
+    else if (a === '--gemini-models') out.geminiModels = argv[++i];
+    else if (a === '--gemini-approval-mode') out.geminiApprovalMode = argv[++i];
+    else if (a === '--gemini-extra-arg') out.geminiExtraArgs.push(argv[++i]);
+    else if (a === '--gemini-timeout') out.geminiTimeout = Number(argv[++i]);
+    else if (a === '--qwen-command') out.qwenCommand = argv[++i];
+    else if (a === '--qwen-cwd') out.qwenCwd = argv[++i];
+    else if (a === '--qwen-model') out.qwenModel = argv[++i];
+    else if (a === '--qwen-models') out.qwenModels = argv[++i];
+    else if (a === '--qwen-approval-mode') out.qwenApprovalMode = argv[++i];
+    else if (a === '--qwen-extra-arg') out.qwenExtraArgs.push(argv[++i]);
+    else if (a === '--qwen-timeout') out.qwenTimeout = Number(argv[++i]);
+    else if (a === '--opencode-command') out.opencodeCommand = argv[++i];
+    else if (a === '--opencode-cwd') out.opencodeCwd = argv[++i];
+    else if (a === '--opencode-model') out.opencodeModel = argv[++i];
+    else if (a === '--opencode-models') out.opencodeModels = argv[++i];
+    else if (a === '--opencode-agent') out.opencodeAgent = argv[++i];
+    else if (a === '--opencode-extra-arg') out.opencodeExtraArgs.push(argv[++i]);
+    else if (a === '--opencode-timeout') out.opencodeTimeout = Number(argv[++i]);
+    else if (a === '--opencode-thinking') out.opencodeThinking = true;
+    else if (a === '--openai-extra-body') out.openaiExtraBody = argv[++i];
+    else if (a === '--openai-reasoning-levels') out.openaiReasoningLevels = argv[++i];
+    else if (a === '--openai-reasoning-effort') out.openaiReasoningEffort = argv[++i];
     else if (a === '--no-discovery') out.noDiscovery = true;
     else if (a === '--tls-cert') out.tlsCert = argv[++i];
     else if (a === '--tls-key') out.tlsKey = argv[++i];
@@ -150,7 +216,11 @@ Options:
   --port <n>           Port to listen on (default ${DEFAULT_PORT}, env BRIDGE_PORT)
   --host <addr>        Fixed single bind (default: 127.0.0.1 plus separate Tailscale and Wi-Fi
                        listeners switched in the Connections window), env BRIDGE_HOST
-  --harness <id>       Harness adapter: bionic | claude | codex | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
+  --harness <id>       Harness adapter: bionic | claude | codex | deepseek | antigravity | gemini |
+                       qwen | opencode | openai | cli | auto (default bionic, env POCKETHARNESS_HARNESS).
+                       'auto' probes this PC: explicitly configured CLI command → Bionic data →
+                       first CLI on PATH (claude, codex, dsh, agy, gemini, qwen, opencode) →
+                       local OpenAI-compatible server.
   --list-harnesses     Print the available harness adapters and exit
   --set-password [pw]  Set the remote-control password (asked on stdin when omitted)
   --clear-password     Remove the remote-control password
@@ -167,22 +237,82 @@ Bionic adapter options:
   --bionic-home <dir>  LM Studio data dir (default ~/.lmstudio, env BIONIC_HOME)
   --cdp-port <n>       Bionic remote-debugging port (default 9222, env BIONIC_CDP_PORT)
 
-OpenAI-compatible adapter options (LM Studio Server, Ollama, llama.cpp, OpenAI, ...):
+OpenAI-compatible adapter options (LM Studio Server, Ollama, llama.cpp, OpenAI, DeepSeek API, ...):
   --openai-base <url>  Server base URL (default http://127.0.0.1:1234/v1, env OPENAI_BASE_URL)
   --openai-key <key>   API key (env OPENAI_API_KEY)
+  --openai-extra-body <json>        JSON merged into every chat request (e.g. chat_template_kwargs)
+  --openai-reasoning-levels <list>  Enable the reasoning picker, e.g. low,medium,high (sent as reasoning_effort)
+  --openai-reasoning-effort <level> Default reasoning_effort for new chats
 
 Claude Code adapter options (--harness claude):
   --claude-command <cmd>         Claude Code CLI command (default: claude, env POCKETHARNESS_CLAUDE_COMMAND)
   --claude-cwd <dir>             Working directory (env POCKETHARNESS_CLAUDE_CWD)
   --claude-model <name>          Default model: sonnet | opus | haiku | full name
+  --claude-models <list>         Comma-separated models shown in the app picker (default: sonnet,opus,haiku)
   --claude-permission-mode <m>   default | acceptEdits | plan | bypassPermissions (default: acceptEdits)
+  --claude-effort <level>        low | medium | high | xhigh | max (default: the CLI default)
+  --claude-extra-arg <arg>       Extra argument passed to the CLI (repeatable)
   --claude-timeout <sec>         Timeout per prompt in seconds (default 600)
 
 Codex CLI adapter options (--harness codex):
   --codex-command <cmd>          Codex CLI command (default: codex, env POCKETHARNESS_CODEX_COMMAND)
   --codex-cwd <dir>              Working directory (env POCKETHARNESS_CODEX_CWD)
   --codex-model <name>           Model passed as --model (default: the CLI default)
+  --codex-models <list>          Comma-separated models shown in the app picker (default: none)
+  --codex-reasoning-effort <l>   low | medium | high | xhigh | max (--effort or -c model_reasoning_effort)
+  --codex-extra-arg <arg>        Extra argument passed to the CLI (repeatable)
   --codex-timeout <sec>          Timeout per prompt in seconds (default 600)
+
+DeepSeek Harness adapter options (--harness deepseek):
+  --dsh-command <cmd>            dsh command (default: dsh; npm i -g @deepseek-ai/dsh)
+  --dsh-cwd <dir>                Working directory (also fixes which sessions can be resumed)
+  --dsh-profile <name>           dsh profile (default: headless)
+  --dsh-permission-mode <preset> Passed as --permission-mode (configured dsh preset)
+  --dsh-approval-policy <p>      ask | never
+  --dsh-add-dir <path>           Extra writable directory (repeatable, absolute path)
+  --dsh-extra-arg <arg>          Extra argument passed to dsh (repeatable)
+  --dsh-timeout <sec>            Timeout per prompt in seconds (default 600)
+
+Antigravity CLI adapter options (--harness antigravity):
+  --agy-command <cmd>            agy command (default: agy)
+  --agy-cwd <dir>                Working directory
+  --agy-model <slug>             Default model (see 'agy models')
+  --agy-models <list>            Comma-separated models added to the picker (agy models is probed too)
+  --agy-effort <level>           low | medium | high | xhigh | max
+  --agy-mode <mode>              accept-edits | auto | plan
+  --agy-skip-permissions         Pass --dangerously-skip-permissions (approve all tools)
+  --agy-add-dir <path>           Add a directory to the workspace (repeatable)
+  --agy-arg-prompt               Use 'agy -p <prompt>' instead of stream-json stdin prompts
+  --agy-extra-arg <arg>          Extra argument passed to agy (repeatable)
+  --agy-timeout <sec>            Timeout per prompt in seconds (default 600)
+
+Gemini CLI adapter options (--harness gemini):
+  --gemini-command <cmd>         gemini command (default: gemini)
+  --gemini-cwd <dir>             Working directory
+  --gemini-model <name>          Default model
+  --gemini-models <list>         Comma-separated models shown in the app picker
+  --gemini-approval-mode <m>     default | auto_edit | yolo | plan (default: yolo)
+  --gemini-extra-arg <arg>       Extra argument passed to gemini (repeatable)
+  --gemini-timeout <sec>         Timeout per prompt in seconds (default 600)
+
+Qwen Code adapter options (--harness qwen):
+  --qwen-command <cmd>           qwen command (default: qwen)
+  --qwen-cwd <dir>               Working directory
+  --qwen-model <name>            Default model
+  --qwen-models <list>           Comma-separated models shown in the app picker
+  --qwen-approval-mode <m>       yolo | default | auto_edit | plan (default: yolo)
+  --qwen-extra-arg <arg>         Extra argument passed to qwen (repeatable)
+  --qwen-timeout <sec>           Timeout per prompt in seconds (default 600)
+
+OpenCode adapter options (--harness opencode):
+  --opencode-command <cmd>       opencode command (default: opencode)
+  --opencode-cwd <dir>           Working directory
+  --opencode-model <prov/model>  Default model (opencode models is probed for the picker)
+  --opencode-models <list>       Comma-separated models added to the picker
+  --opencode-agent <name>        Agent passed as --agent
+  --opencode-thinking            Show reasoning (--thinking)
+  --opencode-extra-arg <arg>     Extra argument passed to opencode (repeatable)
+  --opencode-timeout <sec>       Timeout per prompt in seconds (default 600)
 
 Generic CLI adapter options:
   --cli-command <cmd>  Command to run per prompt (prompt on stdin, stdout = answer; env POCKETHARNESS_CLI_COMMAND)
@@ -1653,10 +1783,14 @@ async function main() {
     adapter = await createAdapter({
       uploads,
       id: harnessId,
+      log: (m) => console.log(m),
       bionicHome: args.bionicHome || process.env.BIONIC_HOME || path.join(os.homedir(), '.lmstudio'),
       cdpPort: args.cdpPort || Number(process.env.BIONIC_CDP_PORT) || 9222,
       openaiBase: args.openaiBase || process.env.OPENAI_BASE_URL || 'http://127.0.0.1:1234/v1',
       openaiKey: args.openaiKey || process.env.OPENAI_API_KEY || '',
+      openaiExtraBody: args.openaiExtraBody || process.env.POCKETHARNESS_OPENAI_EXTRA_BODY || null,
+      openaiReasoningLevels: args.openaiReasoningLevels || process.env.POCKETHARNESS_OPENAI_REASONING_LEVELS || '',
+      openaiReasoningEffort: args.openaiReasoningEffort || process.env.POCKETHARNESS_OPENAI_REASONING_EFFORT || '',
       cliCommand: args.cliCommand || process.env.POCKETHARNESS_CLI_COMMAND || '',
       cliCwd: args.cliCwd || process.env.POCKETHARNESS_CLI_CWD || '',
       cliTimeoutMs: (args.cliTimeout || Number(process.env.POCKETHARNESS_CLI_TIMEOUT) || 600) * 1000,
@@ -1664,11 +1798,58 @@ async function main() {
       claudeCwd: args.claudeCwd || process.env.POCKETHARNESS_CLAUDE_CWD || '',
       claudeModel: args.claudeModel || process.env.POCKETHARNESS_CLAUDE_MODEL || '',
       claudePermissionMode: args.claudePermissionMode || process.env.POCKETHARNESS_CLAUDE_PERMISSION_MODE || '',
+      claudeEffort: args.claudeEffort || process.env.POCKETHARNESS_CLAUDE_EFFORT || '',
+      claudeModels: args.claudeModels || process.env.POCKETHARNESS_CLAUDE_MODELS || '',
+      claudeExtraArgs: args.claudeExtraArgs,
       claudeTimeoutMs: (args.claudeTimeout || Number(process.env.POCKETHARNESS_CLAUDE_TIMEOUT) || 600) * 1000,
       codexCommand: args.codexCommand || process.env.POCKETHARNESS_CODEX_COMMAND || '',
       codexCwd: args.codexCwd || process.env.POCKETHARNESS_CODEX_CWD || '',
       codexModel: args.codexModel || process.env.POCKETHARNESS_CODEX_MODEL || '',
+      codexModels: args.codexModels || process.env.POCKETHARNESS_CODEX_MODELS || '',
+      codexReasoningEffort: args.codexReasoningEffort || process.env.POCKETHARNESS_CODEX_REASONING_EFFORT || '',
+      codexExtraArgs: args.codexExtraArgs,
       codexTimeoutMs: (args.codexTimeout || Number(process.env.POCKETHARNESS_CODEX_TIMEOUT) || 600) * 1000,
+      dshCommand: args.dshCommand || process.env.POCKETHARNESS_DSH_COMMAND || '',
+      dshCwd: args.dshCwd || process.env.POCKETHARNESS_DSH_CWD || '',
+      dshProfile: args.dshProfile || process.env.POCKETHARNESS_DSH_PROFILE || '',
+      dshPermissionMode: args.dshPermissionMode || process.env.POCKETHARNESS_DSH_PERMISSION_MODE || '',
+      dshApprovalPolicy: args.dshApprovalPolicy || process.env.POCKETHARNESS_DSH_APPROVAL_POLICY || '',
+      dshAddDirs: args.dshAddDirs,
+      dshExtraArgs: args.dshExtraArgs,
+      dshTimeoutMs: (args.dshTimeout || Number(process.env.POCKETHARNESS_DSH_TIMEOUT) || 600) * 1000,
+      agyCommand: args.agyCommand || process.env.POCKETHARNESS_AGY_COMMAND || '',
+      agyCwd: args.agyCwd || process.env.POCKETHARNESS_AGY_CWD || '',
+      agyModel: args.agyModel || process.env.POCKETHARNESS_AGY_MODEL || '',
+      agyModels: args.agyModels || process.env.POCKETHARNESS_AGY_MODELS || '',
+      agyEffort: args.agyEffort || process.env.POCKETHARNESS_AGY_EFFORT || '',
+      agyMode: args.agyMode || process.env.POCKETHARNESS_AGY_MODE || '',
+      agySkipPermissions: args.agySkipPermissions || process.env.POCKETHARNESS_AGY_SKIP_PERMISSIONS === '1',
+      agyAddDirs: args.agyAddDirs,
+      agyExtraArgs: args.agyExtraArgs,
+      agyStreamInput: !args.agyArgPrompt && process.env.POCKETHARNESS_AGY_ARG_PROMPT !== '1',
+      agyTimeoutMs: (args.agyTimeout || Number(process.env.POCKETHARNESS_AGY_TIMEOUT) || 600) * 1000,
+      geminiCommand: args.geminiCommand || process.env.POCKETHARNESS_GEMINI_COMMAND || '',
+      geminiCwd: args.geminiCwd || process.env.POCKETHARNESS_GEMINI_CWD || '',
+      geminiModel: args.geminiModel || process.env.POCKETHARNESS_GEMINI_MODEL || '',
+      geminiModels: args.geminiModels || process.env.POCKETHARNESS_GEMINI_MODELS || '',
+      geminiApprovalMode: args.geminiApprovalMode !== null ? args.geminiApprovalMode : (process.env.POCKETHARNESS_GEMINI_APPROVAL_MODE || undefined),
+      geminiExtraArgs: args.geminiExtraArgs,
+      geminiTimeoutMs: (args.geminiTimeout || Number(process.env.POCKETHARNESS_GEMINI_TIMEOUT) || 600) * 1000,
+      qwenCommand: args.qwenCommand || process.env.POCKETHARNESS_QWEN_COMMAND || '',
+      qwenCwd: args.qwenCwd || process.env.POCKETHARNESS_QWEN_CWD || '',
+      qwenModel: args.qwenModel || process.env.POCKETHARNESS_QWEN_MODEL || '',
+      qwenModels: args.qwenModels || process.env.POCKETHARNESS_QWEN_MODELS || '',
+      qwenApprovalMode: args.qwenApprovalMode !== null ? args.qwenApprovalMode : (process.env.POCKETHARNESS_QWEN_APPROVAL_MODE || undefined),
+      qwenExtraArgs: args.qwenExtraArgs,
+      qwenTimeoutMs: (args.qwenTimeout || Number(process.env.POCKETHARNESS_QWEN_TIMEOUT) || 600) * 1000,
+      opencodeCommand: args.opencodeCommand || process.env.POCKETHARNESS_OPENCODE_COMMAND || '',
+      opencodeCwd: args.opencodeCwd || process.env.POCKETHARNESS_OPENCODE_CWD || '',
+      opencodeModel: args.opencodeModel || process.env.POCKETHARNESS_OPENCODE_MODEL || '',
+      opencodeModels: args.opencodeModels || process.env.POCKETHARNESS_OPENCODE_MODELS || '',
+      opencodeAgent: args.opencodeAgent || process.env.POCKETHARNESS_OPENCODE_AGENT || '',
+      opencodeThinking: args.opencodeThinking || process.env.POCKETHARNESS_OPENCODE_THINKING === '1',
+      opencodeExtraArgs: args.opencodeExtraArgs,
+      opencodeTimeoutMs: (args.opencodeTimeout || Number(process.env.POCKETHARNESS_OPENCODE_TIMEOUT) || 600) * 1000,
       dataDir: path.join(configPaths().dir, 'adapters'),
       log: (m) => console.log(m),
     });

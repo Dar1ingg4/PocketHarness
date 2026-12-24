@@ -13,11 +13,11 @@ List<Map<String, dynamic>> _maps(dynamic v) =>
     ((v as List?) ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
 String _str(dynamic v) => v == null ? '' : v.toString();
 
-const _monoStyle = TextStyle(
+TextStyle get _monoStyle => TextStyle(
   fontFamily: 'monospace',
   fontSize: 12.2,
   height: 1.42,
-  color: Color(0xFFD3DCE3),
+  color: CodeColor.base,
 );
 
 /// Renders one standalone (non-grouped) transcript block coming from the
@@ -397,7 +397,7 @@ class ReasoningTile extends StatelessWidget {
             padding: const EdgeInsets.only(top: 1, bottom: 8, right: 8),
             child: Text(
               text,
-              style: const TextStyle(fontSize: 13.2, height: 1.5, color: Color(0xFF8D99A2)),
+              style: TextStyle(fontSize: 13.2, height: 1.5, color: BColor.dim),
             ),
           ),
       ],
@@ -550,7 +550,7 @@ class ToolCallTile extends StatelessWidget {
         children.add(
           Text(
             shown,
-            style: _monoStyle.copyWith(color: isError ? const Color(0xFFFFA2A4) : const Color(0xFFD3DCE3)),
+            style: _monoStyle.copyWith(color: isError ? BColor.errorText : CodeColor.base),
           ),
         );
         final total = result['textChars'];

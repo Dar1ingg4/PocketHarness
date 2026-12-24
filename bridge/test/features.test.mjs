@@ -31,10 +31,10 @@ function freePort() {
   });
 }
 
-async function startGateway({ harness, env = {}, provision = true }) {
+async function startGateway({ harness, extraArgs = [], env = {}, provision = true }) {
   const port = await freePort();
   const home = env.POCKETHARNESS_HOME || fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-feat-'));
-  const child = spawn(process.execPath, [BRIDGE, '--port', String(port), '--host', '127.0.0.1', '--harness', harness], {
+  const child = spawn(process.execPath, [BRIDGE, '--port', String(port), '--host', '127.0.0.1', '--harness', harness, ...extraArgs], {
     env: { ...process.env, POCKETHARNESS_HOME: home, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -185,7 +185,8 @@ test('upload store: save, read, sanitize, remove, cleanup', () => {
 
 test('Gateway: uploads, queue and new control actions are capability- and scope-gated', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-feat-'));
-  const g = await startGateway({ harness: 'cli', env: { POCKETHARNESS_HOME: home } });
+  // The OpenAI-compatible adapter is a plain chat harness: no queue, attachments or shell mode.
+  const g = await startGateway({ harness: 'openai', extraArgs: ['--openai-base', 'http://127.0.0.1:9/v1'], env: { POCKETHARNESS_HOME: home } });
   try {
     // capabilities of a harness without queue/attachments/shellMode
     const h = await api(g.base, 'GET', '/api/health');
@@ -465,14 +466,22 @@ test('Gateway: user storage, host storage and attachment permissions', async () 
     assert.equal(r.data.error.code, 'insufficient_scope');
     assert.ok(r.data.error.message.includes('hostFiles'));
 
-    // upload: the scope check passes ("userFiles"), the cli harness has no attachments capability
+    // upload: the scope check passes ("userFiles") and the cli harness supports attachments
     const up = await fetch(`${g.base}/api/uploads`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${userToken}`, 'Content-Type': 'text/plain', 'X-File-Name': 'second.txt' },
       body: 'hello',
     });
-    assert.equal(up.status, 400);
-    assert.equal((await up.json()).error.code, 'not_supported');
+    assert.equal(up.status, 200);
+    const upJson = await up.json();
+    assert.equal(upJson.ok, true);
+    assert.equal(upJson.upload.name, 'second.txt');
+    // the uploaded file is listed in the user storage and can be removed
+    r = await api(g.base, 'GET', '/api/user-files', { token: userToken });
+    assert.equal(r.data.files.length, 2);
+    assert.ok(r.data.files.some((f) => f.id === upJson.upload.id));
+    r = await api(g.base, 'POST', '/api/user-files/remove', { token: userToken, body: { id: upJson.upload.id } });
+    assert.equal(r.status, 200);
 
     // hostFiles device cannot touch the user storage
     r = await api(g.base, 'GET', '/api/user-files', { token: hostToken });

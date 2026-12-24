@@ -113,6 +113,17 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   preview (sample button, link text, dot, hex value). **Apply** recolours the
   whole app (buttons, links, selection, indicators); **Cancel** keeps the
   previous colour.
+- **Themes and text colour** (Settings → Appearance): four theme cards with a
+  mini preview — **System** (follows the phone's light/dark switch live),
+  **Light**, **Dark** and **Custom**; with Custom selected a **Customise theme**
+  button opens an editor with a live chat preview and three colour slots —
+  **Background**, **Panel** and **Text colour** (the same palette pop-up with a
+  saturation/brightness field, hue bar and preview). **Text colour** is a
+  separate row of presets (Default, White, Soft grey, Warm, Blue tint, Pink
+  tint) plus a rainbow **Custom colour** slot with the same palette; secondary
+  text (dim/muted) is derived from the picked colour automatically. The light
+  theme also recolours syntax highlighting, diffs, the limits cards and the
+  status-bar icons; the AMOLED black switch is shown in dark themes only.
 - **Voice dictation** (microphone): dictates into the composer using the
   phone's speech recognizer; works with existing text and appends to it. When
   the recognizer refuses with `error_permission`, the app finds out why — its
@@ -381,7 +392,30 @@ live addresses.
 ### 2. Choose a harness
 
 One harness per gateway process; pick it with `--harness` (or
-`POCKETHARNESS_HARNESS`).
+`POCKETHARNESS_HARNESS`). Rather not pick at all? Run with `--harness auto` and
+the gateway finds what is installed on the PC itself.
+
+<details>
+<summary><b>Auto-detect</b> (<code>--harness auto</code>)</summary>
+
+The gateway picks the adapter by what is on the PC and logs
+`[auto] harness: <id> — <reason>`:
+
+1. a CLI command given explicitly (`--claude-command`, `--dsh-command`,
+   `--agy-command`, `--gemini-command`, `--qwen-command`, `--opencode-command`);
+2. Bionic data (`~/.lmstudio/apps/bionic`, or `--bionic-home`);
+3. the first CLI on `PATH`, in priority order: `claude`, `codex`, `dsh`, `agy`,
+   `gemini`, `qwen`, `opencode`;
+4. a local OpenAI-compatible server on `127.0.0.1:1234/v1` (LM Studio) or
+   `127.0.0.1:11434/v1` (Ollama).
+
+If nothing is found, the gateway exits with a hint on what to install or pass
+as a flag.
+
+```sh
+node bridge/bridge.mjs --harness auto
+```
+</details>
 
 <details>
 <summary><b>LM Studio Bionic</b> (<code>--harness bionic</code>, default)</summary>
@@ -474,6 +508,117 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   started fresh for every prompt, so keep conversation state inside the command
   if you need it.
 </details>
+
+<details>
+<summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
+
+Runs `dsh --profile headless --json` for every prompt (the prompt goes to
+stdin) and parses its NDJSON events: reasoning, text, tool calls with results,
+the session (`--session-id` continues the conversation), step statuses and the
+final result. Model and permissions are configured in `dsh` itself.
+
+```sh
+node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
+node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
+```
+
+- Options: `--dsh-command <cmd>` (default `dsh`), `--dsh-cwd <dir>`,
+  `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
+  `--dsh-add-dir <dir>` (repeatable), `--dsh-extra-arg <arg>` (repeatable),
+  `--dsh-timeout <sec>`.
+- Supports the send queue, attachments (phone uploads and host storage) and
+  Stop.
+- Chats live in `~/.pocketharness/adapters/deepseek.json`.
+</details>
+
+<details>
+<summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
+
+Runs `agy --input-format stream-json --output-format stream-json`, sends the
+prompt as a JSON user event on stdin and parses the `init` / `step_update` /
+`result` stream: text (deltas are joined), tool steps with results, turn
+duration and usage. Models come from `agy models` (refreshed when the app opens
+the model picker); the conversation continues by its id (`--conversation`).
+
+```sh
+node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
+node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
+```
+
+- Options: `--agy-command <cmd>` (default `agy`), `--agy-cwd <dir>`,
+  `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
+  `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
+  `--agy-arg-prompt` (pass the prompt as a `-p` argument instead of
+  stream-json), `--agy-extra-arg <arg>`, `--agy-timeout <sec>`.
+- Supports the model and reasoning pickers, the send queue, attachments and
+  Stop.
+</details>
+
+<details>
+<summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
+
+Runs `gemini --output-format stream-json` (the prompt goes to stdin, which is
+the CLI's headless mode) and parses `init` / `message` / `tool_use` /
+`tool_result` / `error` / `result` events: answer deltas are joined, tool calls
+are shown with results, usage and duration go into the turn summary. The
+conversation continues with `--resume <session_id>`.
+
+```sh
+node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
+node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
+```
+
+- Options: `--gemini-command <cmd>` (default `gemini`), `--gemini-cwd <dir>`,
+  `--gemini-model <name>`, `--gemini-models a,b,c` (list offered in the app),
+  `--gemini-approval-mode default|auto_edit|yolo|plan` (default `yolo`),
+  `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
+  `--gemini-timeout <sec>`.
+- Supports the model picker (when `--gemini-model`/`--gemini-models` are set),
+  the send queue, attachments and Stop.
+</details>
+
+<details>
+<summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
+
+Runs `qwen --output-format stream-json` (the prompt goes to stdin) and
+understands two event shapes: Claude-like (`system` / `assistant` / `user` /
+`result` — reasoning, text, tool_use/tool_result, usage) and Gemini-like
+(`init` / `message` / `tool_use` / `tool_result` / `error`). The conversation
+continues with `--resume <session_id>`.
+
+```sh
+node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
+node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
+```
+
+- Options: `--qwen-command <cmd>` (default `qwen`), `--qwen-cwd <dir>`,
+  `--qwen-model <name>`, `--qwen-models a,b,c`,
+  `--qwen-approval-mode yolo|auto-edit|...` (default `yolo` → `--yolo`),
+  `--qwen-extra-arg <arg>`, `--qwen-timeout <sec>`.
+- Supports the model picker (when a model is set), the send queue, attachments
+  and Stop.
+</details>
+
+<details>
+<summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
+
+Runs `opencode run --format json` (the prompt goes to stdin) and parses JSONL
+events `step_start` / `text` / `reasoning` / `tool_use` / `step_finish` /
+`error`. Models come from `opencode models` (`provider/model`), the
+conversation continues with `-s <sessionID>`, attachments are passed with
+`-f <file>`.
+
+```sh
+node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
+node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
+```
+
+- Options: `--opencode-command <cmd>` (default `opencode`), `--opencode-cwd
+  <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
+  `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
+  <sec>`.
+- Supports the model picker, the send queue, attachments and Stop.
+</details>
 
 ### 3. Phone — install the app
 
@@ -645,6 +790,8 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 `unexpected_arguments`, `dialog_not_found`, `rename_input_not_found`,
 `save_button_not_found`, `host_file_not_found`, `host_path_not_found`,
 `host_file_not_a_file`, `host_file_too_large`, `host_file_unreadable`,
+`bad_reasoning_level`, `level_required`, `attachment_missing`,
+`attachment_write_failed`, `text_too_long`,
 `host_path_not_a_directory`, `host_path_denied`, `outside_roots`,
 `host_roots_unavailable`, `path_required`.
 
@@ -732,23 +879,35 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   A message sent while the session is busy is queued by Bionic; Stop interrupts
   only the current turn. Bionic must run with `--remote-debugging-port=9222`
   for control (otherwise view-only).
-- **Attachments** exist for the Bionic adapter only; other adapters report
-  `not_supported` and the app hides the paperclip. Uploading from the phone and
-  attaching user-storage files need the `userFiles` permission; browsing the PC
-  in host storage and attaching files from it need `hostFiles`. A device that
-  was paired before these permissions existed keeps working for everything else
-  and shows a hint in the Attach files sheet until the PC ticks the permissions
-  on the admin page.
+- **Attachments** work with Bionic, Claude, Codex, DeepSeek Harness,
+  Antigravity, Gemini, Qwen, OpenCode and the generic CLI adapter; the
+  OpenAI-compatible API does not support them (`not_supported`, the paperclip
+  is hidden). Uploading from the phone and attaching user-storage files need
+  the `userFiles` permission; browsing the PC in host storage and attaching
+  files from it need `hostFiles`. A device that was paired before these
+  permissions existed keeps working for everything else and shows a hint in the
+  Attach files sheet until the PC ticks the permissions on the admin page.
+  CLI adapters copy attachments into `~/.pocketharness/adapters/files/<session>/`
+  under readable names and list their paths in the prompt (OpenCode also
+  passes `-f <file>`); limits are 8 files and 30 MB per message.
 - **Usage limits** come from the Bionic cloud account cache
   (`~/.lmstudio/apps/bionic/.internal/cloud-account.json`), which Bionic itself
   refreshes while it runs. Without a signed-in cloud account the sheet says
   there is no billing data yet.
-- **Send queue / shell mode** exist for the Bionic adapter only;
-  other adapters report `not_supported` and the app hides those controls.
-  Editing, Send now and Steer need the desktop UI, so messages that carry
-  attachments can only be removed from the queue from the phone (Bionic
-  re-inserts attachment chips only for composer text). Changing the shell mode
-  needs the `admin` permission; a `send`-only device gets a clear message.
+- **Send queue** works with every adapter except the OpenAI-compatible API:
+  for the CLI adapters (Claude, Codex, DeepSeek, Antigravity, Gemini, Qwen,
+  OpenCode, CLI) the gateway keeps the queue itself — a prompt sent while a
+  turn is running comes back with `queued: true`, the next item starts by
+  itself after a normal finish, and after Stop the queue waits for you.
+  Listing, editing, reordering, removing and **Send now** work wherever the
+  queue exists; **Steer** as a separate mode exists only for Bionic (CLI
+  adapters keep the flag, but the message still runs after the current turn).
+  **Shell mode** exists for the Bionic adapter only; other adapters report
+  `not_supported` and the app hides that button. With Bionic, editing, Send now
+  and Steer go through the desktop UI, so queued messages that carry
+  attachments can only be removed from the phone (Bionic re-inserts attachment
+  chips only for composer text). Changing the shell mode needs the `admin`
+  permission; a `send`-only device gets a clear message.
 - **Slash commands** follow the harness menu, so they exist for the Bionic
   adapter only. Compact, Archive and Fork run right away; Rename Session is
   filled from `/rename <new name>`; Code Review and Create/Install Skill open
@@ -803,19 +962,42 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   administrator rights; a localized netsh output may hide the rule check) or
   the listener could not start (port is taken). Only IPv4 addresses are used.
 - **OpenAI-compatible adapter:** plain chat — chats live in the gateway's JSON
-  file, not in the server; no approvals, tools or projects. `reasoning` and the
-  reasoning-effort parameter are not sent.
-- **CLI adapter:** one process per prompt; conversation memory depends on the
-  command you run. No approvals or model list.
+  file, not in the server; no approvals, tools, queue or attachments. Extra
+  request fields can be added with `--openai-extra-body '{...}'` (env
+  `POCKETHARNESS_OPENAI_EXTRA_BODY`), and reasoning levels
+  (`--openai-reasoning-levels low,medium,high`, env
+  `POCKETHARNESS_OPENAI_REASONING_LEVELS`, default
+  `--openai-reasoning-effort`) turn on the reasoning picker in the app — the
+  chosen level is sent as `reasoning_effort`. For example the DeepSeek API:
+  `--harness openai --openai-base https://api.deepseek.com/v1 --openai-key sk-...`.
+- **CLI adapter:** one process per prompt (the prompt goes to stdin and to
+  `POCKETHARNESS_PROMPT`); conversation memory depends on the command you run.
+  Queue and attachments are supported; no approvals or model list.
 - **Claude / Codex adapters:** one CLI process per prompt (queued one after
   another while a turn is running; Stop kills the process tree). Conversation
   state is resumed through the CLI's session id (`--resume` / `codex exec
-  resume`). Claude offers the three model aliases `sonnet`, `opus`, `haiku`;
-  Codex uses the CLI default model unless `--codex-model` is set. No projects,
-  approvals cards or attachments; chats live in
+  resume`). Claude offers the three model aliases `sonnet`, `opus`, `haiku`,
+  the list can be extended with `--claude-models a,b`, and effort is passed as
+  `--effort low|medium|high|xhigh|max` (`--claude-effort`); Codex uses the CLI
+  default model unless `--codex-model` is set, `--codex-models a,b` adds a model
+  list, and `--effort` is used when `codex exec --help` knows it (otherwise
+  `-c model_reasoning_effort`). Queue and attachments are supported; no
+  projects or approvals cards; chats live in
   `~/.pocketharness/adapters/<id>.json`. Both CLIs run with the permissions of
   the PC user — `--claude-permission-mode acceptEdits` (default) lets Claude
   edit files in the working directory.
+- **DeepSeek Harness / Antigravity / Gemini / Qwen / OpenCode adapters:** one
+  CLI process per prompt; the prompt goes to **stdin** (multi-line arguments
+  are cut by `cmd.exe` on Windows, so the CLI must read the task from stdin:
+  `dsh --profile headless --json`, `agy --input-format stream-json`,
+  `gemini --output-format stream-json`, `qwen --output-format stream-json`,
+  `opencode run --format json`; Antigravity has `--agy-arg-prompt` for the
+  `-p` style). Queue and attachments are supported; no projects or approvals
+  cards. Model lists come from `agy models` and `opencode models`, for
+  Gemini/Qwen only when `--gemini-model`/`--gemini-models` or
+  `--qwen-model`/`--qwen-models` are given; reasoning is supported by
+  Antigravity (`--agy-effort`). The model for `dsh` stays configured in `dsh`
+  itself. Chats live in `~/.pocketharness/adapters/<id>.json`.
 - **LAN discovery** needs UDP on the same port number as HTTP and works within
   one broadcast domain; routers or phones that block broadcast may hide the
   PC — type the address instead. One-time pairing codes are single-use; the
@@ -847,11 +1029,15 @@ bridge/
   adapters/
     index.mjs             adapter registry + contract; --list-harnesses
     bionic.mjs            LM Studio Bionic (SQLite read-only + CDP control)
-    claude.mjs            Claude Code CLI adapter (stream-json, resume, model aliases)
-    codex.mjs             OpenAI Codex CLI adapter (codex exec --json, resume)
-    openai.mjs            OpenAI-compatible /v1/chat/completions adapter
+    claude.mjs            Claude Code CLI adapter (stream-json, resume, model aliases, --effort)
+    codex.mjs             OpenAI Codex CLI adapter (codex exec --json, resume, effort, model list)
+    deepseek.mjs          DeepSeek Harness CLI (dsh --profile headless --json, NDJSON, resume)
+    antigravity.mjs       Google Antigravity CLI (stream-json, models from agy models, effort, conversations)
+    gemini.mjs            Gemini CLI and Qwen Code CLI (stream-json, stdin prompt, resume)
+    opencode.mjs          OpenCode CLI (run --format json, models from opencode models, -f attachments)
+    openai.mjs            OpenAI-compatible /v1/chat/completions adapter (extra body, reasoning)
     cli.mjs               generic command-line adapter
-    agentcli.mjs          shared runner for CLI harnesses (process per prompt, JSONL events, blocks, interrupt)
+    agentcli.mjs          shared runner for CLI harnesses: process per prompt, JSONL, queue, attachments, reasoning, interrupt
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
   auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
@@ -896,7 +1082,8 @@ lib/
   l10n.dart               UI localization engine (English source keys, {0} placeholders, System + per-language picker)
   l10n/*.dart             translation tables: ru, uk, de, fr, es, it, pt, pl, tr, vi, id, ja, ko, zh (add a file + a table entry for a new language)
   widgets/l10n_text.dart  drop-in Text widget that translates its string at build time
-  theme.dart              palette
+  theme.dart              palette (dark, AMOLED, light, custom) and theme previews for the cards
+  theme_controller.dart   theme, accent colour, text colour and font scale preferences (SharedPreferences)
   screens/                connect / qr_scan (camera QR scanner) / access_pending / home (sidebar) / session (transcript + composer)
   widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets,
                           voice problem dialog (fix for error_permission), brand_logo.dart (emblem + wide lockup)

@@ -10,6 +10,11 @@
 import fs from 'node:fs';
 
 const argv = process.argv.slice(2);
+// The adapter probes `codex exec --help` once to see whether --effort exists.
+if (argv.includes('--help') || argv.includes('-h')) {
+  process.stdout.write('Usage: codex exec [OPTIONS]\n  --json  JSONL output\n  --effort <level>  reasoning effort\n');
+  process.exit(0);
+}
 if (process.env.MOCK_ARGS_FILE) {
   try { fs.appendFileSync(process.env.MOCK_ARGS_FILE, JSON.stringify(argv) + '\n'); } catch {}
 }

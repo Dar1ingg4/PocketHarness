@@ -1,26 +1,51 @@
 /*
- * Shared base for JSON-lines CLI agent adapters (Claude Code, Codex CLI, …).
+ * Shared base for JSON-lines CLI agent adapters (Claude Code, Codex CLI,
+ * DeepSeek Harness, Antigravity, Gemini CLI, Qwen Code, OpenCode, generic CLI).
  *
  * The harness CLI is started once per prompt, its stdout is parsed line by
- * line as JSON events, and an adapter-specific onEvent(ev, api) callback turns
- * those events into PocketHarness transcript blocks:
+ * line as JSON events (or, in `plain` mode, kept as raw text), and an
+ * adapter-specific onEvent(ev, api) callback turns those events into
+ * PocketHarness transcript blocks:
  *   api.append(block)            append a block (user / assistant / toolResult / error / interrupted / turnSummary)
  *   api.attachResult(callId, r)  attach a tool result to the toolCall segment with that id
- *   api.setResumeId(id)          remember the harness session id for the next --resume
+ *   api.setResumeId(id)          remember the harness session id for the next resume
  *   api.setContextTokens(n)      update the context-size hint of the session
  *   api.markText()               mark that a visible assistant text was emitted
  *   api.markError()              mark that an error block was emitted
+ *   api.hasText()                true when assistant text was already emitted in this turn
+ *   api.scratch                  plain object shared between the events of one turn
+ *
+ * Optional features, enabled by the adapter:
+ *   enableQueue        messages sent while a turn is running are queued on the
+ *                      gateway (queue capability) and run after the turn ends;
+ *                      the app can list, edit, delete, reorder, steer and
+ *                      "send now" them.
+ *   enableAttachments  phone uploads ({id}) and host files ({hostPath}) are
+ *                      copied to a temp folder with readable names and listed
+ *                      in the prompt so the agent can open them (attachments
+ *                      capability).
+ *   reasoningLevels    selectable reasoning levels (reasoning capability).
+ *   promptVia          'stdin' (prompt written to stdin), 'arg' (buildArgs puts
+ *                      it on the command line) or 'stdin-json' (one JSON user
+ *                      event on stdin, e.g. `agy --input-format stream-json`).
  *
  * Chats are stored in ~/.pocketharness/adapters/<id>.json. The prompt is sent
- * on stdin so long prompts never hit the Windows command-line limit.
+ * on stdin by default so long prompts never hit the Windows command-line limit.
  */
 
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
 import { adapterError } from './errors.mjs';
 import { JsonStore, newId, sessionMeta, titleFromText, sliceBlocks } from './store.mjs';
 
 const PROJECT_ID = 'no-project';
 const PROJECT_NAME = 'No Project';
+const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+const ATTACHMENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function blockPlainText(b) {
   if (!b || typeof b !== 'object') return '';
@@ -148,21 +173,80 @@ export function toolResultText(content) {
   try { return JSON.stringify(content); } catch { return String(content); }
 }
 
+/** Picks a human-readable hint (command, path, query…) out of tool parameters. */
+export function toolHint(input) {
+  if (!input || typeof input !== 'object') return typeof input === 'string' ? input : '';
+  const keys = ['command', 'CommandLine', 'cmd', 'path', 'file_path', 'filePath', 'TargetFile', 'target_file', 'AbsolutePath', 'pattern', 'query', 'url', 'Uri', 'description', 'prompt', 'task', 'name'];
+  for (const k of keys) {
+    const v = input[k];
+    if (typeof v === 'string' && v.trim()) return v;
+  }
+  for (const v of Object.values(input)) {
+    if (typeof v === 'string' && v.trim()) return v;
+  }
+  return '';
+}
+
+export function valueToText(v) {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+}
+
+function safeFileName(raw, fallback = 'file') {
+  let s = String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\\/:*?"<>|]/g, '_').trim();
+  s = s.replace(/^\.+/, '').replace(/[. ]+$/, '');
+  if (!s) s = fallback;
+  if (s.length > 100) {
+    const ext = path.extname(s).slice(0, 20);
+    s = s.slice(0, 100 - ext.length) + ext;
+  }
+  return s;
+}
+
+function removeOldAttachments(root) {
+  try {
+    const now = Date.now();
+    const walk = (dir, depth) => {
+      let names = [];
+      try { names = fs.readdirSync(dir); } catch { return; }
+      for (const name of names) {
+        const p = path.join(dir, name);
+        let st;
+        try { st = fs.statSync(p); } catch { continue; }
+        if (st.isDirectory() && depth < 2) { walk(p, depth + 1); continue; }
+        if (st.isFile() && now - st.mtimeMs > ATTACHMENT_MAX_AGE_MS) {
+          try { fs.unlinkSync(p); } catch {}
+        }
+      }
+    };
+    walk(root, 0);
+  } catch {}
+}
+
 /**
  * Creates a complete adapter around an agent CLI that prints JSON lines.
  * opts: { id, name, description, command, cwd, timeoutMs, dataDir, models,
- *         defaultModel, offlineHint, dataInfo, buildArgs({session, model, resumeId}),
- *         onEvent(ev, api), log }
+ *         defaultModel, reasoningLevels, defaultReasoning, offlineHint,
+ *         dataInfo, promptVia, plain, enableQueue, enableAttachments,
+ *         uploads, readHostFile, modelsProvider, buildArgs({session, model,
+ *         reasoning, resumeId, prompt, attachments}), onEvent(ev, api), log }
  */
 export function createAgentCliAdapter(opts) {
   const {
     id, name, description, command = '', cwd = '', timeoutMs = 10 * 60 * 1000, dataDir,
-    models = [], defaultModel = '', offlineHint = '', dataInfo = '', buildArgs, onEvent, log = () => {},
+    models = [], defaultModel = '', reasoningLevels = [], defaultReasoning = '',
+    offlineHint = '', dataInfo = '', buildArgs, onEvent, log = () => {},
+    promptVia = 'stdin', plain = false,
+    enableQueue = false, enableAttachments = false, uploads = null, readHostFile = null,
+    modelsProvider = null,
   } = opts;
   const store = new JsonStore(`${dataDir}/${id}.json`, () => ({ version: 1, sessions: {} }));
   const busy = new Map(); // sid -> entry
   let lastActiveSid = '';
   const baseCwd = cwd || process.cwd();
+  const attRoot = path.join(dataDir || path.join(os.tmpdir(), 'pocketharness-adapters'), 'files');
+  try { removeOldAttachments(attRoot); } catch {}
 
   function getSession(sid) {
     const d = store.load();
@@ -220,12 +304,82 @@ export function createAgentCliAdapter(opts) {
       else if (last.kind === 'assistant') preview = titleFromText((last.segments || []).map((x) => x.text || (x.call && x.call.title) || '').join(' '), 80);
       else if (last.kind === 'error') preview = titleFromText(last.message, 80);
     }
-    return sessionMeta(s, { status: busy.has(s.id) ? 'working' : 'idle', preview });
+    return sessionMeta(s, { status: busy.has(s.id) ? 'working' : 'idle', preview, queuedCount: Array.isArray(s.queue) ? s.queue.length : 0 });
   }
 
+  // ---- Attachments: phone uploads and PC host files -------------------------
+  function resolveAttachments(list, sid) {
+    if (!list.length) return { files: [], used: [] };
+    if (!enableAttachments) return { error: 'not_supported' };
+    if (list.length > MAX_ATTACHMENTS) return { error: 'too_many_attachments' };
+    const dir = path.join(attRoot, sid);
+    const files = [];
+    const used = [];
+    let total = 0;
+    for (const a of list) {
+      const hostPath = a && typeof a === 'object' && typeof a.hostPath === 'string' ? a.hostPath : '';
+      let displayName = '';
+      let mime = 'application/octet-stream';
+      let buf = null;
+      if (hostPath) {
+        if (!readHostFile) return { error: 'host_file_not_found', path: hostPath };
+        let hf;
+        try { hf = readHostFile(hostPath); } catch { hf = null; }
+        if (!hf || !hf.ok) return { error: (hf && hf.error) || 'host_file_not_found', path: hostPath };
+        displayName = hf.name || path.basename(hostPath);
+        mime = hf.mime || mime;
+        buf = hf.buffer;
+      } else {
+        const upId = typeof a === 'string' ? a : (a && typeof a.id === 'string' ? a.id : '');
+        const up = uploads && upId ? uploads.get(upId) : null;
+        if (!up) return { error: 'attachment_not_found', id: upId };
+        try { buf = fs.readFileSync(up.path); } catch { return { error: 'attachment_missing', id: upId }; }
+        displayName = up.name || 'file';
+        mime = up.mime || mime;
+        used.push(upId);
+      }
+      if (!Buffer.isBuffer(buf)) buf = Buffer.from(String(buf ?? ''), 'utf8');
+      total += buf.length;
+      if (total > MAX_ATTACHMENT_BYTES) return { error: 'attachments_too_large' };
+      const safe = safeFileName(displayName);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        const dest = path.join(dir, `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}-${safe}`);
+        fs.writeFileSync(dest, buf);
+        files.push({ name: safe, path: dest, size: buf.length, mime });
+      } catch (e) {
+        log(`[${id}] could not store attachment: ${e.message}`);
+        return { error: 'attachment_write_failed' };
+      }
+    }
+    return { files, used };
+  }
+
+  function promptWithAttachments(text, files) {
+    if (!files || !files.length) return text;
+    const lines = files.map((f) => `- ${f.name} (${f.mime}, ${f.size} bytes): ${f.path}`);
+    const header = 'Attached files saved on this PC (open them if you need their contents):';
+    const list = `${header}\n${lines.join('\n')}`;
+    return text && text.trim() ? `${text}\n\n${list}` : `${list}\n\nPlease look at the attached files.`;
+  }
+
+  // ---- One CLI process per turn ---------------------------------------------
   function runPrompt(sid, text, entry) {
     const s = getSession(sid);
-    const args = buildArgs({ session: s, model: s.model || defaultModel, resumeId: s.cliSessionId || null });
+    const attachments = entry.attachments || [];
+    const promptText = promptWithAttachments(text, attachments);
+    // cmd.exe truncates multi-line arguments on Windows, so argv prompts are flattened.
+    const promptForArgs = promptVia === 'arg' && process.platform === 'win32'
+      ? promptText.replace(/\r?\n/g, ' ')
+      : promptText;
+    const args = buildArgs({
+      session: s,
+      model: s.model || defaultModel,
+      reasoning: s.reasoning || defaultReasoning,
+      resumeId: s.cliSessionId || null,
+      prompt: promptForArgs,
+      attachments,
+    }) || [];
     const line = [command, ...args.map(shellQuote)].join(' ');
     const child = spawn(line, [], {
       shell: true,
@@ -242,10 +396,15 @@ export function createAgentCliAdapter(opts) {
       clearTimeout(entry.timer);
       if (busy.get(sid) === entry) busy.delete(sid);
       try { fn(); } catch (e) { log(`[${id}] finish error: ${e.message}`); }
+      if (!entry.closed) {
+        entry.closed = true;
+        try { afterTurn(sid, entry); } catch (e) { log(`[${id}] queue error: ${e.message}`); }
+      }
     };
 
     const api = {
       session: s,
+      scratch: {},
       append: (block) => { if (!entry.finished) appendBlock(sid, block); },
       attachResult: (callId, result) => (entry.finished ? false : attachToolResult(sid, callId, result)),
       setResumeId: (rid) => {
@@ -259,11 +418,18 @@ export function createAgentCliAdapter(opts) {
     };
 
     let stderr = '';
-    readLines(child.stdout, (l) => {
-      const ev = parseJsonLine(l);
-      if (!ev) return;
-      try { onEvent(ev, api); } catch (e) { log(`[${id}] event error: ${e.message}`); }
-    });
+    if (plain) {
+      readLines(child.stdout, (l) => {
+        if (entry.finished) return;
+        entry.plainText = entry.plainText ? `${entry.plainText}\n${l}` : l;
+      });
+    } else {
+      readLines(child.stdout, (l) => {
+        const ev = parseJsonLine(l);
+        if (!ev) return;
+        try { onEvent(ev, api); } catch (e) { log(`[${id}] event error: ${e.message}`); }
+      });
+    }
     readLines(child.stderr, (l) => { if (stderr.length < 4000) stderr += l + '\n'; });
 
     child.on('error', (e) => {
@@ -282,7 +448,10 @@ export function createAgentCliAdapter(opts) {
           return;
         }
         if (code === 0) {
-          if (!entry.sawText && !entry.sawError) {
+          if (plain) {
+            const text = String(entry.plainText || '').trim();
+            appendBlock(sid, { kind: 'assistant', id: newId(), segments: [{ type: 'text', text: text || '(no output)' }], model: null, at: Date.now() });
+          } else if (!entry.sawText && !entry.sawError) {
             appendBlock(sid, { kind: 'assistant', id: newId(), segments: [{ type: 'text', text: '(no output)' }], model: null, at: Date.now() });
           }
           return;
@@ -301,8 +470,16 @@ export function createAgentCliAdapter(opts) {
     });
 
     try {
-      child.stdin.write(text);
-      child.stdin.end();
+      if (promptVia === 'stdin-json') {
+        child.stdin.write(`${JSON.stringify({ event: 'user', message: { content: promptText } })}\n`);
+        child.stdin.end();
+      } else if (promptVia === 'arg') {
+        // The prompt is part of the command line built by buildArgs.
+        child.stdin.end();
+      } else {
+        child.stdin.write(promptText);
+        child.stdin.end();
+      }
     } catch { /* the process may have exited already */ }
 
     entry.timer = setTimeout(() => {
@@ -312,18 +489,82 @@ export function createAgentCliAdapter(opts) {
     if (entry.timer.unref) entry.timer.unref();
   }
 
+  // ---- Turns & queue ----------------------------------------------------------
+  function startPrompt(sid, item) {
+    const chips = (item.attachments || []).map((a) => ({ kind: 'attachment', name: a.name, size: a.size || 0 }));
+    const firstUser = !(store.load().sessions[sid]?.blocks || []).some((b) => b.kind === 'user');
+    store.update((d) => {
+      const ss = d.sessions[sid];
+      if (!ss) return;
+      ss.blocks.push({ kind: 'user', id: newId(), text: item.text || '', chips, images: [], at: Date.now() });
+      ss.updatedAt = Date.now();
+      if (firstUser) {
+        const titleText = item.text && item.text.trim() ? item.text : (chips[0] ? `[file] ${chips[0].name}` : 'New chat');
+        ss.title = titleFromText(titleText);
+        ss.explicitName = false;
+      }
+    });
+    const entry = {
+      child: null, timer: null, interrupted: false, timedOut: false, finished: false, closed: false,
+      sawText: false, sawError: false, plainText: '', attachments: item.attachments || [], sendNowNext: null,
+    };
+    busy.set(sid, entry);
+    lastActiveSid = sid;
+    runPrompt(sid, item.text || '', entry);
+  }
+
+  function pumpQueue(sid) {
+    if (!enableQueue || busy.has(sid)) return;
+    const s = store.load().sessions[sid];
+    if (!s || !Array.isArray(s.queue) || !s.queue.length) return;
+    const next = s.queue[0];
+    store.update((d) => {
+      const ss = d.sessions[sid];
+      if (ss && Array.isArray(ss.queue)) ss.queue.shift();
+      if (ss) ss.updatedAt = Date.now();
+    });
+    startPrompt(sid, next);
+  }
+
+  function afterTurn(sid, entry) {
+    if (!store.load().sessions[sid]) return;
+    if (entry.sendNowNext) { startPrompt(sid, entry.sendNowNext); return; }
+    // After a user Stop or a timeout the rest of the queue waits for the user.
+    if (entry.interrupted || entry.timedOut) return;
+    pumpQueue(sid);
+  }
+
+  function queueItems(s) {
+    return (Array.isArray(s.queue) ? s.queue : []).map((q) => ({
+      id: q.id,
+      type: 'userMessage',
+      text: q.text || '',
+      createdAt: q.createdAt || 0,
+      isSteering: !!q.isSteering,
+      attachments: Array.isArray(q.attachments) ? q.attachments.length : 0,
+    }));
+  }
+
   function newSession() {
     const now = Date.now();
     const sid = newId();
     store.update((d) => {
-      d.sessions[sid] = { id: sid, title: 'New chat', createdAt: now, updatedAt: now, model: defaultModel || null, blocks: [], cliSessionId: null };
+      d.sessions[sid] = {
+        id: sid, title: 'New chat', createdAt: now, updatedAt: now,
+        model: defaultModel || null, reasoning: null, blocks: [], cliSessionId: null, queue: [],
+      };
     });
     return sid;
   }
 
-  const capabilities = ['view', 'send', 'interrupt', 'models', 'newChat'].filter((c) => c !== 'models' || models.length > 0);
+  const capabilities = ['view', 'send', 'interrupt'];
+  if (models.length > 0 || defaultModel) capabilities.push('models');
+  if (reasoningLevels.length > 0) capabilities.push('reasoning');
+  capabilities.push('newChat');
+  if (enableAttachments) capabilities.push('attachments');
+  if (enableQueue) capabilities.push('queue');
 
-  return {
+  const adapter = {
     id,
     name,
     description,
@@ -435,7 +676,7 @@ export function createAgentCliAdapter(opts) {
             primaryLabel: lastActiveSid && busy.has(lastActiveSid) ? 'Interrupt' : 'Send',
             editorText: '',
             model: (active && active.model) || defaultModel || '',
-            reasoning: '',
+            reasoning: (active && active.reasoning) || defaultReasoning || '',
           },
           pending: null,
           tabs: [],
@@ -444,15 +685,23 @@ export function createAgentCliAdapter(opts) {
     },
 
     async controlModels({ sid = '' } = {}) {
+      let list = [...models];
+      if (modelsProvider) {
+        try {
+          const fresh = await modelsProvider();
+          if (Array.isArray(fresh) && fresh.length) list = [...new Set([...list, ...fresh])];
+        } catch {}
+      }
       const d = store.load();
-      const current = (sid && d.sessions[sid] && d.sessions[sid].model) || defaultModel || '';
-      const list = [...models];
+      const active = sid && d.sessions[sid] ? d.sessions[sid] : null;
+      const current = (active && active.model) || defaultModel || '';
       if (current && !list.includes(current)) list.unshift(current);
+      const reasoningCurrent = (active && active.reasoning) || defaultReasoning || '';
       return {
         ok: true,
         models: list.map((m) => ({ name: m, selected: m === current })),
-        reasoning: { current: '', levels: [] },
-        composer: { sessionId: sid || lastActiveSid, primaryLabel: '', editorText: '', model: current, reasoning: '' },
+        reasoning: { current: reasoningCurrent, levels: [...reasoningLevels] },
+        composer: { sessionId: sid || lastActiveSid, primaryLabel: '', editorText: '', model: current, reasoning: reasoningCurrent },
       };
     },
 
@@ -468,7 +717,7 @@ export function createAgentCliAdapter(opts) {
         return { ok: true, sessionId: nid };
       }
       if (action === 'model') {
-        if (!models.length) return { ok: false, error: 'not_supported' };
+        if (!models.length && !defaultModel) return { ok: false, error: 'not_supported' };
         const name = typeof body.name === 'string' ? body.name.trim() : '';
         if (!name) return { ok: false, error: 'name_required' };
         if (!sid) return { ok: false, error: 'sessionId_required' };
@@ -477,27 +726,41 @@ export function createAgentCliAdapter(opts) {
         return { ok: true, model: name };
       }
       if (action === 'reasoning') {
-        return { ok: false, error: 'not_supported' };
+        if (!reasoningLevels.length) return { ok: false, error: 'not_supported' };
+        const level = typeof body.level === 'string' ? body.level.trim() : '';
+        if (level && !reasoningLevels.includes(level)) return { ok: false, error: 'bad_reasoning_level' };
+        if (!sid) return { ok: false, error: 'sessionId_required' };
+        getSession(sid);
+        patchSession(sid, (s) => { s.reasoning = level || null; s.updatedAt = Date.now(); });
+        return { ok: true, reasoning: level };
       }
       if (action === 'prompt') {
         const text = typeof body.text === 'string' ? body.text : '';
-        if (!text.trim()) return { ok: false, error: 'text_required' };
+        const attList = Array.isArray(body.attachments) ? body.attachments : [];
+        if (!text.trim() && !attList.length) return { ok: false, error: 'text_required' };
         if (!sid) return { ok: false, error: 'sessionId_required' };
         if (text.length > 200000) return { ok: false, error: 'text_too_long' };
-        const s = getSession(sid);
-        if (busy.has(sid)) return { ok: false, error: 'session_busy' };
         if (!command) return { ok: false, error: `${id}_not_configured` };
-        const firstUser = !s.blocks.some((b) => b.kind === 'user');
-        store.update((d) => {
-          const ss = d.sessions[sid];
-          ss.blocks.push({ kind: 'user', id: newId(), text, chips: [], images: [], at: Date.now() });
-          ss.updatedAt = Date.now();
-          if (firstUser) { ss.title = titleFromText(text); ss.explicitName = false; }
-        });
-        const entry = { child: null, timer: null, interrupted: false, timedOut: false, finished: false, sawText: false, sawError: false };
-        busy.set(sid, entry);
-        lastActiveSid = sid;
-        runPrompt(sid, text, entry);
+        getSession(sid);
+        const resolved = resolveAttachments(attList, sid);
+        if (resolved.error) {
+          const out = { ok: false, error: resolved.error };
+          if (resolved.id) out.id = resolved.id;
+          if (resolved.path) out.path = resolved.path;
+          return out;
+        }
+        if (uploads) for (const upId of resolved.used) { try { uploads.remove(upId); } catch {} }
+        const item = { id: newId(), text, attachments: resolved.files, createdAt: Date.now(), isSteering: false };
+        if (busy.has(sid)) {
+          if (!enableQueue) return { ok: false, error: 'session_busy' };
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            if (!Array.isArray(ss.queue)) ss.queue = [];
+            ss.queue.push(item);
+          });
+          return { ok: true, queued: true, queuedUserTurnId: item.id };
+        }
+        startPrompt(sid, item);
         return { ok: true };
       }
       if (action === 'interrupt') {
@@ -508,6 +771,72 @@ export function createAgentCliAdapter(opts) {
           if (e) { e.interrupted = true; killProcessTree(e.child); stopped++; }
         }
         if (!stopped) return { ok: false, error: 'not_working' };
+        return { ok: true };
+      }
+      if (enableQueue && (action === 'queue_remove' || action === 'queue_edit' || action === 'queue_steer' || action === 'queue_move' || action === 'queue_send_now')) {
+        const qid = typeof body.queuedUserTurnId === 'string' ? body.queuedUserTurnId : '';
+        if (!sid) return { ok: false, error: 'sessionId_required' };
+        if (!qid) return { ok: false, error: 'queuedUserTurnId_required' };
+        const s = getSession(sid);
+        const queue = Array.isArray(s.queue) ? s.queue : [];
+        const idx = queue.findIndex((q) => q.id === qid);
+        if (action === 'queue_send_now' && !command) return { ok: false, error: `${id}_not_configured` };
+        if (idx < 0) return { ok: false, error: 'queue_item_gone' };
+        if (action === 'queue_edit') {
+          const nextText = typeof body.text === 'string' ? body.text.trim() : '';
+          if (!nextText) return { ok: false, error: 'queue_item_empty' };
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            const it = (ss.queue || []).find((q) => q.id === qid);
+            if (it) it.text = nextText;
+          });
+          return { ok: true };
+        }
+        if (action === 'queue_steer') {
+          const steering = !!body.steering;
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            const it = (ss.queue || []).find((q) => q.id === qid);
+            if (it) it.isSteering = steering;
+          });
+          return { ok: true, steering };
+        }
+        if (action === 'queue_move') {
+          const to = Number(body.toIndex);
+          if (!Number.isFinite(to)) return { ok: false, error: 'toIndex_required' };
+          const target = Math.max(0, Math.min(queue.length - 1, Math.trunc(to)));
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            const q = ss.queue || [];
+            const from = q.findIndex((x) => x.id === qid);
+            if (from < 0) return;
+            const [it] = q.splice(from, 1);
+            q.splice(target, 0, it);
+          });
+          return { ok: true };
+        }
+        if (action === 'queue_remove') {
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            ss.queue = (ss.queue || []).filter((q) => q.id !== qid);
+          });
+          return { ok: true };
+        }
+        // queue_send_now: interrupt the current turn and send this item right away.
+        if (!command) return { ok: false, error: `${id}_not_configured` };
+        const item = queue[idx];
+        store.update((d) => {
+          const ss = d.sessions[sid];
+          ss.queue = (ss.queue || []).filter((q) => q.id !== qid);
+        });
+        const cur = busy.get(sid);
+        if (cur) {
+          cur.sendNowNext = item;
+          cur.interrupted = true;
+          killProcessTree(cur.child);
+        } else {
+          startPrompt(sid, item);
+        }
         return { ok: true };
       }
       if (action === 'answer') {
@@ -525,4 +854,14 @@ export function createAgentCliAdapter(opts) {
       busy.clear();
     },
   };
+
+  if (enableQueue) {
+    adapter.queue = (pid, sid) => {
+      if (pid !== PROJECT_ID) throw adapterError(404, 'not_found', 'Project not found');
+      const s = getSession(sid);
+      return { ok: true, projectId: pid, sessionId: sid, items: queueItems(s) };
+    };
+  }
+
+  return adapter;
 }

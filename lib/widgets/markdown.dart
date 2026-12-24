@@ -7,7 +7,7 @@ import 'code_block.dart';
 
 MarkdownStyleSheet appMarkdownStyle(BuildContext context) {
   final base = TextStyle(fontSize: 15, height: 1.45, color: BColor.text);
-  const mono = TextStyle(
+  final mono = TextStyle(
     fontFamily: 'monospace',
     fontSize: 12.5,
     height: 1.4,

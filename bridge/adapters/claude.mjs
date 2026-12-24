@@ -10,7 +10,9 @@
  *
  * The CLI keeps the conversation; the adapter stores the Claude session id
  * (from init/result) and passes --resume <id> on the next prompt.
- * Capabilities: view, send, interrupt, models, newChat.
+ * Optional: --effort <low|medium|high|max> (reasoning levels), extra args.
+ * Capabilities: view, send, interrupt, models, reasoning, newChat,
+ * attachments, queue.
  */
 
 import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, truncate, collapseWs } from './agentcli.mjs';
@@ -19,12 +21,15 @@ import { newId } from './store.mjs';
 export const CLAUDE_MODELS = ['sonnet', 'opus', 'haiku'];
 export const CLAUDE_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 export const CLAUDE_DEFAULT_PERMISSION_MODE = 'acceptEdits';
+export const CLAUDE_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-export function buildClaudeArgs({ model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE, resumeId = '' } = {}) {
+export function buildClaudeArgs({ model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE, resumeId = '', effort = '', extraArgs = [] } = {}) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
   if (permissionMode) args.push('--permission-mode', permissionMode);
   if (model) args.push('--model', model);
+  if (effort) args.push('--effort', effort);
   if (resumeId) args.push('--resume', resumeId);
+  for (const a of extraArgs) args.push(a);
   return args;
 }
 
@@ -114,22 +119,30 @@ export function claudeOnEvent(ev, api) {
 
 export function createClaudeAdapter({
   command = 'claude', cwd = '', model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE,
-  timeoutMs = 10 * 60 * 1000, dataDir, log = () => {},
+  effort = '', models = null, extraArgs = [],
+  timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
 } = {}) {
   const mode = permissionMode || CLAUDE_DEFAULT_PERMISSION_MODE;
+  const modelList = Array.isArray(models) && models.length ? models : CLAUDE_MODELS;
   return createAgentCliAdapter({
     id: 'claude',
     name: 'Claude Code',
-    description: 'Claude Code CLI (claude -p --output-format stream-json): tools, model choice, conversation resume. Chats are stored locally by the gateway.',
+    description: 'Claude Code CLI (claude -p --output-format stream-json): tools, model choice, reasoning effort, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
     command: command || 'claude',
     cwd,
     timeoutMs,
     dataDir,
-    models: CLAUDE_MODELS,
+    uploads,
+    readHostFile,
+    models: modelList,
     defaultModel: model || '',
+    reasoningLevels: CLAUDE_REASONING_LEVELS,
+    defaultReasoning: effort || '',
+    enableAttachments: true,
+    enableQueue: true,
     offlineHint: 'is the Claude Code CLI installed and logged in? (--claude-command)',
     dataInfo: `Claude Code CLI: ${command || 'claude'}${cwd ? ` · cwd ${cwd}` : ''} · permission mode: ${mode}`,
-    buildArgs: ({ model: m, resumeId }) => buildClaudeArgs({ model: m, permissionMode: mode, resumeId }),
+    buildArgs: ({ model: m, reasoning, resumeId }) => buildClaudeArgs({ model: m, permissionMode: mode, resumeId, effort: reasoning || '', extraArgs }),
     onEvent: claudeOnEvent,
     log,
   });

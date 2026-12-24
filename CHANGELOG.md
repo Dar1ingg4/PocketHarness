@@ -4,6 +4,66 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.3.0
+
+### Harnesses
+
+- **New adapters:** **DeepSeek Harness CLI** (`--harness deepseek`, `dsh --profile
+  headless --json`), **Google Antigravity CLI** (`--harness antigravity`, `agy
+  --input-format stream-json`), **Gemini CLI** (`--harness gemini`), **Qwen
+  Code CLI** (`--harness qwen`) and **OpenCode CLI** (`--harness opencode`).
+  Each streams reasoning, text, tool calls with results, usage and turn
+  duration into the transcript, resumes the CLI session on follow-up prompts,
+  supports the send queue, phone/host attachments and Stop; model lists come
+  from `agy models` / `opencode models` (Antigravity refreshes them lazily),
+  reasoning levels from `--agy-effort`.
+- **Auto-detect on the PC:** `--harness auto` (env `POCKETHARNESS_HARNESS=auto`)
+  picks an adapter on its own — an explicitly configured CLI command, Bionic
+  data (`--bionic-home`), the first CLI on PATH (`claude`, `codex`, `dsh`, `agy`,
+  `gemini`, `qwen`, `opencode`) or a local OpenAI-compatible server
+  (`127.0.0.1:1234` / `:11434`). The gateway logs `[auto] harness: <id> —
+  <reason>`; if nothing is found it exits with a clear hint.
+- **Claude Code & Codex CLI:** reasoning effort (`--effort low|medium|high|xhigh|max`
+  for Claude via `--claude-effort`; Codex uses `--effort` when `codex exec
+  --help` knows it, otherwise `-c model_reasoning_effort`), optional model
+  lists (`--claude-models`, `--codex-models`), the send queue with edit /
+  reorder / remove / Send now, and attachments (phone uploads and host files
+  are copied into `~/.pocketharness/adapters/files/<session>/` and listed in
+  the prompt).
+- **Generic CLI & OpenAI-compatible adapters:** the CLI adapter gains the queue
+  and attachments; the OpenAI adapter gains `--openai-extra-body` (JSON merged
+  into every request) and `--openai-reasoning-levels` /
+  `--openai-reasoning-effort` (`reasoning_effort` is sent and the reasoning
+  picker appears in the app).
+- **Queue for CLI harnesses:** a prompt sent while a turn is running comes back
+  with `queued: true`; the next item starts by itself after a normal finish and
+  waits for the user after Stop. `queue_edit`, `queue_remove`, `queue_move`,
+  `queue_send_now`, `queue_steer` work on the gateway side.
+- **Attachments for CLI harnesses:** up to 8 files, 30 MB per message; host
+  storage files are read on send, phone uploads move out of user storage once
+  the agent has a copy.
+- Prompt text for Gemini / Qwen / OpenCode / DeepSeek / Antigravity is sent on
+  stdin, so multi-line tasks are not cut by `cmd.exe` on Windows.
+
+### Look & feel
+
+- **Themes** (Settings → Appearance): four cards with a mini preview —
+  **System** (follows the phone's light/dark switch live), **Light**, **Dark**
+  and **Custom**. Custom opens **Customise theme**: a live chat preview and
+  three colour slots (Background, Panel, Text colour) edited with the palette
+  pop-up; Apply saves, Cancel keeps the previous theme. The light palette
+  recolours the whole app, syntax highlighting, diffs, the limits cards and the
+  status-bar icons; AMOLED black is offered in dark themes only.
+- **Text colour**: presets (Default, White, Soft grey, Warm, Blue tint, Pink
+  tint) plus a rainbow custom slot with the palette pop-up and a live text
+  preview; secondary text (dim / muted) is derived from the picked colour.
+- New UI strings are translated into all 14 languages.
+
+### Docs
+
+- README (EN / RU), the 3-step guide and `--help` describe the new adapters,
+  `--harness auto` and the theme / text colour settings.
+
 ## 2.2.1
 
 ### Look & feel
