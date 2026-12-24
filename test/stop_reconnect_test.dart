@@ -193,6 +193,7 @@ Future<void> _settle(WidgetTester tester, [int frames = 6]) async {
 }
 
 Map<String, Object> _prefs({bool autoReconnect = false, bool held = false}) => {
+      'app_role_v1': 'user',
       'bridge_url': _kBase,
       'bridge_token': _kDeviceKey,
       'bridge_hostname': 'TestPC',

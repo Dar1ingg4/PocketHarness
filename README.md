@@ -12,6 +12,11 @@ The interface mirrors the harness sidebar, transcript and composer and is tuned
 for a phone: projects and chats, live transcript, Markdown, reasoning, tool
 calls, approvals, model picker, Stop, New Chat.
 
+It also works in reverse: pick the **host** role on the phone and the AI agent
+on the PC can work with the phone itself — screenshots, taps, typing, the UI
+tree and shell — through a built-in MCP server. See
+[Phone as a host](docs/phone-host.md).
+
 Free and open source (MIT). Free as in beer too: home Wi-Fi or Tailscale, no
 cloud, no accounts, no telemetry.
 
@@ -137,6 +142,29 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - Model chip → bottom sheet with model search, model list and reasoning levels
   (the set of levels depends on the model).
 - **New Chat** and opening a session in the desktop harness.
+
+**Phone as a host (reverse control)**
+
+- **Role picker on first launch:** *Control my PC* or *Use this phone from my
+  PC* (host). The role can be changed later from the menus (**Change role**).
+- **Host mode** turns the phone into a device the PC agent works on: the phone
+  dials the gateway over WebSocket (`/api/host/ws`, `host` permission) and
+  exposes its screen (JPEG screenshots), UI tree, taps / swipes / typing /
+  system keys (Accessibility) and shell inside the app sandbox. A first-run
+  pop-up explains what each Android permission is for; nothing is shared until
+  hosting starts.
+- **Host screen:** connection state, device card, Screen capture / Accessibility
+  / Shell permission cards (with the Android 13+ *Allow restricted settings*
+  hint and an App info button), the list of recent commands from the PC, Stop
+  hosting / Reconnect, Change role. When the PC stops or disconnects the host,
+  the phone shows *Stopped on the PC* and does not reconnect on its own.
+- **MCP server for the PC agent** (`bridge/mcp.mjs`, stdio, zero dependencies):
+  `phone_status`, `phone_screenshot`, `phone_ui`, `phone_tap`,
+  `phone_tap_text`, `phone_long_press`, `phone_swipe`, `phone_type`,
+  `phone_key`, `phone_shell`, `phone_open_app`. Any MCP-capable harness can use
+  it; the admin API it calls (`/api/admin/host*`) is loopback-only.
+- Guide: [docs/phone-host.md](docs/phone-host.md)
+  ([по-русски](docs/phone-host.ru.md)).
 
 **Remote access with a password**
 
@@ -290,11 +318,12 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 **In-app updates**
 
-- **Automatic checks**: on every app launch (unless **Settings → Updates →
-  Check for updates at startup** is turned off) the app quietly asks GitHub
-  Releases once in the background, and opening the swipe/burger menu refreshes
-  a stale answer silently (a failed check is retried after 10 s; a successful
-  answer is reused for 5 minutes). The last found release is cached on the
+- **Automatic checks**: on every app launch and then **every 4 hours** while
+  the app is running (unless **Settings → Updates → Check for updates
+  automatically** is turned off) the app quietly asks GitHub Releases in the
+  background, and opening the swipe/burger menu refreshes a stale answer
+  silently (a failed check is retried after 10 s; a successful answer is
+  reused for 5 minutes). The last found release is cached on the
   phone, so if one exists **Check for updates** in the Home sidebar and in the
   connect screen hosts drawer under **Add host** turns into **Update
   available** (accent icon, title and dot; installed and new versions in the
@@ -302,7 +331,7 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   when the check fails — and Home also shows an **Update available** banner
   above the chats. **✕** dismisses the banner until the next launch. Tapping
   either entry runs a fresh check; a network error never hides an update that
-  was already found. With the startup check off, only the manual button asks
+  was already found. With automatic checks off, only the manual button asks
   the release feed.
 - Tapping **Update** downloads the release APK inside the app with a progress
   bar and byte counter (Cancel works), stores it in
@@ -509,116 +538,226 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   if you need it.
 </details>
 
-<details>
-<summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
-
-Runs `dsh --profile headless --json` for every prompt (the prompt goes to
-stdin) and parses its NDJSON events: reasoning, text, tool calls with results,
-the session (`--session-id` continues the conversation), step statuses and the
-final result. Model and permissions are configured in `dsh` itself.
-
-```sh
-node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
-node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
-```
-
-- Options: `--dsh-command <cmd>` (default `dsh`), `--dsh-cwd <dir>`,
-  `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
-  `--dsh-add-dir <dir>` (repeatable), `--dsh-extra-arg <arg>` (repeatable),
-  `--dsh-timeout <sec>`.
-- Supports the send queue, attachments (phone uploads and host storage) and
-  Stop.
-- Chats live in `~/.pocketharness/adapters/deepseek.json`.
-</details>
-
-<details>
-<summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
-
-Runs `agy --input-format stream-json --output-format stream-json`, sends the
-prompt as a JSON user event on stdin and parses the `init` / `step_update` /
-`result` stream: text (deltas are joined), tool steps with results, turn
-duration and usage. Models come from `agy models` (refreshed when the app opens
-the model picker); the conversation continues by its id (`--conversation`).
-
-```sh
-node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
-node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
-```
-
-- Options: `--agy-command <cmd>` (default `agy`), `--agy-cwd <dir>`,
-  `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
-  `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
-  `--agy-arg-prompt` (pass the prompt as a `-p` argument instead of
-  stream-json), `--agy-extra-arg <arg>`, `--agy-timeout <sec>`.
-- Supports the model and reasoning pickers, the send queue, attachments and
-  Stop.
-</details>
-
-<details>
-<summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
-
-Runs `gemini --output-format stream-json` (the prompt goes to stdin, which is
-the CLI's headless mode) and parses `init` / `message` / `tool_use` /
-`tool_result` / `error` / `result` events: answer deltas are joined, tool calls
-are shown with results, usage and duration go into the turn summary. The
-conversation continues with `--resume <session_id>`.
-
-```sh
-node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
-node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
-```
-
-- Options: `--gemini-command <cmd>` (default `gemini`), `--gemini-cwd <dir>`,
-  `--gemini-model <name>`, `--gemini-models a,b,c` (list offered in the app),
-  `--gemini-approval-mode default|auto_edit|yolo|plan` (default `yolo`),
-  `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
-  `--gemini-timeout <sec>`.
-- Supports the model picker (when `--gemini-model`/`--gemini-models` are set),
-  the send queue, attachments and Stop.
-</details>
-
-<details>
-<summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
-
-Runs `qwen --output-format stream-json` (the prompt goes to stdin) and
-understands two event shapes: Claude-like (`system` / `assistant` / `user` /
-`result` — reasoning, text, tool_use/tool_result, usage) and Gemini-like
-(`init` / `message` / `tool_use` / `tool_result` / `error`). The conversation
-continues with `--resume <session_id>`.
-
-```sh
-node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
-node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
-```
-
-- Options: `--qwen-command <cmd>` (default `qwen`), `--qwen-cwd <dir>`,
-  `--qwen-model <name>`, `--qwen-models a,b,c`,
-  `--qwen-approval-mode yolo|auto-edit|...` (default `yolo` → `--yolo`),
-  `--qwen-extra-arg <arg>`, `--qwen-timeout <sec>`.
-- Supports the model picker (when a model is set), the send queue, attachments
-  and Stop.
-</details>
-
-<details>
-<summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
-
-Runs `opencode run --format json` (the prompt goes to stdin) and parses JSONL
-events `step_start` / `text` / `reasoning` / `tool_use` / `step_finish` /
-`error`. Models come from `opencode models` (`provider/model`), the
-conversation continues with `-s <sessionID>`, attachments are passed with
-`-f <file>`.
-
-```sh
-node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
-node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
-```
-
-- Options: `--opencode-command <cmd>` (default `opencode`), `--opencode-cwd
-  <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
-  `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
-  <sec>`.
-- Supports the model picker, the send queue, attachments and Stop.
-</details>
+<details>
+
+<summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
+
+
+
+Runs `dsh --profile headless --json` for every prompt (the prompt goes to
+
+stdin) and parses its NDJSON events: reasoning, text, tool calls with results,
+
+the session (`--session-id` continues the conversation), step statuses and the
+
+final result. Model and permissions are configured in `dsh` itself.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
+
+node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
+
+```
+
+
+
+- Options: `--dsh-command <cmd>` (default `dsh`), `--dsh-cwd <dir>`,
+
+  `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
+
+  `--dsh-add-dir <dir>` (repeatable), `--dsh-extra-arg <arg>` (repeatable),
+
+  `--dsh-timeout <sec>`.
+
+- Supports the send queue, attachments (phone uploads and host storage) and
+
+  Stop.
+
+- Chats live in `~/.pocketharness/adapters/deepseek.json`.
+
+</details>
+
+
+
+<details>
+
+<summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
+
+
+
+Runs `agy --input-format stream-json --output-format stream-json`, sends the
+
+prompt as a JSON user event on stdin and parses the `init` / `step_update` /
+
+`result` stream: text (deltas are joined), tool steps with results, turn
+
+duration and usage. Models come from `agy models` (refreshed when the app opens
+
+the model picker); the conversation continues by its id (`--conversation`).
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
+
+node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
+
+```
+
+
+
+- Options: `--agy-command <cmd>` (default `agy`), `--agy-cwd <dir>`,
+
+  `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
+
+  `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
+
+  `--agy-arg-prompt` (pass the prompt as a `-p` argument instead of
+
+  stream-json), `--agy-extra-arg <arg>`, `--agy-timeout <sec>`.
+
+- Supports the model and reasoning pickers, the send queue, attachments and
+
+  Stop.
+
+</details>
+
+
+
+<details>
+
+<summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
+
+
+
+Runs `gemini --output-format stream-json` (the prompt goes to stdin, which is
+
+the CLI's headless mode) and parses `init` / `message` / `tool_use` /
+
+`tool_result` / `error` / `result` events: answer deltas are joined, tool calls
+
+are shown with results, usage and duration go into the turn summary. The
+
+conversation continues with `--resume <session_id>`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
+
+node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
+
+```
+
+
+
+- Options: `--gemini-command <cmd>` (default `gemini`), `--gemini-cwd <dir>`,
+
+  `--gemini-model <name>`, `--gemini-models a,b,c` (list offered in the app),
+
+  `--gemini-approval-mode default|auto_edit|yolo|plan` (default `yolo`),
+
+  `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
+
+  `--gemini-timeout <sec>`.
+
+- Supports the model picker (when `--gemini-model`/`--gemini-models` are set),
+
+  the send queue, attachments and Stop.
+
+</details>
+
+
+
+<details>
+
+<summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
+
+
+
+Runs `qwen --output-format stream-json` (the prompt goes to stdin) and
+
+understands two event shapes: Claude-like (`system` / `assistant` / `user` /
+
+`result` — reasoning, text, tool_use/tool_result, usage) and Gemini-like
+
+(`init` / `message` / `tool_use` / `tool_result` / `error`). The conversation
+
+continues with `--resume <session_id>`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
+
+node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
+
+```
+
+
+
+- Options: `--qwen-command <cmd>` (default `qwen`), `--qwen-cwd <dir>`,
+
+  `--qwen-model <name>`, `--qwen-models a,b,c`,
+
+  `--qwen-approval-mode yolo|auto-edit|...` (default `yolo` → `--yolo`),
+
+  `--qwen-extra-arg <arg>`, `--qwen-timeout <sec>`.
+
+- Supports the model picker (when a model is set), the send queue, attachments
+
+  and Stop.
+
+</details>
+
+
+
+<details>
+
+<summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
+
+
+
+Runs `opencode run --format json` (the prompt goes to stdin) and parses JSONL
+
+events `step_start` / `text` / `reasoning` / `tool_use` / `step_finish` /
+
+`error`. Models come from `opencode models` (`provider/model`), the
+
+conversation continues with `-s <sessionID>`, attachments are passed with
+
+`-f <file>`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
+
+node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
+
+```
+
+
+
+- Options: `--opencode-command <cmd>` (default `opencode`), `--opencode-cwd
+
+  <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
+
+  `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
+
+  <sec>`.
+
+- Supports the model picker, the send queue, attachments and Stop.
+
+</details>
+
 
 ### 3. Phone — install the app
 
@@ -774,9 +913,22 @@ other `/api/*` route; `403 insufficient_scope` without `view`.
 | `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Approve / deny a request |
 | `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Revoke a device / change its scopes |
 
-Scopes: `view`, `send`, `models`, `admin`, `userFiles`, `hostFiles`. The admin API accepts a loopback
+**Phone host**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/host/ws` (WebSocket upgrade) | Phone → PC channel: the phone dials out with its device token; requires the `host` scope (401 / 403 otherwise). JSON messages; one host at a time (a newer connection replaces the older one with close code 4000) |
+| `GET /api/admin/host` | Host status: connected device, capabilities, permissions (`screen`, `accessibility`, `shell`) — loopback only |
+| `POST /api/admin/host/command` `{method, params, timeoutMs?}` | Run a host command: `status`, `screenshot`, `ui_dump`, `tap`, `tap_text`, `long_press`, `swipe`, `type`, `key`, `shell`, `open_app` — loopback only; `409 host_not_connected`, `502 host_error`, `504 host_timeout` |
+| `POST /api/admin/host/disconnect` `{deviceId?}` | Close the host socket (code 4001); the phone shows *Stopped on the PC* and waits for **Reconnect** — loopback only |
+
+`node bridge/mcp.mjs` (stdio, zero dependencies) exposes the phone host to any
+MCP-capable harness as `phone_*` tools; `--status` prints the host status.
+
+Scopes: `view`, `send`, `models`, `admin`, `userFiles`, `hostFiles`, `host`. The admin API accepts a loopback
 request with the `X-PocketHarness-Admin: 1` header (which a third-party web page
-cannot send) or a device with the `admin` scope.
+cannot send) or a device with the `admin` scope. The host endpoints
+(`/api/admin/host*`) are stricter: loopback only.
 
 Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 `no_api_key`, `model_required`, `command_failed`, `command_timeout`,
@@ -847,6 +999,14 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   replaces its old record and key.
 - The admin page is served on loopback only. `/api/admin/*` allows loopback with
   `X-PocketHarness-Admin: 1` or a device with the `admin` scope.
+- **Phone as a host** is a separate `host` permission and an outgoing WebSocket
+  from the phone (`/api/host/ws`). The host admin API (`/api/admin/host*`) is
+  loopback-only, so nothing on the network — not even a device with the `admin`
+  scope — can drive another device's screen; only processes on the PC (the MCP
+  server, the admin page) can. Screen capture, Accessibility and the
+  app-sandbox shell are opt-in on the phone with a first-run explanation;
+  Stop / Revoke on the PC closes the host socket and the phone does not
+  reconnect by itself.
 - Viewing Bionic never writes to its files (SQLite is opened read-only). Control
   uses Bionic's UI over CDP, which listens on loopback (`127.0.0.1:9222`) only.
 - File access is split into two opt-in permissions. `userFiles` lets a device
@@ -871,6 +1031,12 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
 
 ## Limitations
 
+- **Phone as a host** (the PC agent controls the phone) is Android-only for
+  now: the host lives in the Android app (screen capture, accessibility
+  service, shell as the app's uid). A desktop viewer on the same protocol is
+  possible later. Keep the Host screen open while hosting; on Android 13+
+  installed from an APK the Accessibility switch needs *App info → ⋮ → Allow
+  restricted settings* first (the app shows a hint with an App info button).
 - **Bionic adapter:** control goes through Bionic's UI, so an action switches
   Bionic's active tab to the managed session (like clicking it in the sidebar).
   Pending approvals are read from the active composer; an approval waiting in

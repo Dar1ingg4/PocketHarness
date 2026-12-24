@@ -21,7 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { PAIR_CODE_ALPHABET, formatPairCode } from './qr.mjs';
 
-export const ALL_SCOPES = Object.freeze(['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
+export const ALL_SCOPES = Object.freeze(['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles', 'host']);
 export const SCOPE_INFO = Object.freeze({
   view: 'View projects, sessions and transcripts',
   send: 'Send tasks, stop the agent and answer approvals',
@@ -29,6 +29,7 @@ export const SCOPE_INFO = Object.freeze({
   admin: 'Administer devices, change shell-command policy and run debug actions',
   userFiles: 'Upload files from the phone and attach them from user storage',
   hostFiles: 'Browse and attach files from the PC (host storage)',
+  host: 'Act as a host: let the PC agent control this phone (screen, taps, input, shell)',
 });
 
 export const REQUEST_TTL_MS = 5 * 60 * 1000;
@@ -322,8 +323,9 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
 
   // ---- pending requests ---------------------------------------------------
 
-  function createRequest({ deviceName, platform, ip, clientId }) {
+  function createRequest({ deviceName, platform, ip, clientId, want }) {
     const t = now();
+    const wantRole = want === 'host' ? 'host' : null;
     const id = crypto.randomBytes(12).toString('hex');
     const pollToken = crypto.randomBytes(24).toString('hex');
     const rec = {
@@ -340,6 +342,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       scopes: null,
       deviceId: null,
       remembered: false,
+      want: wantRole,
     };
     pending.set(id, rec);
     emit(`[auth] control request ${id} from "${rec.deviceName}" (${rec.platform}, ${rec.ip})`);
@@ -640,6 +643,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
         createdAt: r.createdAt,
         expiresAt: r.expiresAt,
         status: r.status,
+        want: r.want || null,
       }))
       .sort((a, b) => b.createdAt - a.createdAt);
     return {

@@ -96,7 +96,7 @@ void main() {
   });
 
   testWidgets('the connect screen follows the saved language and switches live', (tester) async {
-    SharedPreferences.setMockInitialValues({'app_language': 'ru'});
+    SharedPreferences.setMockInitialValues({'app_language': 'ru', 'app_role_v1': 'user'});
     final prefs = await SharedPreferences.getInstance();
     await L10n.load(prefs);
     expect(L10n.language.value, 'ru');

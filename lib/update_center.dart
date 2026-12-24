@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -31,12 +32,18 @@ typedef CurrentVersionFn = Future<String> Function();
 /// Opening a swipe menu calls [refreshIfStale]: the cached release lights the
 /// indicator immediately and a stale answer is silently re-checked (after a
 /// failure the retry happens much sooner than after a successful check).
+///
+/// [startPeriodic] arms a background timer that repeats the automatic check
+/// every [periodicInterval] (4 hours) while the app is running. The periodic
+/// check obeys the same automatic-update-checks switch as the startup check
+/// and the menu refresh.
 class UpdateCenter extends ChangeNotifier {
   UpdateCenter({
     UpdateCheckFn? check,
     CurrentVersionFn? currentVersion,
     this.freshFor = defaultFreshFor,
     this.retryAfterError = defaultRetryAfterError,
+    this.periodicInterval = defaultPeriodicInterval,
   })  : _defaultCheck = check ?? checkForUpdates,
         _defaultCurrentVersion = currentVersion ?? UpdateService.currentVersion {
     _check = _defaultCheck;
@@ -51,6 +58,9 @@ class UpdateCenter extends ChangeNotifier {
   /// After a failed check the next menu open retries much sooner.
   static const Duration defaultRetryAfterError = Duration(seconds: 10);
 
+  /// While the app is running, automatic checks repeat with this period.
+  static const Duration defaultPeriodicInterval = Duration(hours: 4);
+
   final UpdateCheckFn _defaultCheck;
   final CurrentVersionFn _defaultCurrentVersion;
 
@@ -59,6 +69,9 @@ class UpdateCenter extends ChangeNotifier {
 
   /// How soon the next menu open retries after a failed check.
   final Duration retryAfterError;
+
+  /// How often [startPeriodic] runs the automatic check (default 4 hours).
+  final Duration periodicInterval;
   late UpdateCheckFn _check;
   late CurrentVersionFn _currentVersionFn;
 
@@ -70,6 +83,8 @@ class UpdateCenter extends ChangeNotifier {
   DateTime? _lastCheckedAt;
   Future<UpdateCheckResult>? _inFlight;
   Future<void>? _startupFuture;
+  Timer? _periodicTimer;
+  bool _disposed = false;
 
   /// Installed app version without the build number (empty until resolved).
   String get currentVersion => _currentVersion;
@@ -94,10 +109,34 @@ class UpdateCenter extends ChangeNotifier {
     return f;
   }
 
+  /// Arms the periodic automatic check: every [periodicInterval] (4 hours)
+  /// it asks the release feed, unless automatic update checks are turned off
+  /// in Settings (the same switch as the startup check). The timer is armed
+  /// regardless of the switch, so turning the switch back on resumes the
+  /// periodic checks without restarting the app. Safe to call repeatedly.
+  void startPeriodic(SharedPreferences prefs) {
+    if (_periodicTimer != null || _disposed) return;
+    _periodicTimer = Timer.periodic(periodicInterval, (_) => _periodicTick(prefs));
+  }
+
+  /// Stops the periodic check armed by [startPeriodic].
+  void stopPeriodic() {
+    _periodicTimer?.cancel();
+    _periodicTimer = null;
+  }
+
+  Future<void> _periodicTick(SharedPreferences prefs) async {
+    if (_disposed || _checking) return;
+    if (!AppSettings.updateCheckOnStartup(prefs)) return;
+    // checkNow never throws (errors are returned in the result) and shares an
+    // in-flight request if a menu refresh or a manual check is already running.
+    await checkNow(prefs);
+  }
+
   /// Called when a menu with the update row opens (swipe menu / burger menu).
   /// Puts the cached release on screen right away and silently refreshes the
   /// state when the previous answer is stale. Automatic network checks only
-  /// run while "Check for updates at startup" is enabled in Settings.
+  /// run while automatic update checks are enabled in Settings.
   Future<void> refreshIfStale(SharedPreferences prefs) async {
     await _applyCachedReleaseIfVersionKnown(prefs);
     if (!AppSettings.updateCheckOnStartup(prefs)) return;
@@ -238,8 +277,17 @@ class UpdateCenter extends ChangeNotifier {
     notifyListeners();
   }
 
+  @override
+  void dispose() {
+    _disposed = true;
+    stopPeriodic();
+    super.dispose();
+  }
+
   @visibleForTesting
   void resetForTests() {
+    stopPeriodic();
+    _disposed = false;
     _check = _defaultCheck;
     _currentVersionFn = _defaultCurrentVersion;
     _currentVersion = '';

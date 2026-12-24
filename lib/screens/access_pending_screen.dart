@@ -5,11 +5,13 @@ import '../widgets/l10n_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../app_role.dart';
 import '../app_settings.dart';
 import '../device_identity.dart';
 import '../models.dart';
 import '../theme.dart';
 import 'home_screen.dart';
+import 'host_screen.dart';
 
 /// Shown after the phone has asked the PC for access: polls the bridge until
 /// the PC user approves (picking permissions + "Remember this device") or
@@ -21,12 +23,16 @@ class AccessPendingScreen extends StatefulWidget {
     required this.baseUrl,
     required this.request,
     required this.deviceName,
+    this.role = AppRole.user,
   });
 
   final SharedPreferences prefs;
   final String baseUrl;
   final AccessRequestInfo request;
   final String deviceName;
+
+  /// Host requests ask the PC user to tick "Host mode" when approving.
+  final AppRole role;
 
   @override
   State<AccessPendingScreen> createState() => _AccessPendingScreenState();
@@ -126,7 +132,9 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
-        builder: (_) => HomeScreen(client: client, prefs: widget.prefs, hostname: hostname),
+        builder: (_) => widget.role == AppRole.host
+            ? HostScreen(client: client, prefs: widget.prefs, hostname: hostname)
+            : HomeScreen(client: client, prefs: widget.prefs, hostname: hostname),
       ),
       (route) => false,
     );
@@ -197,6 +205,25 @@ class _AccessPendingScreenState extends State<AccessPendingScreen> {
                           '3. Tick “Remember this device” (stays approved until revoked) and press Approve.',
                           style: TextStyle(fontSize: 12.5, height: 1.5, color: BColor.dim),
                         ),
+                        if (widget.role == AppRole.host) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: EdgeInsets.only(top: 1),
+                                child: Icon(Icons.screen_share_rounded, size: 16, color: BColor.accent),
+                              ),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'This phone asked to act as a host: tick “Host mode” in the request.',
+                                  style: TextStyle(fontSize: 12.5, height: 1.45, color: BColor.text),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

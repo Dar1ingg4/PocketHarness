@@ -8,6 +8,7 @@ import '../widgets/l10n_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import '../app_role.dart';
 import '../app_settings.dart';
 import '../device_identity.dart';
 import '../discovery.dart';
@@ -21,12 +22,15 @@ import '../widgets/brand_logo.dart';
 import '../widgets/update_dialog.dart';
 import 'access_pending_screen.dart';
 import 'home_screen.dart';
+import 'host_screen.dart';
 import 'qr_scan_screen.dart';
+import 'role_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({
     super.key,
     required this.prefs,
+    this.role = AppRole.user,
     this.initialUrl,
     this.initialError,
     this.initialNotice,
@@ -34,6 +38,10 @@ class ConnectScreen extends StatefulWidget {
   });
 
   final SharedPreferences prefs;
+
+  /// Which role this phone is connecting for: the classic user (control a PC)
+  /// or host (this phone will be controlled by the PC agent).
+  final AppRole role;
   final String? initialUrl;
   final String? initialError;
 
@@ -259,7 +267,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
       }
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname),
+          builder: (_) => widget.role == AppRole.host
+              ? HostScreen(client: client, prefs: widget.prefs, hostname: health.hostname)
+              : HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname),
         ),
       );
     } catch (e) {
@@ -297,6 +307,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         deviceName: name,
         platform: Platform.isAndroid ? 'android' : Platform.operatingSystem,
         clientId: clientId,
+        want: widget.role == AppRole.host ? 'host' : null,
       );
       await widget.prefs.setString('device_name', name);
       if (!mounted) return;
@@ -312,6 +323,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             baseUrl: url,
             request: req,
             deviceName: name,
+            role: widget.role,
           ),
         ),
       );
@@ -454,6 +466,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _openRoleScreen() async {
+    _closeDrawer();
+    if (_busy) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => RoleScreen(prefs: widget.prefs)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -493,6 +513,44 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ),
                   const Center(child: BrandWideLogo(height: 108)),
                   const SizedBox(height: 8),
+                  if (widget.role == AppRole.host) ...[
+                    const SizedBox(height: 4),
+                    Container(
+                      key: const Key('connect-host-banner'),
+                      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                      decoration: BoxDecoration(
+                        color: BColor.accentSoft,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: BColor.accent.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.screen_share_rounded, size: 18, color: BColor.accent),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Phone host mode',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: BColor.text),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'This phone will be controlled by the PC agent after you connect.',
+                                  style: TextStyle(fontSize: 11.5, height: 1.35, color: BColor.dim),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _busy ? null : _openRoleScreen,
+                            child: const Text('Change'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   Text(
                     'Your AI agent harness in your pocket',
                     textAlign: TextAlign.center,
@@ -1041,6 +1099,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         ),
                       );
                     },
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const Key('connect-change-role'),
+                    onPressed: _busy ? null : _openRoleScreen,
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    label: const Text('Change role'),
                   ),
                 ],
               ),

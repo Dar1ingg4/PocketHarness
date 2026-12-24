@@ -116,12 +116,13 @@
     { id: 'models', name: 'Model', hint: 'Change model and reasoning' },
     { id: 'admin', name: 'Admin', hint: 'Manage devices on this page' },
     { id: 'userFiles', name: 'User files', hint: 'Upload files from the phone and attach them' },
-    { id: 'hostFiles', name: 'Host files', hint: 'Browse and attach files stored on this PC' }
+    { id: 'hostFiles', name: 'Host files', hint: 'Browse and attach files stored on this PC' },
+    { id: 'host', name: 'Host mode', hint: 'Let the PC agent control this phone (screen, taps, input, shell)' }
   ];
   var PRESETS = {
     view: ['view'],
     control: ['view', 'send', 'models'],
-    full: ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']
+    full: ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles', 'host']
   };
   var DEFAULT_SCOPES = ['view', 'send', 'models'];
 
@@ -211,7 +212,12 @@
   // ---- pending requests -----------------------------------------------------
 
   function uiForPending(p) {
-    if (!pendingUi[p.id]) pendingUi[p.id] = { scopes: DEFAULT_SCOPES.slice(), remember: true };
+    if (!pendingUi[p.id]) {
+      // A phone that chose "Use this phone from my PC" asks for Host mode.
+      var scopes = DEFAULT_SCOPES.slice();
+      if (p.want === 'host') scopes.push('host');
+      pendingUi[p.id] = { scopes: scopes, remember: true };
+    }
     return pendingUi[p.id];
   }
 
@@ -234,7 +240,8 @@
         return;
       }
       html += '<div class="card pending" data-card="' + esc(p.id) + '">' +
-        '<div class="row wrap"><div><h3>' + esc(p.deviceName) + ' <span class="tag">' + esc(p.platform) + '</span></h3>' +
+        '<div class="row wrap"><div><h3>' + esc(p.deviceName) + ' <span class="tag">' + esc(p.platform) + '</span>' +
+        (p.want === 'host' ? ' <span class="tag green">wants Host mode</span>' : '') + '</h3>' +
         '<p class="muted">from ' + esc(p.ip || 'unknown') + ' · requested ' + esc(ago(p.createdAt)) + ' · expires in ' + esc(left(p.expiresAt)) + '</p></div>' +
         '<span class="spacer"></span><span class="tag amber">Waiting for approval</span></div>' +
         '<div class="scopes">' + scopeBoxes('data-pending="' + esc(p.id) + '"', ui.scopes) + '</div>' +

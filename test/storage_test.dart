@@ -15,7 +15,7 @@ String _json(Object v) => jsonEncode(v);
 void main() {
   group('storage scopes and models', () {
     test('userFiles and hostFiles are separate scopes', () {
-      expect(kAllScopes, ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
+      expect(kAllScopes, ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles', 'host']);
       final c = ApiClient(baseUrl: 'http://x:8787', token: 't', scopes: ['view', 'send', 'userFiles']);
       expect(c.can('userFiles'), isTrue);
       expect(c.can('hostFiles'), isFalse);

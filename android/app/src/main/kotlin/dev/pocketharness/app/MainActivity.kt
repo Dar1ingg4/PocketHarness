@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -42,12 +43,15 @@ class MainActivity : FlutterActivity() {
     private val channelName = "dev.pocketharness.app/installer"
     private val platformChannelName = "dev.pocketharness.app/platform"
     private val notificationsChannelName = "dev.pocketharness.app/notifications"
+    private val hostChannelName = "dev.pocketharness.app/host"
     private val recordAudioRequestCode = 28522
     private val notificationPermissionRequestCode = 28523
     private val deviceAuthRequestCode = 28524
+    private val screenCaptureRequestCode = 28525
     private var pendingRecordAudioResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var pendingAuthResult: MethodChannel.Result? = null
+    private var pendingScreenResult: MethodChannel.Result? = null
     private var notificationsChannel: MethodChannel? = null
     private var platformChannel: MethodChannel? = null
     @Volatile
@@ -68,6 +72,7 @@ class MainActivity : FlutterActivity() {
         // asks for pending actions.
         PhNotificationBridge.queueFromIntent(intent)
         setupNotificationsChannel(flutterEngine)
+        setupHostChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "downloadsDir" -> {
@@ -229,6 +234,8 @@ class MainActivity : FlutterActivity() {
         // The Flutter engine dies with the activity, so the SSE stream is gone:
         // never leave a stale "Connected" foreground notification behind.
         PhConnectionService.stop(this)
+        // Host mode: without the Flutter engine nobody consumes the screen.
+        PhoneHostScreenService.stop(this)
         super.onDestroy()
     }
 
@@ -237,6 +244,14 @@ class MainActivity : FlutterActivity() {
         if (requestCode == deviceAuthRequestCode) {
             pendingAuthResult?.success(resultCode == Activity.RESULT_OK)
             pendingAuthResult = null
+        } else if (requestCode == screenCaptureRequestCode) {
+            val res = pendingScreenResult
+            pendingScreenResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                res?.success(PhoneHostScreenService.start(this, resultCode, data))
+            } else {
+                res?.success(false)
+            }
         }
     }
 
@@ -250,6 +265,81 @@ class MainActivity : FlutterActivity() {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             pendingNotificationPermissionResult?.success(granted)
             pendingNotificationPermissionResult = null
+        }
+    }
+
+    // ---- Host mode channel (phone as host for the PC agent) ------------------
+
+    @Suppress("UNCHECKED_CAST")
+    private fun setupHostChannel(flutterEngine: FlutterEngine) {
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, hostChannelName)
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "status" -> result.success(PhoneHost.status(this))
+                "requestScreen" -> requestScreenCapture(result)
+                "stopScreen" -> {
+                    PhoneHostScreenService.stop(this)
+                    result.success(true)
+                }
+                "openAccessibilitySettings" -> result.success(openAccessibilitySettings())
+                "openAppInfo" -> result.success(openAppInfoSettings())
+                "command" -> {
+                    val method = call.argument<String>("method") ?: ""
+                    val params = (call.argument<Map<String, Any?>>("params") ?: emptyMap())
+                    PhoneHost.execute(this, method, params) { res, err ->
+                        if (err != null) result.error(err.code, err.message ?: err.code, null)
+                        else result.success(res)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun requestScreenCapture(result: MethodChannel.Result) {
+        if (PhoneHostScreenService.isActive()) {
+            result.success(true)
+            return
+        }
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (manager == null) {
+            result.success(false)
+            return
+        }
+        if (pendingScreenResult != null) {
+            pendingScreenResult?.success(false)
+            pendingScreenResult = null
+        }
+        pendingScreenResult = result
+        try {
+            startActivityForResult(manager.createScreenCaptureIntent(), screenCaptureRequestCode)
+        } catch (e: Exception) {
+            pendingScreenResult = null
+            result.success(false)
+        }
+    }
+
+    private fun openAccessibilitySettings(): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    // Android 13+ blocks the accessibility switch for apps installed from an
+    // APK until the user allows restricted settings: App info -> ⋮ -> Allow.
+    private fun openAppInfoSettings(): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 

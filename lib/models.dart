@@ -870,7 +870,7 @@ class BlocksPage {
 /// Permission scopes understood by the bridge (`/api/auth/me`).
 /// `userFiles` — upload from the phone to the user storage / attach those files;
 /// `hostFiles` — browse the PC's folders (host storage) and attach files from there.
-const List<String> kAllScopes = ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles'];
+const List<String> kAllScopes = ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles', 'host'];
 
 /// Who this app is talking as: a paired device with scopes, or the PC master token.
 class AccessInfo {

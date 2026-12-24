@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'app_lock.dart';
+import 'app_role.dart';
 import 'app_settings.dart';
 import 'device_identity.dart';
 import 'l10n.dart';
@@ -13,6 +14,8 @@ import 'platform_native.dart';
 import 'saved_hosts.dart';
 import 'screens/connect_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/host_screen.dart';
+import 'screens/role_screen.dart';
 import 'theme.dart';
 import 'theme_controller.dart';
 import 'update_center.dart';
@@ -22,14 +25,17 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
   await L10n.load(prefs);
+  AppRoleController.load(prefs);
   await ThemeController.instance.load(prefs);
   ThemeController.instance.setSystemBrightness(
     WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
   );
   unawaited(NativePlatform.init());
-  // Automatic update check on every app start (Settings → Updates can turn
-  // it off). It runs in the background, never blocks the UI, and feeds the
-  // "Update available" indicator in the menus and the banner on Home.
+  // Automatic update checks (Settings → Updates can turn them off): once on
+  // every app start and then every 4 hours while the app is running. They run
+  // in the background, never block the UI, and feed the "Update available"
+  // indicator in the menus and the banner on Home.
+  UpdateCenter.instance.startPeriodic(prefs);
   if (AppSettings.updateCheckOnStartup(prefs)) {
     unawaited(UpdateCenter.instance.checkAtStartup(prefs));
   }
@@ -101,22 +107,24 @@ class _PocketHarnessAppState extends State<PocketHarnessApp> with WidgetsBinding
           );
           return AppLockGate(prefs: widget.prefs, child: out);
         },
-        home: _StartGate(prefs: widget.prefs),
+        home: StartGate(prefs: widget.prefs),
       ),
     );
   }
 }
 
-class _StartGate extends StatefulWidget {
-  const _StartGate({required this.prefs});
+/// Root gate: picks the next screen for the saved role (RoleScreen on first
+/// launch, then Home for the user role or HostScreen for the host role).
+class StartGate extends StatefulWidget {
+  const StartGate({super.key, required this.prefs});
 
   final SharedPreferences prefs;
 
   @override
-  State<_StartGate> createState() => _StartGateState();
+  State<StartGate> createState() => StartGateState();
 }
 
-class _StartGateState extends State<_StartGate> {
+class StartGateState extends State<StartGate> {
   Widget? _page;
 
   @override
@@ -125,11 +133,21 @@ class _StartGateState extends State<_StartGate> {
     _probe();
   }
 
+  Widget _forRole(AppRole role, ApiClient client, String? hostname) => role == AppRole.host
+      ? HostScreen(client: client, prefs: widget.prefs, hostname: hostname)
+      : HomeScreen(client: client, prefs: widget.prefs, hostname: hostname);
+
   Future<void> _probe() async {
+    final role = AppRoleController.load(widget.prefs);
+    if (role == null) {
+      if (!mounted) return;
+      setState(() => _page = RoleScreen(prefs: widget.prefs));
+      return;
+    }
     final saved = ConnectionStore.load(widget.prefs);
     if (saved == null) {
       if (!mounted) return;
-      setState(() => _page = ConnectScreen(prefs: widget.prefs));
+      setState(() => _page = ConnectScreen(prefs: widget.prefs, role: role));
       return;
     }
     // The PC stopped remote control (■ Stop) and automatic reconnecting is
@@ -140,6 +158,7 @@ class _StartGateState extends State<_StartGate> {
       if (!mounted) return;
       setState(() => _page = ConnectScreen(
             prefs: widget.prefs,
+            role: role,
             initialUrl: saved.baseUrl,
             initialNotice: heldNotice,
           ));
@@ -158,6 +177,7 @@ class _StartGateState extends State<_StartGate> {
         if (!mounted) return;
         setState(() => _page = ConnectScreen(
               prefs: widget.prefs,
+              role: role,
               initialUrl: saved.baseUrl,
               initialNeedPassword: !held,
               initialNotice: held ? heldNotice : null,
@@ -193,11 +213,12 @@ class _StartGateState extends State<_StartGate> {
         client.close();
         return;
       }
-      setState(() => _page = HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname));
+      setState(() => _page = _forRole(role, client, health.hostname));
     } catch (e) {
       if (!mounted) return;
       setState(() => _page = ConnectScreen(
             prefs: widget.prefs,
+            role: role,
             initialUrl: saved.baseUrl,
             initialError: e.toString(),
           ));

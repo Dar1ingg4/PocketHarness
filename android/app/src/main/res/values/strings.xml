@@ -9,4 +9,10 @@
     <string name="shortcut_new_chat">New chat</string>
     <string name="shortcut_search">Search chats</string>
     <string name="shortcut_updates">Check updates</string>
+    <string name="notif_channel_host_screen">Phone host: screen sharing</string>
+    <string name="notif_channel_host_screen_desc">Shown while PocketHarness mirrors this phone\'s screen to your PC</string>
+    <string name="notif_host_screen_title">Screen is available to your PC</string>
+    <string name="notif_host_screen_text">PocketHarness host mode: the agent on your PC can see this screen. Tap Stop to end sharing.</string>
+    <string name="notif_host_screen_stop">Stop</string>
+    <string name="phone_host_accessibility_description">Used only in PocketHarness host mode: lets the AI agent on your paired PC tap, swipe, type, press keys and read the screen of this phone. You can turn it off at any time.</string>
 </resources>

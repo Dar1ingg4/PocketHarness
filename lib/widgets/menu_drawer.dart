@@ -113,6 +113,7 @@ String _accessSummary(ApiClient client) {
     if (s.contains('admin')) 'Admin',
     if (s.contains('userFiles')) 'User files',
     if (s.contains('hostFiles')) 'Host files',
+    if (s.contains('host')) 'Host mode',
   ];
   return parts.isEmpty ? 'No permissions' : parts.join(' · ');
 }

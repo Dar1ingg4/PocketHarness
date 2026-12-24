@@ -118,9 +118,9 @@ Future<void> showAppSettingsSheet(
                   key: const ValueKey('settings-update-startup'),
                   value: AppSettings.updateCheckOnStartup(prefs),
                   onSave: (v) => AppSettings.setUpdateCheckOnStartup(prefs, v),
-                  title: 'Check for updates at startup',
-                  subtitle: 'Ask GitHub Releases when the app opens and highlight new versions in the menu. '
-                      'Turn off to check only with the manual button.',
+                  title: 'Check for updates automatically',
+                  subtitle: 'Ask GitHub Releases when the app opens and every 4 hours while it runs, and '
+                      'highlight new versions in the menu. Turn off to check only with the manual button.',
                 ),
                 const _SectionLabel('Security'),
                 switchTile(

@@ -378,9 +378,16 @@ export function buildNetStatus({
  */
 export function createNetManager({
   port, handler, enabled = {}, detect = detectInterfaces, log = () => {}, intervalMs = 4000, loopback = true,
-  createServer = (h) => http.createServer(h), scheme = 'http',
+  createServer = (h) => http.createServer(h), scheme = 'http', onUpgrade = null,
 }) {
   const stateEnabled = { tailscale: enabled.tailscale !== false, wifi: enabled.wifi !== false };
+  // Every listener (loopback + each address variant) accepts WebSocket
+  // upgrades for host mode; the gateway's upgrade handler does the rest.
+  function makeServer() {
+    const srv = createServer(handler);
+    if (typeof onUpgrade === 'function') srv.on('upgrade', onUpgrade);
+    return srv;
+  }
   const servers = { tailscale: null, wifi: null };
   const runtime = {
     tailscale: { address: null, bound: false, error: null },
@@ -433,7 +440,7 @@ export function createNetManager({
         log(`[net] ${VARIANT_LABELS[v]} listener stopped (${curAddr}:${port})`);
       }
       if (want) {
-        const srv = createServer(handler);
+        const srv = makeServer();
         srv.__phAddr = want;
         const err = await listenOne(srv, want);
         if (stopped) { await closeServer(srv); return; }
@@ -460,7 +467,7 @@ export function createNetManager({
   async function start() {
     stopped = false;
     if (loopback) {
-      const srv = createServer(handler);
+      const srv = makeServer();
       const err = await listenOne(srv, '127.0.0.1');
       if (err) {
         log(`[net] cannot listen on 127.0.0.1:${port}: ${err.message}`);

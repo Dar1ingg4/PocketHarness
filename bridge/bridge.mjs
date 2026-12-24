@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.3.0
+ * PocketHarness gateway v2.4.0
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -72,8 +72,10 @@ import { createAuditLog, formatAuditEvent } from './audit.mjs';
 import { createDiscoveryResponder, buildDiscoveryAnswer } from './discovery.mjs';
 import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
 import { createScheduler } from './scheduler.mjs';
+import { acceptUpgrade, rejectUpgrade } from './ws.mjs';
+import { createHostRegistry, HOST_METHODS } from './host.mjs';
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -413,6 +415,7 @@ const state = {
   discoveryEnabled: false,
   tls: false, // listeners speak HTTPS
   scheduler: null, // delayed sends (scheduler.mjs)
+  host: null, // phone-as-host registry (host.mjs)
 };
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
@@ -585,6 +588,7 @@ async function handle(req, res) {
       if (principal.id) {
         state.remoteActivity.delete(principal.id);
         if (state.events) state.events.revokeDevice(principal.id);
+        if (state.host) state.host.disconnectDevice(principal.id);
         refreshRemoteIndicator();
       }
       if (ok) {
@@ -607,6 +611,7 @@ async function handle(req, res) {
       if (id) {
         state.remoteActivity.delete(id);
         if (state.events) state.events.disconnectDevice(id);
+        if (state.host) state.host.disconnectDevice(id);
         if (sessionOnly) state.auth.revokeDevice(id);
         refreshRemoteIndicator();
         console.log(`[auth] device ${id} ("${principal.name}") disconnected from the phone${sessionOnly ? ' (session device removed)' : ' (still remembered)'}`);
@@ -1223,6 +1228,38 @@ function servePairPage(req, res) {
   sendPage(req, res, state.pairHtml);
 }
 
+// WebSocket upgrade for host mode: GET /api/host/ws with a device token that
+// has the "host" scope. Every listener (loopback, Tailscale, Wi-Fi) forwards
+// its upgrades here.
+function handleUpgrade(req, socket, head) {
+  let pathname = '';
+  try { pathname = new URL(req.url || '/', 'http://localhost').pathname; } catch { /* ignore */ }
+  if (pathname !== '/api/host/ws') {
+    rejectUpgrade(socket, 404, 'Not found');
+    return;
+  }
+  const token = bearerFromReq(req);
+  const principal = token && state.auth ? state.auth.authenticate(token) : null;
+  if (!principal) {
+    rejectUpgrade(socket, 401, 'Missing or invalid bearer token');
+    return;
+  }
+  if (!hasScope(principal, 'host')) {
+    rejectUpgrade(socket, 403, 'This device is not allowed to act as a host (needs the "host" permission)');
+    return;
+  }
+  if (!state.host) {
+    rejectUpgrade(socket, 503, 'Host mode is not available');
+    return;
+  }
+  const conn = acceptUpgrade(req, socket, head);
+  if (!conn) return;
+  noteRemoteActivity(principal);
+  if (state.audit) state.audit.add('host.connected', { deviceId: principal.id, name: principal.name });
+  state.host.attach(conn, principal);
+  refreshRemoteIndicator();
+}
+
 // ---------------------------------------------------------------------------
 // Request handler
 // ---------------------------------------------------------------------------
@@ -1379,8 +1416,8 @@ async function handlePublicAuth(req, res, method, action) {
         return;
       }
     }
-    const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip, clientId: body.clientId });
-    if (state.audit) state.audit.add('request.created', { requestId: out.requestId, deviceName: body.deviceName || 'Remote device', platform: body.platform || '', ip, via: pairCode ? 'pair_code' : 'password' });
+    const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip, clientId: body.clientId, want: body.want });
+    if (state.audit) state.audit.add('request.created', { requestId: out.requestId, deviceName: body.deviceName || 'Remote device', platform: body.platform || '', ip, via: pairCode ? 'pair_code' : 'password', want: body.want === 'host' ? 'host' : undefined });
     console.log(`[auth] approve the request from "${body.deviceName || 'Remote device'}" at http://127.0.0.1:${state.port}/admin`);
     sendJson(req, res, 200, { ok: true, ...out });
     return;
@@ -1415,6 +1452,61 @@ async function handleAdmin(req, res, method, segments) {
   if (action === 'pair' && !segments[3] && (method === 'GET' || method === 'HEAD')) {
     const q = new URL(req.url || '/', 'http://localhost').searchParams;
     sendJson(req, res, 200, pairPayload(q.get('refresh') === '1'));
+    return;
+  }
+  // Phone as host: the local MCP server (bridge/mcp.mjs) commands the phone
+  // through these loopback-only endpoints. A remote device must never drive
+  // another device's screen, even with the admin scope.
+  if (action === 'host') {
+    if (!isLoopback(req)) {
+      sendError(req, res, 403, 'local_only', 'Host mode endpoints are available only on the PC that runs the gateway');
+      return;
+    }
+    if (!segments[3]) {
+      if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      const st = state.host ? state.host.status() : { connected: false, device: null, info: null, permissions: null, capabilities: [], connectedAt: null, lastSeen: null, pending: 0 };
+      sendJson(req, res, 200, { ok: true, version: VERSION, hostname: os.hostname(), ...st });
+      return;
+    }
+    if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+    let hbody;
+    try {
+      hbody = await readJsonBody(req);
+    } catch (e) {
+      sendError(req, res, 400, 'bad_request', e.message);
+      return;
+    }
+    if (segments[3] === 'command' && !segments[4]) {
+      const hostMethod = String(hbody.method || '');
+      if (!HOST_METHODS.includes(hostMethod)) {
+        sendError(req, res, 400, 'bad_request', `Unknown host method: ${hostMethod || '(none)'}`);
+        return;
+      }
+      const params = hbody.params && typeof hbody.params === 'object' && !Array.isArray(hbody.params) ? hbody.params : {};
+      const timeoutMs = Number(hbody.timeoutMs) > 0 ? Number(hbody.timeoutMs) : undefined;
+      if (!state.host) {
+        sendError(req, res, 409, 'host_not_connected', 'No phone is connected as a host');
+        return;
+      }
+      const out = await state.host.command(hostMethod, params, { timeoutMs });
+      if (out && out.ok) {
+        sendJson(req, res, 200, { ok: true, result: out.result === undefined ? null : out.result });
+        return;
+      }
+      const err = (out && out.error) || { code: 'host_error', message: 'The phone reported an error' };
+      const status = err.code === 'host_not_connected' ? 409
+        : err.code === 'host_timeout' ? 504
+        : err.code === 'host_disconnected' ? 503
+        : err.code === 'bad_request' ? 400 : 502;
+      sendJson(req, res, status, { ok: false, error: { code: err.code || 'host_error', message: err.message || 'The phone reported an error' } });
+      return;
+    }
+    if (segments[3] === 'disconnect' && !segments[4]) {
+      const n = state.host ? state.host.disconnectDevice(hbody.deviceId ? String(hbody.deviceId) : null) : 0;
+      sendJson(req, res, 200, { ok: true, disconnected: n });
+      return;
+    }
+    sendError(req, res, 404, 'not_found', 'Unknown host action');
     return;
   }
   if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
@@ -1513,6 +1605,7 @@ async function handleAdmin(req, res, method, segments) {
     if (!ok) { sendError(req, res, 404, 'unknown_device', 'Device not found'); return; }
     state.remoteActivity.delete(id); // drop it from the Bionic overlay right away
     if (state.events) state.events.revokeDevice(id);
+    if (state.host) state.host.disconnectDevice(id);
     refreshRemoteIndicator();
     if (state.audit) state.audit.add('device.revoked', { deviceId: id, via: 'admin' });
     sendJson(req, res, 200, { ok: true });
@@ -1919,9 +2012,31 @@ async function main() {
   const createServer = tlsOptions ? (h) => https.createServer(tlsOptions, h) : (h) => http.createServer(h);
   const scheme = state.tls ? 'https' : 'http';
 
+  // Phone as host: the phone keeps an outgoing WebSocket to /api/host/ws.
+  state.host = createHostRegistry({
+    version: VERSION,
+    hostname: os.hostname(),
+    log: (m) => console.log(m),
+    onActivity: (entry) => {
+      if (!entry || !entry.deviceId) return;
+      noteRemoteActivity({
+        id: entry.deviceId,
+        name: entry.name,
+        scopes: entry.scopes,
+        remembered: true,
+      });
+    },
+    onDisconnect: (entry) => {
+      if (entry && entry.deviceId) state.remoteActivity.delete(entry.deviceId);
+      refreshRemoteIndicator();
+      if (entry && state.audit) state.audit.add('host.disconnected', { deviceId: entry.deviceId, name: entry.name });
+    },
+  });
+
   state.kick = createKickController({
     auth: state.auth,
     events: state.events,
+    hosts: state.host,
     log: (m) => console.log(m),
   });
 
@@ -1985,6 +2100,7 @@ async function main() {
       }
     }
     console.log('');
+    console.log(`Host mode:   phone -> PC over WebSocket /api/host/ws; PC agent uses MCP: node bridge/mcp.mjs`);
     console.log('Phone: scan the QR at the Phone pairing QR address, or enter IP:port and tap Connect.');
     console.log('A remembered device signs in without a password; a new device needs the password or the QR code, then');
     console.log('approve it in the admin page.');
@@ -1995,6 +2111,7 @@ async function main() {
   if (bindHost) {
     // Explicit --host / BRIDGE_HOST: fixed single bind, the old behaviour.
     server = createServer(handle);
+    server.on('upgrade', handleUpgrade);
     server.on('error', (e) => {
       console.error(`server error: ${e.message}`);
       process.exitCode = 1;
@@ -2007,6 +2124,7 @@ async function main() {
       handler: handle,
       enabled: state.netEnabled,
       createServer,
+      onUpgrade: handleUpgrade,
       scheme,
       log: (m) => console.log(m),
     });
@@ -2033,6 +2151,7 @@ async function main() {
   }
 
   const shutdown = () => {
+    try { if (state.host) state.host.close(); } catch {}
     try { if (state.scheduler) state.scheduler.stop(); } catch {}
     try { if (state.indicator) state.indicator.stop(); } catch {}
     try { if (state.discovery) state.discovery.close(); } catch {}

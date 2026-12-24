@@ -198,6 +198,71 @@ void main() {
       expect(center.hasUpdate, isFalse);
     });
 
+    test('the periodic automatic check defaults to every 4 hours', () {
+      expect(UpdateCenter.defaultPeriodicInterval, const Duration(hours: 4));
+      expect(UpdateCenter.instance.periodicInterval, const Duration(hours: 4));
+    });
+
+    test('startPeriodic repeats the check every interval until stopped', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var calls = 0;
+      final center = UpdateCenter(
+        currentVersion: () async => '2.0.0',
+        periodicInterval: const Duration(milliseconds: 40),
+        check: ({String? currentVersion}) async {
+          calls++;
+          return UpdateCheckResult(release: _release('2.1.0'), currentVersion: '2.0.0');
+        },
+      );
+      addTearDown(center.dispose);
+
+      center.startPeriodic(prefs);
+      center.startPeriodic(prefs); // repeated calls must not arm a second timer
+      await Future<void>.delayed(const Duration(milliseconds: 170));
+      expect(calls, greaterThanOrEqualTo(2), reason: 'the periodic check repeats on its own');
+      expect(calls, lessThanOrEqualTo(4), reason: 'one timer, not two');
+      expect(center.hasUpdate, isTrue);
+      expect(center.available!.version, '2.1.0');
+
+      center.stopPeriodic();
+      final after = calls;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(calls, after, reason: 'no checks after stopPeriodic');
+    });
+
+    test('the periodic check is controlled by the same automatic-checks switch', () async {
+      SharedPreferences.setMockInitialValues({AppSettings.kUpdateCheckOnStartupKey: false});
+      final prefs = await SharedPreferences.getInstance();
+      var calls = 0;
+      final center = UpdateCenter(
+        currentVersion: () async => '2.0.0',
+        periodicInterval: const Duration(milliseconds: 30),
+        check: ({String? currentVersion}) async {
+          calls++;
+          return const UpdateCheckResult(currentVersion: '2.0.0');
+        },
+      );
+      addTearDown(center.dispose);
+
+      // The timer is armed even with the switch off, but it never asks the feed.
+      center.startPeriodic(prefs);
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      expect(calls, 0, reason: 'the switch turns the periodic check off');
+
+      // Turning the switch on resumes the periodic checks without a restart.
+      await AppSettings.setUpdateCheckOnStartup(prefs, true);
+      await Future<void>.delayed(const Duration(milliseconds: 110));
+      expect(calls, greaterThanOrEqualTo(1), reason: 'checks resume when the switch is turned on');
+
+      // Turning it off again stops the periodic checks.
+      await AppSettings.setUpdateCheckOnStartup(prefs, false);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final atOff = calls;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(calls, atOff, reason: 'no periodic checks while the switch is off');
+    });
+
     test('refreshIfStale reuses a fresh answer and retries right after an error', () async {
       final cached = _release('2.1.0');
       SharedPreferences.setMockInitialValues({
@@ -256,7 +321,8 @@ void main() {
       final sw = find.byKey(const ValueKey('settings-update-startup'));
       await tester.ensureVisible(sw);
       await tester.pumpAndSettle();
-      expect(find.text('Check for updates at startup'), findsOneWidget);
+      expect(find.text('Check for updates automatically'), findsOneWidget);
+      expect(find.textContaining('every 4 hours'), findsOneWidget);
       expect(tester.widget<SwitchListTile>(sw).value, isTrue);
 
       await tester.tap(sw);

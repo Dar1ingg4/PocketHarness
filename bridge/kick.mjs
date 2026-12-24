@@ -20,8 +20,13 @@
 
 export const KICK_TTL_MS = 60 * 1000;
 
-export function createKickController({ auth, events = null, log = () => {}, ttlMs = KICK_TTL_MS, now = () => Date.now() }) {
+export function createKickController({ auth, events = null, hosts = null, log = () => {}, ttlMs = KICK_TTL_MS, now = () => Date.now() }) {
   let hand = null; // { devices: [{ id, name }], until }
+
+  // A phone acting as a host (host.mjs) must lose its WebSocket at once too.
+  function dropHost(id) {
+    try { if (hosts && typeof hosts.disconnectDevice === 'function') hosts.disconnectDevice(id); } catch { /* ignore */ }
+  }
 
   function releaseExpired() {
     if (!hand) return;
@@ -49,6 +54,7 @@ export function createKickController({ auth, events = null, log = () => {}, ttlM
         if (kicked) held.push({ id: a.id, name: a.name || a.id });
         else if (auth.revokeDevice(a.id)) revoked.push(a.id);
         if (events) events.revokeDevice(a.id);
+        dropHost(a.id);
       }
       if (held.length) {
         const existing = hand ? hand.devices.filter((d) => !held.some((h) => h.id === d.id)) : [];
@@ -76,6 +82,7 @@ export function createKickController({ auth, events = null, log = () => {}, ttlM
         }
         if (auth.revokeDevice(a.id)) revoked.push(a.id);
         if (events) events.revokeDevice(a.id);
+        dropHost(a.id);
       }
       if (revoked.length) {
         log(`[auth] Revoke access pressed in the harness overlay — removed from remembered devices: ${list.map((d) => d.name || d.id).join(', ')}`);
@@ -101,6 +108,7 @@ export function createKickController({ auth, events = null, log = () => {}, ttlM
         for (const d of devices) {
           auth.revokeDevice(d.id);
           if (events) events.revokeDevice(d.id);
+          dropHost(d.id);
         }
         log(`[auth] Revoke access confirmed in the harness overlay — removed from remembered devices: ${devices.map((d) => d.name).join(', ')}`);
         return { ok: true, action: 'revoke', count: devices.length };

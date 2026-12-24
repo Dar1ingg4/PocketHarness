@@ -347,6 +347,7 @@ class ApiClient {
     required String deviceName,
     required String platform,
     required String clientId,
+    String? want,
   }) async {
     final url = '${normalizeBaseUrl(baseUrl)}/api/auth/request';
     final pair = pairCode?.trim() ?? '';
@@ -355,6 +356,7 @@ class ApiClient {
       'deviceName': deviceName,
       'platform': platform,
       'clientId': clientId,
+      if (want != null && want.isNotEmpty) 'want': want,
     });
     if (res.statusCode == 200 && res.json['ok'] == true) {
       return AccessRequestInfo(

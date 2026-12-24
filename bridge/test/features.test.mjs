@@ -371,7 +371,7 @@ test('billing: plan and usage limits are normalised, nothing secret is exposed',
 });
 
 test('storage scopes: userFiles and hostFiles are separate permissions', () => {
-  assert.deepEqual([...ALL_SCOPES], ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
+  assert.deepEqual([...ALL_SCOPES], ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles', 'host']);
 });
 
 test('host files: listing, hidden entries, parent, traversal guard and reading', () => {
@@ -442,7 +442,7 @@ test('Gateway: user storage, host storage and attachment permissions', async () 
   try {
     // the admin overview advertises the two storage permissions
     const info = await api(g.base, 'GET', '/api/admin/overview', { token: null, headers: adminHdr });
-    assert.deepEqual(info.data.scopes.map((s) => s.id), ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles']);
+    assert.deepEqual(info.data.scopes.map((s) => s.id), ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles', 'host']);
 
     const userToken = await deviceWith('User storage phone', ['view', 'send', 'userFiles']);
     const hostToken = await deviceWith('Host storage phone', ['view', 'send', 'hostFiles']);

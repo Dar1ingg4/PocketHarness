@@ -4,6 +4,64 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.4.0
+
+### Phone as a host (reverse control)
+
+- **Role picker on first launch:** the app asks whether this phone is a *user*
+  (**Control my PC**) or a *host* (**Use this phone from my PC**). The role is
+  saved and can be changed later from the Connect screen (**Change role** in
+  the swipe menu / host banner), the Host screen and the app menu.
+- **Host mode on Android:** the phone dials the gateway over WebSocket
+  (`GET /api/host/ws`, a separate `host` permission) and answers commands:
+  `status`, `screenshot` (JPEG via MediaProjection foreground service),
+  `ui_dump`, `tap`, `tap_text`, `long_press`, `swipe`, `type`, `key` (back,
+  home, recents, notifications, quick settings — Accessibility service),
+  `shell` (as the app's uid inside its own sandbox) and `open_app`.
+- **Host screen:** connection state, device card, permission cards (Screen
+  capture with Android's consent dialog, Accessibility with a shortcut to
+  Android settings, Shell), the list of recent commands from the PC, Stop
+  hosting / Reconnect, Change role. The first visit shows a pop-up explaining
+  why each permission is needed; nothing is shared until hosting starts.
+- **Android 13+ restricted settings:** until Accessibility is on, the Host
+  screen shows a hint with an **App info** button (*App info → ⋮ → Allow
+  restricted settings*), because Android blocks the Accessibility switch for
+  apps installed from an APK.
+- **PC side:** host registry and loopback-only admin API (`GET /api/admin/host`,
+  `POST /api/admin/host/command`, `POST /api/admin/host/disconnect`); one host
+  at a time (a newer connection replaces the old one, close code 4000).
+  Disconnect / overlay Stop / Revoke close the phone's socket with code 4001;
+  the phone shows *Stopped on the PC* and does **not** reconnect on its own
+  (tap Reconnect to host again).
+- **MCP server** `bridge/mcp.mjs` (stdio JSON-RPC 2.0, zero dependencies) for
+  any MCP-capable harness: `phone_status`, `phone_screenshot`, `phone_ui`,
+  `phone_tap`, `phone_tap_text`, `phone_long_press`, `phone_swipe`,
+  `phone_type`, `phone_key`, `phone_shell`, `phone_open_app`; `--status` prints
+  the host status, `--gateway` / `--port` / `--host` select the gateway.
+- **Access control & admin page:** new `host` scope (in requests created with
+  `want: "host"`, pre-ticked in the admin page and tagged *Host mode*; part of
+  the *Full* preset). Security events `host.connected` / `host.disconnected`.
+  Guide: `docs/phone-host.md`, `docs/phone-host.ru.md`.
+- New UI strings are translated into all 14 languages.
+
+### In-app updates
+
+- **Periodic update check:** while the app is running it now asks GitHub
+  Releases **every 4 hours** in addition to the check on app start and the
+  refresh when a menu opens. The same **Settings → Updates** switch (now
+  labelled **Check for updates automatically**, the subtitle mentions the
+  4-hour interval) turns all automatic checks off and back on without a
+  restart; the manual **Check for updates** button still works either way.
+
+### Fixes
+
+- Buttons placed in a row on the Host screen no longer force an infinite width
+  with the app button theme (`minimumSize: Size.fromHeight(...)`), which used
+  to abort layout of the whole Host screen on a real device.
+- `HostService.stop()` no longer waits for the socket/subscription teardown,
+  so switching roles or stopping hosting is immediate even when the peer is
+  gone.
+
 ## 2.3.0
 
 ### Harnesses

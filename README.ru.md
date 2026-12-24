@@ -13,6 +13,11 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 телефон: проекты и чаты, живой транскрипт, Markdown, reasoning, tool calls,
 подтверждения, выбор модели, Stop, New Chat.
 
+Работает и в обратную сторону: выберите на телефоне роль **хоста**, и ИИ-агент
+на ПК сможет работать с самим телефоном — скриншоты, нажатия, ввод текста,
+дерево UI и shell — через встроенный MCP-сервер. См.
+[Телефон как хост](docs/phone-host.ru.md).
+
 Бесплатно и open source (MIT). Без облака, аккаунтов и телеметрии.
 
 ```
@@ -140,6 +145,31 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 - Чип модели → bottom sheet: поиск по моделям, список моделей, уровни reasoning
   (набор зависит от модели).
 - **New Chat** и переключение сессии на ПК.
+
+**Телефон как хост (обратное управление)**
+
+- **Выбор роли при первом запуске:** *Управлять моим ПК* или *Использовать
+  этот телефон с моего ПК* (хост). Роль можно сменить позже в меню
+  (**Сменить роль**).
+- **Режим хоста** превращает телефон в устройство, с которым работает агент на
+  ПК: телефон сам подключается к шлюзу по WebSocket (`/api/host/ws`, право
+  `host`) и отдаёт экран (JPEG-скриншоты), дерево UI, нажатия / свайпы / ввод /
+  системные клавиши (специальные возможности) и shell в песочнице приложения.
+  При первом входе всплывающее окно объясняет, зачем каждое разрешение
+  Android; ничего не передаётся, пока не запущен хостинг.
+- **Экран хоста:** состояние подключения, карточка устройства, карточки
+  разрешений «Захват экрана / Специальные возможности / Shell» (с подсказкой
+  про *Разрешить ограниченные настройки* на Android 13+ и кнопкой «О
+  приложении»), список последних команд с ПК, «Остановить хостинг» /
+  «Переподключиться», «Сменить роль». Когда ПК останавливает или отключает
+  хост, телефон показывает *Остановлено на ПК* и сам не переподключается.
+- **MCP-сервер для агента на ПК** (`bridge/mcp.mjs`, stdio, без зависимостей):
+  `phone_status`, `phone_screenshot`, `phone_ui`, `phone_tap`,
+  `phone_tap_text`, `phone_long_press`, `phone_swipe`, `phone_type`,
+  `phone_key`, `phone_shell`, `phone_open_app`. Подходит любому харнессу с
+  MCP; admin API, который он вызывает (`/api/admin/host*`), — только loopback.
+- Гайд: [docs/phone-host.ru.md](docs/phone-host.ru.md)
+  ([in English](docs/phone-host.md)).
 
 **Удалённый доступ по паролю**
 
@@ -298,11 +328,11 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 **Обновление внутри приложения**
 
-- **Автопроверки:** при каждом запуске приложение один раз тихо спрашивает
-  GitHub Releases в фоне (если в **Настройки → Обновления → Проверять
-  обновления при запуске** не выключено), а открытие свайп-меню молча
-  обновляет устаревший ответ (после ошибки повтор через 10 с, успешный ответ
-  переиспользуется 5 минут). Последний найденный релиз кэшируется на
+- **Автопроверки:** при каждом запуске и затем **каждые 4 часа**, пока
+  приложение запущено, оно тихо спрашивает GitHub Releases в фоне (если в
+  **Настройки → Обновления → Проверять обновления автоматически** не
+  выключено), а открытие свайп-меню молча обновляет устаревший ответ (после
+  ошибки повтор через 10 с, успешный ответ переиспользуется 5 минут). Последний найденный релиз кэшируется на
   телефоне, поэтому если обновление есть, пункт **Check for updates** в меню
   Home и в шторке экрана подключения под **Add host** превращается в
   **Update available** (акцентные иконка, текст и точка; в подзаголовке —
@@ -310,8 +340,8 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   или при ошибке проверки, — а на Home над списком чатов появляется баннер
   **Update available**. **✕** скрывает баннер до следующего запуска. Нажатие на
   любой из пунктов всегда запускает свежую проверку; сетевая ошибка не скрывает
-  уже найденное обновление. При выключенной автопроверке релиз запрашивает
-  только ручная кнопка.
+  уже найденное обновление. При выключенной автопроверке (тот же тумблер в
+  настройках) релиз запрашивает только ручная кнопка.
 - Кнопка **Update** скачивает APK релиза прямо в приложении с прогресс-баром
   и счётчиком байт (можно отменить), кладёт его в
   `Android/data/dev.pocketharness.app/files/Download/` и передаёт системному
@@ -514,114 +544,222 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   заново на каждую задачу — историю храните внутри команды, если она нужна.
 </details>
 
-<details>
-<summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
-
-Запускает `dsh --profile headless --json` на каждую задачу (задача — в stdin)
-и разбирает NDJSON-события: размышления, текст, вызовы инструментов с
-результатами, сессию (`--session-id` — диалог продолжается), статусы шагов и
-итог (`final`). Модель и права доступа задаются в настройках самого `dsh`.
-
-```sh
-node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
-node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
-```
-
-- Ключи: `--dsh-command <cmd>` (по умолчанию `dsh`), `--dsh-cwd <dir>`,
-  `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
-  `--dsh-add-dir <dir>` (можно повторять), `--dsh-extra-arg <arg>`
-  (повторяемый), `--dsh-timeout <сек>`.
-- Умеет: очередь сообщений, вложения (телефон и хранилище хоста), Stop.
-- Чаты — в `~/.pocketharness/adapters/deepseek.json`.
-</details>
-
-<details>
-<summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
-
-Запускает `agy --input-format stream-json --output-format stream-json`, шлёт
-задачу JSON-событием в stdin и разбирает поток `init` / `step_update` /
-`result`: текст (дельты склеиваются), шаги инструментов с результатами,
-длительность хода, usage. Список моделей берётся из `agy models` (и
-обновляется при открытии списка моделей в приложении), диалог продолжается по
-id беседы (`--conversation`).
-
-```sh
-node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
-node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
-```
-
-- Ключи: `--agy-command <cmd>` (по умолчанию `agy`), `--agy-cwd <dir>`,
-  `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
-  `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
-  `--agy-arg-prompt` (передавать задачу аргументом `-p` вместо stream-json),
-  `--agy-extra-arg <arg>`, `--agy-timeout <сек>`.
-- Умеет: выбор модели и reasoning, очередь, вложения, Stop.
-</details>
-
-<details>
-<summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
-
-Запускает `gemini --output-format stream-json` (задача — в stdin, это
-headless-режим CLI) и разбирает события `init` / `message` / `tool_use` /
-`tool_result` / `error` / `result`: дельты ответа склеиваются, tool calls
-показываются с результатами, usage и длительность — в сводке хода. Диалог
-продолжается через `--resume <session_id>`.
-
-```sh
-node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
-node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
-```
-
-- Ключи: `--gemini-command <cmd>` (по умолчанию `gemini`), `--gemini-cwd <dir>`,
-  `--gemini-model <name>`, `--gemini-models a,b,c` (список для выбора в
-  приложении), `--gemini-approval-mode default|auto_edit|yolo|plan` (по
-  умолчанию `yolo`), `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
-  `--gemini-timeout <сек>`.
-- Умеет: выбор модели (если заданы `--gemini-model`/`--gemini-models`), очередь,
-  вложения, Stop.
-</details>
-
-<details>
-<summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
-
-Запускает `qwen --output-format stream-json` (задача — в stdin) и понимает
-два формата событий: Claude-подобный (`system` / `assistant` / `user` /
-`result` — размышления, текст, tool_use/tool_result, usage) и
-Gemini-подобный (`init` / `message` / `tool_use` / `tool_result` / `error`).
-Диалог продолжается через `--resume <session_id>`.
-
-```sh
-node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
-node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
-```
-
-- Ключи: `--qwen-command <cmd>` (по умолчанию `qwen`), `--qwen-cwd <dir>`,
-  `--qwen-model <name>`, `--qwen-models a,b,c`,
-  `--qwen-approval-mode yolo|auto-edit|...` (по умолчанию `yolo` →
-  `--yolo`), `--qwen-extra-arg <arg>`, `--qwen-timeout <сек>`.
-- Умеет: выбор модели (если задана), очередь, вложения, Stop.
-</details>
-
-<details>
-<summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
-
-Запускает `opencode run --format json` (задача — в stdin) и разбирает
-JSONL-события `step_start` / `text` / `reasoning` / `tool_use` /
-`step_finish` / `error`. Список моделей берётся из `opencode models`
-(`provider/model`), диалог продолжается через `-s <sessionID>`, вложения
-передаются флагами `-f <файл>`.
-
-```sh
-node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
-node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
-```
-
-- Ключи: `--opencode-command <cmd>` (по умолчанию `opencode`), `--opencode-cwd
-  <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
-  `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
-  <сек>`.
-- Умеет: выбор модели, очередь, вложения, Stop.
-</details>
+<details>
+
+<summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
+
+
+
+Запускает `dsh --profile headless --json` на каждую задачу (задача — в stdin)
+
+и разбирает NDJSON-события: размышления, текст, вызовы инструментов с
+
+результатами, сессию (`--session-id` — диалог продолжается), статусы шагов и
+
+итог (`final`). Модель и права доступа задаются в настройках самого `dsh`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
+
+node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
+
+```
+
+
+
+- Ключи: `--dsh-command <cmd>` (по умолчанию `dsh`), `--dsh-cwd <dir>`,
+
+  `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
+
+  `--dsh-add-dir <dir>` (можно повторять), `--dsh-extra-arg <arg>`
+
+  (повторяемый), `--dsh-timeout <сек>`.
+
+- Умеет: очередь сообщений, вложения (телефон и хранилище хоста), Stop.
+
+- Чаты — в `~/.pocketharness/adapters/deepseek.json`.
+
+</details>
+
+
+
+<details>
+
+<summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
+
+
+
+Запускает `agy --input-format stream-json --output-format stream-json`, шлёт
+
+задачу JSON-событием в stdin и разбирает поток `init` / `step_update` /
+
+`result`: текст (дельты склеиваются), шаги инструментов с результатами,
+
+длительность хода, usage. Список моделей берётся из `agy models` (и
+
+обновляется при открытии списка моделей в приложении), диалог продолжается по
+
+id беседы (`--conversation`).
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
+
+node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
+
+```
+
+
+
+- Ключи: `--agy-command <cmd>` (по умолчанию `agy`), `--agy-cwd <dir>`,
+
+  `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
+
+  `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
+
+  `--agy-arg-prompt` (передавать задачу аргументом `-p` вместо stream-json),
+
+  `--agy-extra-arg <arg>`, `--agy-timeout <сек>`.
+
+- Умеет: выбор модели и reasoning, очередь, вложения, Stop.
+
+</details>
+
+
+
+<details>
+
+<summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
+
+
+
+Запускает `gemini --output-format stream-json` (задача — в stdin, это
+
+headless-режим CLI) и разбирает события `init` / `message` / `tool_use` /
+
+`tool_result` / `error` / `result`: дельты ответа склеиваются, tool calls
+
+показываются с результатами, usage и длительность — в сводке хода. Диалог
+
+продолжается через `--resume <session_id>`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
+
+node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
+
+```
+
+
+
+- Ключи: `--gemini-command <cmd>` (по умолчанию `gemini`), `--gemini-cwd <dir>`,
+
+  `--gemini-model <name>`, `--gemini-models a,b,c` (список для выбора в
+
+  приложении), `--gemini-approval-mode default|auto_edit|yolo|plan` (по
+
+  умолчанию `yolo`), `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
+
+  `--gemini-timeout <сек>`.
+
+- Умеет: выбор модели (если заданы `--gemini-model`/`--gemini-models`), очередь,
+
+  вложения, Stop.
+
+</details>
+
+
+
+<details>
+
+<summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
+
+
+
+Запускает `qwen --output-format stream-json` (задача — в stdin) и понимает
+
+два формата событий: Claude-подобный (`system` / `assistant` / `user` /
+
+`result` — размышления, текст, tool_use/tool_result, usage) и
+
+Gemini-подобный (`init` / `message` / `tool_use` / `tool_result` / `error`).
+
+Диалог продолжается через `--resume <session_id>`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
+
+node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
+
+```
+
+
+
+- Ключи: `--qwen-command <cmd>` (по умолчанию `qwen`), `--qwen-cwd <dir>`,
+
+  `--qwen-model <name>`, `--qwen-models a,b,c`,
+
+  `--qwen-approval-mode yolo|auto-edit|...` (по умолчанию `yolo` →
+
+  `--yolo`), `--qwen-extra-arg <arg>`, `--qwen-timeout <сек>`.
+
+- Умеет: выбор модели (если задана), очередь, вложения, Stop.
+
+</details>
+
+
+
+<details>
+
+<summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
+
+
+
+Запускает `opencode run --format json` (задача — в stdin) и разбирает
+
+JSONL-события `step_start` / `text` / `reasoning` / `tool_use` /
+
+`step_finish` / `error`. Список моделей берётся из `opencode models`
+
+(`provider/model`), диалог продолжается через `-s <sessionID>`, вложения
+
+передаются флагами `-f <файл>`.
+
+
+
+```sh
+
+node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
+
+node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
+
+```
+
+
+
+- Ключи: `--opencode-command <cmd>` (по умолчанию `opencode`), `--opencode-cwd
+
+  <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
+
+  `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
+
+  <сек>`.
+
+- Умеет: выбор модели, очередь, вложения, Stop.
+
+</details>
+
 
 ### 3. Телефон — установить приложение
 
@@ -774,9 +912,22 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | `POST /api/admin/approve` `{id, scopes, remember}` · `/deny` `{id}` | Подтвердить / отклонить запрос |
 | `POST /api/admin/revoke` `{id}` · `/scopes` `{id, scopes}` | Отозвать устройство / изменить права |
 
-Права: `view`, `send`, `models`, `admin`, `userFiles`, `hostFiles`. Admin API пускает loopback с
+**Телефон как хост**
+
+| Endpoint | Назначение |
+| --- | --- |
+| `GET /api/host/ws` (WebSocket upgrade) | Канал телефон → ПК: телефон подключается сам со своим ключом устройства; нужно право `host` (иначе 401 / 403). JSON-сообщения; хост одновременно один (новое подключение заменяет старое с кодом закрытия 4000) |
+| `GET /api/admin/host` | Статус хоста: подключённое устройство, возможности, разрешения (`screen`, `accessibility`, `shell`) — только loopback |
+| `POST /api/admin/host/command` `{method, params, timeoutMs?}` | Выполнить команду хосту: `status`, `screenshot`, `ui_dump`, `tap`, `tap_text`, `long_press`, `swipe`, `type`, `key`, `shell`, `open_app` — только loopback; `409 host_not_connected`, `502 host_error`, `504 host_timeout` |
+| `POST /api/admin/host/disconnect` `{deviceId?}` | Закрыть host-сокет (код 4001); телефон покажет *Остановлено на ПК* и будет ждать **Переподключиться** — только loopback |
+
+`node bridge/mcp.mjs` (stdio, без зависимостей) отдаёт телефон-хост любому
+MCP-харнессу как инструменты `phone_*`; `--status` печатает статус хоста.
+
+Права: `view`, `send`, `models`, `admin`, `userFiles`, `hostFiles`, `host`. Admin API пускает loopback с
 заголовком `X-PocketHarness-Admin: 1` (сторонняя веб-страница такой запрос
-отправить не может) или устройство с правом `admin`.
+отправить не может) или устройство с правом `admin`. Для host-эндпоинтов
+(`/api/admin/host*`) правило строже: только loopback.
 
 Коды ошибок: `not_supported`, `harness_unavailable`, `session_busy`,
 `no_api_key`, `model_required`, `command_failed`, `command_timeout`,
@@ -845,6 +996,14 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
   телефона заменяет его старую запись и ключ.
 - Админ-страница отдаётся только на loopback. `/api/admin/*` пускает loopback с
   заголовком `X-PocketHarness-Admin: 1` или устройство с правом `admin`.
+- **Телефон как хост** — это отдельное право `host` и исходящий WebSocket с
+  телефона (`/api/host/ws`). Host admin API (`/api/admin/host*`) работает
+  только на loopback, поэтому по сети никто — даже устройство с правом
+  `admin` — не может управлять экраном другого устройства; это могут только
+  процессы на самом ПК (MCP-сервер, админ-страница). Захват экрана,
+  специальные возможности и shell в песочнице приложения включаются на
+  телефоне по решению пользователя, с объяснением при первом входе;
+  Stop / Revoke на ПК закрывает host-сокет, и телефон сам не переподключается.
 - Просмотр Bionic ничего не пишет в его файлы (SQLite открывается read-only).
   Управление идёт через UI Bionic по CDP, который слушает только loopback
   (`127.0.0.1:9222`).
@@ -871,6 +1030,13 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 
 ## Ограничения
 
+- **Телефон как хост** (агент на ПК управляет телефоном) — пока только Android:
+  хост живёт в Android-приложении (захват экрана, служба специальных
+  возможностей, shell от uid приложения). Desktop-вьюер на том же протоколе
+  возможен позже. Держите экран хоста открытым, пока идёт хостинг; на Android
+  13+ с установкой из APK для переключателя специальных возможностей сначала
+  нужно *О приложении → ⋮ → Разрешить ограниченные настройки* (в приложении
+  есть подсказка с кнопкой «О приложении»).
 - **Адаптер Bionic:** управление идёт через UI Bionic, поэтому действие
   переключает активную вкладку Bionic на управляемую сессию (как клик в
   сайдбаре). Pending-подтверждение читается из активного композера; запрос,

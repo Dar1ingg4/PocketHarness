@@ -12,6 +12,8 @@
     <!-- Foreground service that keeps the SSE connection alive in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- Host mode: foreground service that mirrors the screen for the paired PC -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <!-- Network changes (Wi-Fi <-> mobile) for instant reconnect and address choice -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
@@ -92,6 +94,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="remote-control-connection"/>
         </service>
+        <!-- Host mode: lets the PC agent tap, swipe, type and read the phone screen.
+             Only active while the user enables it in Android settings. -->
+        <service
+            android:name=".PhoneHostAccessibilityService"
+            android:exported="false"
+            android:label="PocketHarness host"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_host_accessibility"/>
+        </service>
+        <!-- Host mode: screen capture foreground service (MediaProjection). -->
+        <service
+            android:name=".PhoneHostScreenService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"/>
         <!-- Handles Approve / Deny / Stop buttons on agent notifications. -->
         <receiver
             android:name=".NotificationActionReceiver"
@@ -125,6 +146,11 @@
         <!-- Speech recognition service for voice dictation (speech_to_text) -->
         <intent>
             <action android:name="android.speech.RecognitionService"/>
+        </intent>
+        <!-- Host mode: phone_open_app looks up launchable apps (Android 11+ package visibility) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
 </manifest>

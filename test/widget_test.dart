@@ -7,7 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('shows the connect screen when no connection is saved', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    // An existing user who already picked the "control my PC" role.
+    SharedPreferences.setMockInitialValues({'app_role_v1': 'user'});
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(PocketHarnessApp(prefs: prefs));
     await tester.pumpAndSettle();

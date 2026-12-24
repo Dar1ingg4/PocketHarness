@@ -22,10 +22,11 @@ class AppSettings {
 
   static const kUpdateCheckOnStartupKey = 'update_check_on_startup_v1';
 
-  /// Check GitHub Releases when the app starts and when a menu with the update
-  /// row opens, so a new version is highlighted right away. On by default;
-  /// when off the app never checks automatically and only the manual
-  /// "Check for updates" button asks the release feed.
+  /// Automatic update checks: GitHub Releases is asked when the app starts,
+  /// every 4 hours while it runs and when a menu with the update row opens,
+  /// so a new version is highlighted right away. On by default; when off the
+  /// app never checks automatically and only the manual "Check for updates"
+  /// button asks the release feed.
   static bool updateCheckOnStartup(SharedPreferences prefs) =>
       prefs.getBool(kUpdateCheckOnStartupKey) ?? true;
 
