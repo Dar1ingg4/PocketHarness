@@ -101,4 +101,25 @@ class ChatPrefsStore {
     }
     await prefs.setString(_kMuted, jsonEncode(m));
   }
+
+  /// Carries the phone-side prefs (pin, title, hidden, mute) over to the new
+  /// project and/or session id after a chat was moved on the PC.
+  static Future<void> move(
+    SharedPreferences prefs, {
+    required String fromProjectId,
+    required String fromSessionId,
+    required String toProjectId,
+    required String toSessionId,
+  }) async {
+    final from = keyFor(fromProjectId, fromSessionId);
+    final to = keyFor(toProjectId, toSessionId);
+    if (from == to) return;
+    for (final storeKey in [_kChats, _kMuted]) {
+      final m = _read(prefs, storeKey);
+      if (!m.containsKey(from)) continue;
+      final v = m.remove(from);
+      if (!m.containsKey(to)) m[to] = v;
+      await prefs.setString(storeKey, jsonEncode(m));
+    }
+  }
 }

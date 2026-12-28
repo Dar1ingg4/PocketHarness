@@ -23,15 +23,25 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, truncate, collapseWs } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
 export const CODEX_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-export function buildCodexArgs({ model = '', resumeId = '', effort = '', effortFlag = false, extraArgs = [] } = {}) {
+export function buildCodexArgs({ model = '', resumeId = '', effort = '', effortFlag = false, extraArgs = [], hooksOverride = '' } = {}) {
   const args = ['exec'];
   if (resumeId) args.push('resume', resumeId);
   args.push('--json', '--skip-git-repo-check');
+  if (hooksOverride) {
+    // Codex parses -c values as TOML. The override is a TOML inline array
+    // built without double quotes (see codexApprovalHookOverride), so it
+    // survives cmd.exe / sh argument splitting unchanged.
+    args.push('-c', `hooks.PermissionRequest=${hooksOverride}`);
+    args.push('--dangerously-bypass-hook-trust');
+    args.push('-a', 'on-request');
+  }
   if (effort) {
     if (effortFlag) args.push('--effort', effort);
     else args.push('-c', `model_reasoning_effort="${effort}"`);
@@ -49,6 +59,57 @@ export function codexSupportsEffortFlag(command) {
     const r = spawnSync(`${command} exec --help`, { shell: true, encoding: 'utf8', timeout: 6000, windowsHide: true, env: process.env });
     const out = `${r.stdout || ''}\n${r.stderr || ''}`;
     return /--effort[\s<]/.test(out);
+  } catch {
+    return false;
+  }
+}
+
+
+// Paths without spaces or cmd.exe metacharacters can sit in a TOML literal
+// string unquoted. Files under e.g. Program Files get their 8.3 short path.
+function plainPath(p) {
+  return !!p && /^[A-Za-z0-9_.:/\\~+@-]+$/.test(p);
+}
+
+function shortPathOf(p) {
+  try {
+    const q = String.fromCharCode(34);
+    const line = 'for %I in (' + q + p + q + ') do @echo %~sI';
+    const r = spawnSync(line, { shell: true, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    const out = String(r.stdout || '').split(String.fromCharCode(10)).map((x) => x.trim()).find(Boolean) || '';
+    return out && plainPath(out) ? out : '';
+  } catch { return ''; }
+}
+
+/**
+ * hooks.PermissionRequest override for `codex -c`, as TOML with no double
+ * quotes. Returns '' when no quote-free hook command can be built (approvals
+ * stay off for this run).
+ */
+export function codexApprovalHookOverride() {
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'approval-hook.mjs');
+  const timeout = 590;
+  if (process.platform === 'win32') {
+    let exe = process.execPath;
+    let sc = script;
+    if (!plainPath(exe)) exe = shortPathOf(exe);
+    if (!plainPath(sc)) sc = shortPathOf(sc);
+    if (!plainPath(exe) || !plainPath(sc)) return '';
+    return "[{hooks=[{type='command',command='" + exe + ' ' + sc + "',timeout=" + timeout + '}]}]';
+  }
+  const q = String.fromCharCode(34);
+  const cmd = q + process.execPath + q + ' ' + q + script + q;
+  return JSON.stringify([{ hooks: [{ type: 'command', command: cmd, timeout }] }]);
+}
+
+/** True when `codex exec --help` knows hook-trust bypass and approval policy (hooks era Codex CLI). */
+export function codexSupportsApprovalHooks(command) {
+  if (!command) return false;
+  try {
+    const r = spawnSync(`${command} exec --help`, { shell: true, encoding: 'utf8', timeout: 6000, windowsHide: true, env: process.env });
+    const out = `${r.stdout || ''}
+${r.stderr || ''}`;
+    return /--dangerously-bypass-hook-trust/.test(out) && /--ask-for-approval/.test(out);
   } catch {
     return false;
   }
@@ -189,9 +250,16 @@ export function codexOnEvent(ev, api) {
 export function createCodexAdapter({
   command = 'codex', cwd = '', model = '', models = [], effort = '', effortFlag = null, extraArgs = [],
   timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
+  enableApprovals = false, approvalUrl = '', approvalToken = '', approvalSupport = null,
 } = {}) {
   const cmd = command || 'codex';
   const useEffortFlag = effortFlag === null ? codexSupportsEffortFlag(cmd) : !!effortFlag;
+  const wantsApprovals = !!(enableApprovals && approvalUrl && approvalToken);
+  const hooksSupported = wantsApprovals ? (approvalSupport === null ? codexSupportsApprovalHooks(cmd) : !!approvalSupport) : false;
+  const approvalsOn = wantsApprovals && hooksSupported;
+  const hooksOverride = approvalsOn ? codexApprovalHookOverride() : '';
+  if (approvalsOn && !hooksOverride) log('[codex] could not build a quote-free hook command; remote approvals stay off');
+  if (wantsApprovals && !hooksSupported) log('[codex] this Codex CLI has no PermissionRequest hooks; remote approvals stay off');
   return createAgentCliAdapter({
     id: 'codex',
     name: 'OpenAI Codex CLI',
@@ -209,8 +277,9 @@ export function createCodexAdapter({
     enableAttachments: true,
     enableQueue: true,
     offlineHint: 'is the Codex CLI installed and logged in? (--codex-command)',
-    dataInfo: `Codex CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${useEffortFlag ? ' · --effort' : ' · -c model_reasoning_effort'}`,
-    buildArgs: ({ model: m, reasoning, resumeId }) => buildCodexArgs({ model: m, resumeId, effort: reasoning || '', effortFlag: useEffortFlag, extraArgs }),
+    dataInfo: `Codex CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${useEffortFlag ? ' · --effort' : ' · -c model_reasoning_effort'}${approvalsOn ? ' · approvals: phone' : ''}`,
+    buildArgs: ({ model: m, reasoning, resumeId }) => buildCodexArgs({ model: m, resumeId, effort: reasoning || '', effortFlag: useEffortFlag, extraArgs, hooksOverride }),
+    enableApprovals: approvalsOn && !!hooksOverride, approvalUrl, approvalToken,
     onEvent: codexOnEvent,
     log,
   });

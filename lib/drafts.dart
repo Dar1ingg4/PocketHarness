@@ -31,4 +31,21 @@ class DraftStore {
     final key = _key(baseUrl, projectId, sessionId);
     if (prefs.containsKey(key)) await prefs.remove(key);
   }
+
+  /// Keeps the half-written message when a chat is moved to another project.
+  static Future<void> move(
+    SharedPreferences prefs,
+    String baseUrl, {
+    required String fromProjectId,
+    required String fromSessionId,
+    required String toProjectId,
+    required String toSessionId,
+  }) async {
+    final from = _key(baseUrl, fromProjectId, fromSessionId);
+    final to = _key(baseUrl, toProjectId, toSessionId);
+    if (from == to || !prefs.containsKey(from)) return;
+    final text = prefs.getString(from);
+    if (text != null && !prefs.containsKey(to)) await prefs.setString(to, text);
+    await prefs.remove(from);
+  }
 }

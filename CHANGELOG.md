@@ -4,6 +4,122 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.5.0
+
+### Approvals on the phone for Claude Code & Codex CLI
+
+- **Remote approvals for CLI harnesses**: Claude Code and Codex CLI runs now
+  forward their permission prompts to the phone through their
+  `PermissionRequest` hook, so Allow / Deny work for them like they do for
+  Bionic. Claude gets a per-run `--settings <gateway data dir>/claude-approval-hooks.json`
+  (the user's own `~/.claude/settings.json` is never touched); Codex gets
+  `-c hooks.PermissionRequest=[...] --dangerously-bypass-hook-trust -a on-request`
+  when `codex exec --help` advertises hook support (otherwise approvals simply
+  stay off). The shared hook script `bridge/approval-hook.mjs` posts the tool
+  request to the loopback-only `POST /api/internal/approval` endpoint, which
+  is guarded by a per-process random token and keeps the hook waiting until
+  the phone answers through the existing `POST /api/control/answer`
+  (`approvals` capability). Sessions waiting for an answer show the
+  `awaiting_approval` state; stopping the run, flushing the queue or closing
+  the gateway releases the waiting hook, and any error fails closed (deny).
+  Interactive tools (`AskUserQuestion`, `ExitPlanMode`) are denied right away.
+  `--no-claude-approvals` / `--no-codex-approvals` (or
+  `POCKETHARNESS_CLAUDE_APPROVALS=0` / `POCKETHARNESS_CODEX_APPROVALS=0`)
+  turn the hooks off; the desktop harness catalogue lists `approvals` for both.
+
+### Thank the author (voluntary support)
+
+- **Thank the author** at the bottom of the left swipe menu on the connect
+  screen and on the home / session screens: a sheet with the voluntary support
+  channels and the free ways to help — star the repository on GitHub, open an
+  issue, or copy the project link (*Tell a friend*, copies
+  `https://github.com/Dar1ingg4/PocketHarness`). Donation channels come from
+  `docs/support.json` in the repository and are read every time the sheet
+  opens (4 s timeout, offline falls back to the built-in list), so a platform
+  can be added or changed without an app release. Icons: favorite, star, card,
+  crypto, coffee, telegram, bolt. Links open in the system browser
+  (`url_launcher`).
+- New UI strings are translated into all 14 languages.
+
+### Desktop app (Windows) & Bionic debug launch
+
+- **PocketHarness Desktop**: the Flutter project now builds a native Windows
+  application (`flutter build windows`) — the PC control room for the gateway.
+  Sidebar with the brand lockup, live gateway status and pages: **Overview**
+  (pending access requests with Allow / Deny / Remember this device, stats,
+  gateway card with version, host, harness, port, PID, started at, Restart and
+  Stop, phone-as-host card), **Connections** (Tailscale / Wi-Fi switches, live
+  `IP:PORT`, numbered conditions with green checks and red crosses, one-click
+  *Allow in Windows Firewall*), **Pairing** (one-time code with countdown, QR,
+  addresses, copy address / copy pairing link), **Access** (devices with
+  Remembered / Session pills, permission editor with presets and dirty-state
+  Save, Revoke access), **Security** (set or remove the remote-control
+  password), **Harnesses**, **Logs** (gateway output + security audit),
+  **Settings**. The app starts and stops the gateway itself
+  (`node bridge/bridge.mjs`), adopts a gateway that is already running, and
+  remembers the folder, port, harness, extra args and CDP port.
+- **Harnesses page**: the LM Studio Bionic card shows the CDP status (online /
+  running without CDP / offline) and can restart Bionic with the DevTools port
+  through `scripts/bionic-debug.ps1`; the other adapters (Claude Code, Codex,
+  DeepSeek Harness, Antigravity, Gemini, Qwen, OpenCode, OpenAI-compatible
+  server, generic CLI) get an install probe, a one-click **Debug launch** that
+  opens a terminal with the right debug command and environment
+  (`claude --debug`, `RUST_LOG=debug codex`, ...) and *Use with gateway*.
+  Harness descriptions are localized in all 15 interface languages.
+- **Customization on the desktop**: the same themes (system / light / dark /
+  custom with live preview), AMOLED black, accent colour with a custom palette
+  slot, text colour with a custom slot, text scale and languages as on the
+  phone. The wide logo now rebuilds with the theme and sits on a dark brand
+  plate in the light theme.
+- **Windows autostart**: a switch in Settings writes the per-user Run entry
+  `PocketHarness` pointing to the desktop executable.
+- **`scripts/bionic-debug.ps1`** (used by `scripts/start-bionic-debug.cmd`):
+  checks `http://127.0.0.1:<port>/json/version`, releases the port when a
+  stale `adb.exe` inherited it (`adb kill-server`), detects a Bionic instance
+  running without CDP and offers a restart (`-Restart` for unattended runs),
+  launches `Bionic.exe --remote-debugging-port=<port>` and waits until CDP
+  answers. `-Json` prints one machine-readable line (`ready`, `needs_restart`,
+  `cancelled`, `port_busy`, `exe_not_found`, `timeout`, `error`); exit codes
+  0 / 2 / 3 / 4 / 5 / 1. Fixes the phone message that port 9222 is not active
+  when the debug command actually started Bionic without CDP.
+- **Dependencies**: `qr_flutter` for the pairing QR code; tests
+  `test/desktop_core_test.dart` and `test/desktop_ui_test.dart`.
+
+### Move chats between projects & create projects (Bionic)
+
+- **Move to project…** in the chat swipe-left sheet (now subtitled *Rename ·
+  Move · Remove*): picks a destination project on the PC and moves the chat
+  there through Bionic's own `moveSessionToProject` RPC (capability
+  `moveSession`, `send` scope). The current project is never offered and
+  `default-project-identifier` is never a destination; **No Project** can be
+  chosen to move a chat out of a named project. Since Bionic
+  copies the chat under a **new** session id, the phone carries the chat's pin,
+  custom title, mute, unsent draft and auto-compact setting over to the new
+  project/session key. If the harness keeps the original chat in the source
+  project, the snackbar says so (*Moved to “Work”, but the original chat stayed
+  in “No Project”*). **Move to project → New project…** creates a project and
+  moves the chat into it in one go.
+- **Create projects:** the **Projects** section header gets a **New project**
+  button (and the empty state a **New project** text button) when the harness
+  reports the `createProject` capability. The dialog asks for a project name
+  and an optional working directory (empty lets the harness create the folder);
+  validation errors and the harness's own explanation (for example a missing
+  folder) are shown right in the dialog. The new project is expanded and shown
+  in the list immediately.
+- **Gateway:** `POST /api/control/move_session` and
+  `POST /api/control/create_project` (`send` scope, capabilities `moveSession` /
+  `createProject`; other adapters answer `not_supported`). Move waits for the
+  new session to appear in the target project and the old one to leave the
+  source (SQLite watcher), then reports `{ok, moved, sessionId, sourceRetained,
+  verified}`; create waits for `project.json` and returns the project summary.
+- **Multi-window Bionic:** when creating a project opens a second Bionic window,
+  the CDP client now probes pages and keeps driving the **workspace** window
+  (the one with the session sidebar), instead of whichever window Chromium
+  happens to list first. While a workspace window stays open it is kept without
+  re-probing. Project folders without `project.json` (leftovers of a partial
+  deletion) are hidden from the project list.
+- New UI strings are translated into all 14 languages.
+
 ## 2.4.0
 
 ### Phone as a host (reverse control)

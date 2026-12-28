@@ -44,6 +44,7 @@ class UpdateCenter extends ChangeNotifier {
     this.freshFor = defaultFreshFor,
     this.retryAfterError = defaultRetryAfterError,
     this.periodicInterval = defaultPeriodicInterval,
+    this.playBuild = kPlayBuild,
   })  : _defaultCheck = check ?? checkForUpdates,
         _defaultCurrentVersion = currentVersion ?? UpdateService.currentVersion {
     _check = _defaultCheck;
@@ -72,6 +73,10 @@ class UpdateCenter extends ChangeNotifier {
 
   /// How often [startPeriodic] runs the automatic check (default 4 hours).
   final Duration periodicInterval;
+
+  /// Play Store build: Google Play delivers updates, so the app never checks
+  /// GitHub Releases and never offers an APK download or install.
+  final bool playBuild;
   late UpdateCheckFn _check;
   late CurrentVersionFn _currentVersionFn;
 
@@ -187,6 +192,10 @@ class UpdateCenter extends ChangeNotifier {
         notifyListeners();
       }
     }
+    if (playBuild) {
+      // Updates come from Google Play; nothing to check or download here.
+      return UpdateCheckResult(currentVersion: ver);
+    }
     // Show the last found update immediately while the network request is
     // still in flight (or if it is going to fail).
     _applyCachedRelease(prefs, ver);
@@ -234,7 +243,7 @@ class UpdateCenter extends ChangeNotifier {
   }
 
   void _applyCachedRelease(SharedPreferences prefs, String currentVersion) {
-    if (_available != null) return;
+    if (playBuild || _available != null) return;
     final cached = _readCachedRelease(prefs);
     if (cached == null || cached.version.isEmpty) return;
     if (!isNewerVersion(cached.version, currentVersion)) return;

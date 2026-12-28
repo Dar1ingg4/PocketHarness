@@ -142,6 +142,17 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - Model chip → bottom sheet with model search, model list and reasoning levels
   (the set of levels depends on the model).
 - **New Chat** and opening a session in the desktop harness.
+- **Chat list actions:** swipe a chat right to pin/unpin it, swipe left for
+  **Rename · Move · Remove** (rename on the phone, pin to top, hide from the
+  list on this phone with Undo). **Move to project…** (capability `moveSession`,
+  Bionic) moves the chat to another project on the PC; the harness copies it
+  under a new session id and the phone carries the pin, title, mute, draft and
+  auto-compact setting over to the copy. **Move to project → New project…**
+  creates a project and moves the chat into it in one go.
+- **Projects:** the **Projects** section header has a **New project** button
+  (capability `createProject`, Bionic): project name plus an optional working
+  directory (empty lets the harness create the folder); the new project appears
+  in the list right away, expanded.
 
 **Phone as a host (reverse control)**
 
@@ -835,6 +846,48 @@ Studio's LM Link can coexist with Tailscale — their FAQ says so.)
 
 `Win+R` → `shell:startup` → put a shortcut to `bridge\start-bridge.cmd` there.
 
+### Desktop app for the PC (Windows)
+
+The same project builds a native Windows application: the control room for the
+gateway on this PC.
+
+```sh
+flutter build windows --release
+build/windows/x64/runner/Release/pocket_harness.exe
+```
+
+- **Gateway**: *Start gateway* runs `node bridge/bridge.mjs` from the chosen
+  folder, *Stop* stops it, and a gateway that is already running is adopted
+  automatically. The folder, port, harness, extra args and CDP port are
+  remembered in Settings.
+- **Overview** — pending access requests (Allow / Deny / Remember this device),
+  stats, the gateway card (version, host, harness, port, PID, started at,
+  Restart and Stop) and the phone-as-host card.
+- **Connections** — Tailscale and Wi-Fi switches, the live `IP:PORT`, numbered
+  conditions with green checks and red crosses, and *Allow in Windows
+  Firewall*.
+- **Pairing** — one-time code with a countdown, QR code and addresses, copy
+  address / copy pairing link.
+- **Access** — devices (Remembered / Session), a permission editor with
+  presets, *Save permissions* and *Revoke access*.
+- **Security** — set or remove the remote-control password.
+- **Harnesses** — the Bionic CDP status and *Restart Bionic with CDP*, install
+  probes for the other harnesses, a **Debug launch** button that opens a
+  terminal with the right debug command (`claude --debug`,
+  `RUST_LOG=debug codex`, `gemini --debug`, ...) and *Use with gateway*.
+- **Logs** — gateway output and the security audit log.
+- **Settings** — folder, launch options, Windows autostart (a `PocketHarness`
+  entry in HKCU Run), language (15 languages) and the same look & feel as on
+  the phone: system / light / dark / custom theme with a live preview, AMOLED,
+  accent colour with a custom slot, text colour with a custom slot, text scale.
+
+**Bionic in debug mode.** `scripts\start-bionic-debug.cmd` (backed by
+`scripts/bionic-debug.ps1`) checks `http://127.0.0.1:9222/json/version`,
+releases the port when a stale `adb.exe` inherited it (`adb kill-server`) and
+starts `Bionic.exe --remote-debugging-port=9222`. When Bionic is already
+running without CDP the script says so and offers a restart (`-Restart` skips
+the question). `-Json` prints one result line for the desktop app.
+
 ## API
 
 Everything except the public auth endpoints requires
@@ -881,6 +934,8 @@ other `/api/*` route; `403 insufficient_scope` without `view`.
 | `GET /api/control/slash-commands?projectId=&sessionId=` | Built-in slash commands (`send` scope, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic reads the list live from its "/" menu (`mode`: `direct`, `dialog`, `card`, `template`) |
 | `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Run a built-in slash command through the harness menu (`command` = id, keyword or label: `compact`, `/compact`, `Compact`; `text` = argument for `/rename`) (capability `slashCommands`) |
 | `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id} | {hostPath}]}` | Send a prompt / queue a message, optionally with files (capability `send`). `{id}` = a file from the user storage (`userFiles` scope, removed from storage after a successful send); `{hostPath}` = a file from the host storage (`hostFiles` scope, read from the PC's disk on every send and never removed). Up to 8 files, 30 MB in total. If the whole text is a built-in slash command (`/compact`, `/rename New name`) it runs as that command instead of being sent to the model |
+| `POST /api/control/move_session` `{projectId, sessionId, targetProjectId}` | Move a chat to another project (`send` scope, capability `moveSession`, Bionic): the harness copies the chat under a **new** `sessionId` returned in the answer; `sourceRetained: true` when the original stayed in the source project. Errors: `same_project`, `project_not_found`, `destination_not_found`, `session_not_found`, `move_failed` |
+| `POST /api/control/create_project` `{name, workingDirectory?}` | Create a project on the PC (`send` scope, capability `createProject`, Bionic): returns `{ok, project: {id, name, projectType, sessionCount, subSessionCount, totalSessions, shortIdentifier}}`. Errors: `name_required`, `project_name_too_long`, `text_too_long`, `create_project_failed` with the harness's `detail` (for example a missing folder) |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop the current turn (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Remove a queued message (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Edit a queued message (capability `queue`) |
@@ -1225,6 +1280,7 @@ bridge/
   test/                   node --test suites + mock OpenAI / CLI / Claude / Codex harnesses (net.test.mjs: listeners, netsh rules, conditions)
 scripts/
   start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
+  bionic-debug.ps1        CDP check, frees the port from adb, restarts Bionic without CDP, -Json for the desktop app
 lib/
   main.dart               startup, silent login of a remembered device, saved connection
   api.dart, models.dart   HTTP client, data models, scopes, harness capabilities
@@ -1253,6 +1309,8 @@ lib/
   screens/                connect / qr_scan (camera QR scanner) / access_pending / home (sidebar) / session (transcript + composer)
   widgets/                transcript blocks, Markdown, composer, model sheet, update dialogs, attachments & limits sheets,
                           voice problem dialog (fix for error_permission), brand_logo.dart (emblem + wide lockup)
+  desktop/                desktop app (Windows): gateway, connections, pairing, access, security,
+                          harnesses with debug launch, logs, settings, themes and colour palettes
 test/                     Flutter widget tests (auth flow, QR/discovery, drafts, session UX, update service, features,
                           slash commands, storage, limits, Stop auto-reconnect, notifications,
                           auto-compact, keyboard focus, branding)
@@ -1261,6 +1319,7 @@ CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  release notes, contributor
 assets/branding/          logo.png (app emblem), logo_wide.png (README banner), logo_wide_blend.png (in-app wide lockup),
                           logo.svg (monochrome vector trace of the emblem)
 android/, pubspec.yaml    Flutter Android project (adaptive launcher icon: mipmap-anydpi-v26/ic_launcher.xml)
+windows/                  native Windows shell: runner, window title, app icon
 ```
 
 ## Writing an adapter
@@ -1302,16 +1361,51 @@ node --test bridge/test/*.test.mjs
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release   # → build/app/outputs/flutter-apk/app-release.apk
+flutter run --flavor github         # Android has two flavors: github (GitHub APK) / play (Play Store)
+flutter build apk --release --flavor github   # → build/app/outputs/flutter-apk/app-github-release.apk
+flutter build appbundle --release --flavor play --dart-define=PH_PLAY_BUILD=true
+                                     # Play AAB → build/app/outputs/bundle/playRelease/app-play-release.aab
+flutter build windows --release      # desktop app → build/windows/x64/runner/Release/
 
 # local update-feed test: point the app at another Releases JSON
-flutter build apk --release --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
+flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
+
+# Windows installer (Inno Setup 6): bundles the desktop build, bridge/ and scripts/
+iscc /DAppVersion=2.5.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.5.0.exe
 ```
+
+**Flavors.** `github` keeps the in-app APK updater (`REQUEST_INSTALL_PACKAGES`);
+`play` removes that permission (`android/app/src/play/AndroidManifest.xml`) and
+is built with `PH_PLAY_BUILD=true`, which turns the GitHub update check off —
+Google Play updates the app itself. `docs/play/GOOGLE_PLAY.md` has the publishing
+guide and store listing texts; `PRIVACY.md` and `docs/privacy.html` are the
+privacy policy.
 
 CI runs the gateway tests and `flutter analyze` / `flutter test` on every push
 (`.github/workflows/ci.yml`). Pushing a `v*` tag runs the same checks and
-publishes a GitHub Release with the built APK (`release.yml`); the release
-workflow can also be started by hand from the Actions tab.
+publishes a GitHub Release with the built APK, the Play AAB and the Windows
+installer (`release.yml`); the release workflow can also be started by hand from
+the Actions tab.
+
+**Demo harness.** `node bridge/bridge.mjs --harness cli --cli-command "node bridge/demo-agent.mjs"`
+runs PocketHarness with a tiny built-in echo agent — no AI CLI or API key needed.
+Handy for a first look, for tests and for store reviewers.
+
+**Thank the author.** The swipe menu has a *Thank the author* entry with the
+free ways to help (GitHub star, issues, copy link). Donation channels are read
+from `docs/support.json` on every open (icon keys: favorite, star, card, crypto,
+coffee, telegram, bolt), so the list can be edited on GitHub without a new app
+release.
+
+**Approvals on the phone for CLI harnesses.** Claude Code and Codex CLI forward
+their `PermissionRequest` hook to the gateway (`bridge/approval-hook.mjs` →
+loopback `POST /api/internal/approval`), and the phone answers with the same
+Allow / Deny card as for Bionic (`POST /api/control/answer`, capability
+`approvals`). Claude gets a per-run `--settings` override; Codex gets
+`-c hooks.PermissionRequest=... --dangerously-bypass-hook-trust -a on-request`
+when `codex exec --help` supports hooks. `--no-claude-approvals` /
+`--no-codex-approvals` (or `POCKETHARNESS_CLAUDE_APPROVALS=0` /
+`POCKETHARNESS_CODEX_APPROVALS=0`) disable it.
 
 **Release signing.** Official APKs are signed with the PocketHarness release
 key: `release.yml` restores it from the repository secrets

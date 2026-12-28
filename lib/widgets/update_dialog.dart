@@ -18,6 +18,11 @@ void _toast(BuildContext context, String text) {
 /// "Check for updates" from the menu: toasts when up to date, otherwise opens
 /// the update dialog. The result also refreshes the app-wide update indicator.
 Future<void> runUpdateCheck(BuildContext context, SharedPreferences prefs) async {
+  if (kPlayBuild) {
+    // Google Play builds are updated by the store, never by an in-app APK.
+    _toast(context, 'Updates are installed automatically by Google Play');
+    return;
+  }
   _toast(context, 'Checking for updates…');
   final r = await UpdateCenter.instance.checkNow(prefs);
   if (!context.mounted) return;

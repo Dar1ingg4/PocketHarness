@@ -10,6 +10,7 @@ import '../screens/connect_screen.dart';
 import '../theme.dart';
 import '../update_center.dart';
 import 'brand_logo.dart';
+import 'thank_you_sheet.dart';
 
 /// Opens the connect screen with a fresh navigation stack, so switching the
 /// host from a nested chat does not leave stale Home/Session routes behind.
@@ -424,6 +425,16 @@ class AppMenuDrawer extends StatelessWidget {
                   );
                 },
               ),
+            ListTile(
+              dense: true,
+              key: const ValueKey('menu-thank-you'),
+              leading: Icon(Icons.favorite_outline_rounded, size: 20, color: BColor.accent),
+              title: Text('Thank the author', style: TextStyle(fontSize: 14, color: BColor.text)),
+              onTap: () {
+                onClose();
+                showThankYouSheet(context);
+              },
+            ),
             ListTile(
               leading: Icon(Icons.logout_rounded, size: 20, color: BColor.red),
               title: Text('Disconnect', style: TextStyle(fontSize: 14, color: BColor.red)),

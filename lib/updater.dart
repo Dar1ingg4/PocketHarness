@@ -18,6 +18,11 @@ const String kReleasesFeedUrl = String.fromEnvironment(
 /// Web page of the latest release (fallback when the APK cannot be installed).
 const String kReleasesPageUrl = 'https://github.com/Dar1ingg4/PocketHarness/releases/latest';
 
+/// Play Store builds are updated by Google Play itself: the in-app APK
+/// updater is off and the `play` flavor has no "install unknown apps"
+/// permission. Set with `--dart-define=PH_PLAY_BUILD=true`.
+const bool kPlayBuild = bool.fromEnvironment('PH_PLAY_BUILD');
+
 /// Parses "1.4.0", "v1.4.0", "1.4.0+11", "1.4.0-beta" into [major, minor, patch].
 List<int> parseVersion(String raw) {
   var s = raw.trim();

@@ -381,6 +381,10 @@ class ControlResult {
     this.ui = '',
     this.slashCommand = '',
     this.slashLabel = '',
+    this.moved = false,
+    this.sourceRetained = false,
+    this.project,
+    this.detail = '',
   });
 
   final bool ok;
@@ -417,6 +421,19 @@ class ControlResult {
   final String slashCommand;
   final String slashLabel;
 
+  /// move_session: the chat is now in the target project under [sessionId].
+  final bool moved;
+
+  /// move_session: the harness kept the original chat in the source project.
+  final bool sourceRetained;
+
+  /// create_project: the project created on the PC.
+  final ProjectInfo? project;
+
+  /// Extra human-readable detail from the harness (e.g. why a folder was
+  /// rejected) for errors that have no fixed code message.
+  final String detail;
+
   bool get freeFormRequired => !ok && error == 'free_form_required';
 
   factory ControlResult.fromJson(Map<String, dynamic> j) => ControlResult(
@@ -439,6 +456,10 @@ class ControlResult {
         ui: _asString(j['ui']),
         slashCommand: _asString(j['slashCommand']),
         slashLabel: _asString(j['label']),
+        moved: _asBool(j['moved']),
+        sourceRetained: _asBool(j['sourceRetained']),
+        project: j['project'] is Map ? ProjectInfo.fromJson(Map<String, dynamic>.from(j['project'] as Map)) : null,
+        detail: _asString(j['detail']),
       );
 }
 

@@ -42,6 +42,20 @@ android {
         versionName = flutter.versionName
     }
 
+    // Two distribution flavors share the applicationId:
+    //   github - sideloaded APK from GitHub Releases, with the in-app APK updater
+    //   play   - Google Play bundle: no "install unknown apps" permission and
+    //            the in-app updater is off (build with --dart-define=PH_PLAY_BUILD=true)
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+        }
+        create("play") {
+            dimension = "distribution"
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {

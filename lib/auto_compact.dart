@@ -76,6 +76,23 @@ class AutoCompactStore {
   static Future<void> clear(SharedPreferences prefs, String baseUrl, String projectId, String sessionId) =>
       prefs.remove(_key(baseUrl, projectId, sessionId));
 
+  /// Keeps the auto-compact setting when a chat is moved to another project.
+  static Future<void> move(
+    SharedPreferences prefs,
+    String baseUrl, {
+    required String fromProjectId,
+    required String fromSessionId,
+    required String toProjectId,
+    required String toSessionId,
+  }) async {
+    final from = _key(baseUrl, fromProjectId, fromSessionId);
+    final to = _key(baseUrl, toProjectId, toSessionId);
+    if (from == to || !prefs.containsKey(from)) return;
+    final raw = prefs.getString(from);
+    if (raw != null && !prefs.containsKey(to)) await prefs.setString(to, raw);
+    await prefs.remove(from);
+  }
+
   /// Every enabled session of this host, keyed by `projectId\u0000sessionId`
   /// (the same shape as `sessionKey` in notification_center.dart).
   static Map<String, AutoCompactConfig> all(SharedPreferences prefs, String baseUrl) {

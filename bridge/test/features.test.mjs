@@ -190,7 +190,7 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
   try {
     // capabilities of a harness without queue/attachments/shellMode
     const h = await api(g.base, 'GET', '/api/health');
-    for (const cap of ['queue', 'attachments', 'shellMode']) assert.ok(!h.data.harness.capabilities.includes(cap));
+    for (const cap of ['queue', 'attachments', 'shellMode', 'moveSession', 'createProject']) assert.ok(!h.data.harness.capabilities.includes(cap));
 
     // queue endpoint degrades gracefully
     const q = await api(g.base, 'GET', '/api/projects/no-project/sessions/s1/queue');
@@ -206,6 +206,16 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     const sm = await api(g.base, 'POST', '/api/control/shell_mode', { body: { projectId: 'no-project', sessionId: 's1', mode: 'allowAll' } });
     assert.equal(sm.data.ok, false);
     assert.equal(sm.data.error, 'not_supported');
+
+    // moving chats between projects and creating projects are Bionic-only for now
+    const mv = await api(g.base, 'POST', '/api/control/move_session', { body: { projectId: 'no-project', sessionId: 's1', targetProjectId: 'p2' } });
+    assert.equal(mv.status, 200);
+    assert.equal(mv.data.ok, false);
+    assert.equal(mv.data.error, 'not_supported');
+    const cp = await api(g.base, 'POST', '/api/control/create_project', { body: { name: 'New project' } });
+    assert.equal(cp.status, 200);
+    assert.equal(cp.data.ok, false);
+    assert.equal(cp.data.error, 'not_supported');
 
     // slash commands: a harness without them reports supported:false / not_supported
     const sc = await api(g.base, 'GET', '/api/control/slash-commands?projectId=no-project&sessionId=s1');
@@ -260,6 +270,13 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     assert.equal(denied.status, 403);
     assert.equal(denied.data.error.code, 'insufficient_scope');
     assert.ok(denied.data.error.message.includes('"admin"'));
+    // view-only cannot move chats or create projects ("send" scope)
+    for (const [action, body] of [['move_session', { projectId: 'no-project', sessionId: 's1', targetProjectId: 'p2' }], ['create_project', { name: 'New project' }]]) {
+      denied = await api(g.base, 'POST', `/api/control/${action}`, { token: viewToken, body });
+      assert.equal(denied.status, 403, action);
+      assert.equal(denied.data.error.code, 'insufficient_scope', action);
+      assert.ok(denied.data.error.message.includes('"send"'), action);
+    }
 
     // device with view+send: sending tasks is allowed, but uploading needs its own "userFiles" permission
     r = await api(g.base, 'POST', '/api/auth/request', { token: null, body: { password: 'secret-1214', deviceName: 'Phone 2' } });
@@ -291,6 +308,13 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     const qr = await api(g.base, 'POST', '/api/control/queue_remove', { token: sendToken, body: { projectId: 'no-project', sessionId: 's1', queuedUserTurnId: 'x' } });
     assert.equal(qr.status, 200);
     assert.equal(qr.data.error, 'not_supported');
+    // send scope may manage chats/projects: reaches the capability gate, not 403
+    const mvSend = await api(g.base, 'POST', '/api/control/move_session', { token: sendToken, body: { projectId: 'no-project', sessionId: 's1', targetProjectId: 'p2' } });
+    assert.equal(mvSend.status, 200);
+    assert.equal(mvSend.data.error, 'not_supported');
+    const cpSend = await api(g.base, 'POST', '/api/control/create_project', { token: sendToken, body: { name: 'New project' } });
+    assert.equal(cpSend.status, 200);
+    assert.equal(cpSend.data.error, 'not_supported');
     // send scope can ask for slash commands: reaches the capability gate, not 403
     const scSend = await api(g.base, 'GET', '/api/control/slash-commands?projectId=no-project&sessionId=s1', { token: sendToken });
     assert.equal(scSend.status, 200);

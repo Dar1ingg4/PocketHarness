@@ -141,7 +141,7 @@ test('Claude Code adapter: stream-json transcript, tools, resume, model switch, 
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'claude');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals']);
     assert.equal(h.data.claude.configured, true);
     const r = await api(g.base, 'POST', '/api/control/new_chat', { ...t, body: {} });
     assert.equal(r.data.ok, true);
@@ -283,7 +283,7 @@ test('Codex adapter: JSONL transcript, shell tool, resume, interrupt, failure', 
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'codex');
     // --codex-model is configured here, so the model picker is available too.
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals']);
     const r = await api(g.base, 'POST', '/api/control/new_chat', { ...t, body: {} });
     const sid = r.data.sessionId;
 

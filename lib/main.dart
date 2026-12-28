@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'api.dart';
 import 'app_lock.dart';
 import 'app_role.dart';
 import 'app_settings.dart';
+import 'desktop/ui/desktop_app.dart';
 import 'device_identity.dart';
 import 'l10n.dart';
 import 'platform_native.dart';
@@ -30,6 +32,12 @@ void main() async {
   ThemeController.instance.setSystemBrightness(
     WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
   );
+  // Desktop builds run the PC control room instead of the phone UI: gateway
+  // start/stop, connections, pairing, access, harness debug launches, logs.
+  if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+    runApp(PocketHarnessDesktopApp(prefs: prefs));
+    return;
+  }
   unawaited(NativePlatform.init());
   // Automatic update checks (Settings → Updates can turn them off): once on
   // every app start and then every 4 hours while the app is running. They run

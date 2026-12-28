@@ -15,6 +15,10 @@
  * attachments, queue.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, truncate, collapseWs } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
@@ -23,8 +27,9 @@ export const CLAUDE_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypas
 export const CLAUDE_DEFAULT_PERMISSION_MODE = 'acceptEdits';
 export const CLAUDE_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-export function buildClaudeArgs({ model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE, resumeId = '', effort = '', extraArgs = [] } = {}) {
+export function buildClaudeArgs({ model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE, resumeId = '', effort = '', extraArgs = [], settingsPath = '' } = {}) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
+  if (settingsPath) args.push('--settings', settingsPath);
   if (permissionMode) args.push('--permission-mode', permissionMode);
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
@@ -117,11 +122,40 @@ export function claudeOnEvent(ev, api) {
   }
 }
 
+
+// Per-run settings file with a PermissionRequest hook that asks the phone.
+// Passed with --settings, so the user's own ~/.claude/settings.json is untouched
+// (Claude Code merges hook lists from all settings sources).
+export function writeClaudeApprovalSettings(dataDir) {
+  const hookScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'approval-hook.mjs');
+  const q = (p) => `"${p}"`;
+  const command = `${q(process.execPath)} ${q(hookScript)}`;
+  try {
+    const dir = dataDir || os.tmpdir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'claude-approval-hooks.json');
+    const settings = {
+      hooks: {
+        PermissionRequest: [
+          { hooks: [{ type: 'command', command, timeout: 590 }] },
+        ],
+      },
+    };
+    fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+    return file;
+  } catch {
+    return '';
+  }
+}
+
 export function createClaudeAdapter({
   command = 'claude', cwd = '', model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE,
   effort = '', models = null, extraArgs = [],
   timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
+  enableApprovals = false, approvalUrl = '', approvalToken = '',
 } = {}) {
+  const settingsPath = enableApprovals && approvalUrl && approvalToken ? writeClaudeApprovalSettings(dataDir) : '';
+  const approvalsOn = !!settingsPath;
   const mode = permissionMode || CLAUDE_DEFAULT_PERMISSION_MODE;
   const modelList = Array.isArray(models) && models.length ? models : CLAUDE_MODELS;
   return createAgentCliAdapter({
@@ -141,8 +175,9 @@ export function createClaudeAdapter({
     enableAttachments: true,
     enableQueue: true,
     offlineHint: 'is the Claude Code CLI installed and logged in? (--claude-command)',
-    dataInfo: `Claude Code CLI: ${command || 'claude'}${cwd ? ` · cwd ${cwd}` : ''} · permission mode: ${mode}`,
-    buildArgs: ({ model: m, reasoning, resumeId }) => buildClaudeArgs({ model: m, permissionMode: mode, resumeId, effort: reasoning || '', extraArgs }),
+    dataInfo: `Claude Code CLI: ${command || 'claude'}${cwd ? ` · cwd ${cwd}` : ''} · permission mode: ${mode}${approvalsOn ? ' · approvals: phone' : ''}`,
+    buildArgs: ({ model: m, reasoning, resumeId }) => buildClaudeArgs({ model: m, permissionMode: mode, resumeId, effort: reasoning || '', extraArgs, settingsPath }),
+    enableApprovals: approvalsOn, approvalUrl, approvalToken,
     onEvent: claudeOnEvent,
     log,
   });

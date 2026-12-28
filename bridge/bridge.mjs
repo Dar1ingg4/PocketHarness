@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.4.0
+ * PocketHarness gateway v2.5.0
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -75,7 +75,7 @@ import { createScheduler } from './scheduler.mjs';
 import { acceptUpgrade, rejectUpgrade } from './ws.mjs';
 import { createHostRegistry, HOST_METHODS } from './host.mjs';
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -99,6 +99,7 @@ function parseArgs(argv) {
     openaiReasoningLevels: null, openaiReasoningEffort: null,
     cliCommand: null, cliCwd: null, cliTimeout: null,
     claudeCommand: null, claudeCwd: null, claudeModel: null, claudePermissionMode: null, claudeTimeout: null,
+    noClaudeApprovals: false, noCodexApprovals: false, demo: false,
     claudeEffort: null, claudeModels: null, claudeExtraArgs: [],
     codexCommand: null, codexCwd: null, codexModel: null, codexTimeout: null,
     codexModels: null, codexReasoningEffort: null, codexExtraArgs: [],
@@ -140,6 +141,9 @@ function parseArgs(argv) {
     else if (a === '--claude-effort') out.claudeEffort = argv[++i];
     else if (a === '--claude-models') out.claudeModels = argv[++i];
     else if (a === '--claude-extra-arg') out.claudeExtraArgs.push(argv[++i]);
+    else if (a === '--no-claude-approvals') out.noClaudeApprovals = true;
+    else if (a === '--no-codex-approvals') out.noCodexApprovals = true;
+    else if (a === '--demo') out.demo = true;
     else if (a === '--dsh-command') out.dshCommand = argv[++i];
     else if (a === '--dsh-cwd') out.dshCwd = argv[++i];
     else if (a === '--dsh-profile') out.dshProfile = argv[++i];
@@ -224,6 +228,9 @@ Options:
                        first CLI on PATH (claude, codex, dsh, agy, gemini, qwen, opencode) →
                        local OpenAI-compatible server.
   --list-harnesses     Print the available harness adapters and exit
+  --demo               Quick-try / store-review mode: the built-in echo agent (bridge/demo-agent.mjs)
+                       answers prompts and new devices are approved instantly (view, send, models,
+                       files; never admin, never remembered). Set the password first.
   --set-password [pw]  Set the remote-control password (asked on stdin when omitted)
   --clear-password     Remove the remote-control password
   --list-devices       Print approved remote devices and exit
@@ -255,6 +262,7 @@ Claude Code adapter options (--harness claude):
   --claude-effort <level>        low | medium | high | xhigh | max (default: the CLI default)
   --claude-extra-arg <arg>       Extra argument passed to the CLI (repeatable)
   --claude-timeout <sec>         Timeout per prompt in seconds (default 600)
+  --no-claude-approvals          Do not route Claude Code tool permission prompts to the phone
 
 Codex CLI adapter options (--harness codex):
   --codex-command <cmd>          Codex CLI command (default: codex, env POCKETHARNESS_CODEX_COMMAND)
@@ -264,6 +272,7 @@ Codex CLI adapter options (--harness codex):
   --codex-reasoning-effort <l>   low | medium | high | xhigh | max (--effort or -c model_reasoning_effort)
   --codex-extra-arg <arg>        Extra argument passed to the CLI (repeatable)
   --codex-timeout <sec>          Timeout per prompt in seconds (default 600)
+  --no-codex-approvals           Do not route Codex CLI approval requests to the phone
 
 DeepSeek Harness adapter options (--harness deepseek):
   --dsh-command <cmd>            dsh command (default: dsh; npm i -g @deepseek-ai/dsh)
@@ -416,7 +425,12 @@ const state = {
   tls: false, // listeners speak HTTPS
   scheduler: null, // delayed sends (scheduler.mjs)
   host: null, // phone-as-host registry (host.mjs)
+  approvalToken: '', // per-run secret for /api/internal/approval (CLI PermissionRequest hooks)
+  demo: false, // --demo: built-in echo agent + instant approval (never admin)
 };
+
+// Scopes granted automatically in --demo mode (no admin, never remembered).
+const DEMO_SCOPES = ['view', 'send', 'models', 'userFiles', 'hostFiles'];
 
 const ADMIN_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'admin.html');
 const CONNECTIONS_HTML_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'connections.html');
@@ -455,6 +469,8 @@ const ACTION_CAPABILITY = {
   queue_move: 'queue',
   shell_mode: 'shellMode',
   slash_command: 'slashCommands',
+  move_session: 'moveSession',
+  create_project: 'createProject',
 };
 
 // Which file-storage permissions a prompt's attachments require.
@@ -472,6 +488,7 @@ function scopeForAction(action) {
   if (action === 'model' || action === 'reasoning') return 'models';
   // Changing the shell-command approval policy is a security-sensitive setting.
   if (action === 'shell_mode') return 'admin';
+  // move_session and create_project are chat-management actions: "send" covers them.
   return 'send';
 }
 
@@ -550,6 +567,49 @@ async function handle(req, res) {
     if (segments.length === 3 && segments[1] === 'auth' &&
         ['info', 'request', 'poll', 'login'].includes(segments[2])) {
       await handlePublicAuth(req, res, method, segments[2]);
+      return;
+    }
+
+    // ---- Approval hook endpoint (loopback only, per-run token) -------------
+    // Claude Code / Codex CLI PermissionRequest hooks call this while the CLI
+    // waits for a decision. The request stays open until the phone answers
+    // (POST /api/control/answer) or the turn ends.
+    if (segments.length === 3 && segments[1] === 'internal' && segments[2] === 'approval') {
+      if (method !== 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use POST'); return; }
+      if (!isLoopback(req)) { sendError(req, res, 403, 'forbidden', 'Loopback only'); return; }
+      const given = String(req.headers['x-ph-approval-token'] || '');
+      const expected = state.approvalToken || '';
+      let tokenOk = false;
+      try {
+        const a = Buffer.from(given);
+        const b = Buffer.from(expected);
+        tokenOk = !!expected && a.length === b.length && crypto.timingSafeEqual(a, b);
+      } catch { tokenOk = false; }
+      if (!tokenOk) { sendError(req, res, 403, 'forbidden', 'Bad approval token'); return; }
+      let body = null;
+      try { body = await readJsonBody(req); } catch (e) { sendError(req, res, 400, 'bad_request', e.message); return; }
+      const approvalAdapter = state.adapter;
+      if (!approvalAdapter || typeof approvalAdapter.requestApproval !== 'function') {
+        sendJson(req, res, 200, { behavior: 'deny', message: 'This harness does not support remote approvals.' });
+        return;
+      }
+      const aSid = body && typeof body.sessionId === 'string' ? body.sessionId : '';
+      let decision = null;
+      try {
+        decision = await approvalAdapter.requestApproval(aSid, {
+          toolName: body && typeof body.toolName === 'string' ? body.toolName : '',
+          toolInput: body ? body.toolInput : null,
+          toolInputDescription: body && typeof body.toolInputDescription === 'string' ? body.toolInputDescription : '',
+          cwd: body && typeof body.cwd === 'string' ? body.cwd : '',
+          hookEventName: body && typeof body.hookEventName === 'string' ? body.hookEventName : '',
+          cliSessionId: body && typeof body.cliSessionId === 'string' ? body.cliSessionId : '',
+        });
+      } catch (e) {
+        decision = { behavior: 'deny', message: `Approval error: ${(e && e.message) || e}` };
+      }
+      if (res.writableEnded || res.destroyed) return;
+      if (decision && decision.behavior === 'allow') sendJson(req, res, 200, { behavior: 'allow' });
+      else sendJson(req, res, 200, { behavior: 'deny', message: (decision && decision.message) || 'Denied.' });
       return;
     }
 
@@ -1418,7 +1478,17 @@ async function handlePublicAuth(req, res, method, action) {
     }
     const out = state.auth.createRequest({ deviceName: body.deviceName, platform: body.platform, ip, clientId: body.clientId, want: body.want });
     if (state.audit) state.audit.add('request.created', { requestId: out.requestId, deviceName: body.deviceName || 'Remote device', platform: body.platform || '', ip, via: pairCode ? 'pair_code' : 'password', want: body.want === 'host' ? 'host' : undefined });
-    console.log(`[auth] approve the request from "${body.deviceName || 'Remote device'}" at http://127.0.0.1:${state.port}/admin`);
+    if (state.demo) {
+      // --demo: approve on the spot so a reviewer / someone trying the app can
+      // get in right away. Session-only token, limited scopes, no admin.
+      const approved = state.auth.approveRequest(out.requestId, { scopes: DEMO_SCOPES, remember: false });
+      if (approved.ok) {
+        if (state.audit) state.audit.add('request.approved', { deviceId: approved.deviceId, name: approved.deviceName, scopes: approved.scopes, remembered: false, via: 'demo' });
+        console.log(`[demo] auto-approved "${body.deviceName || 'Remote device'}" from ${ip} (session only, no admin)`);
+      }
+    } else {
+      console.log(`[auth] approve the request from "${body.deviceName || 'Remote device'}" at http://127.0.0.1:${state.port}/admin`);
+    }
     sendJson(req, res, 200, { ok: true, ...out });
     return;
   }
@@ -1870,6 +1940,20 @@ async function main() {
   const uploads = createUploadStore(path.join(configPaths().dir, 'uploads'));
   try { uploads.cleanup(); } catch {}
   state.uploads = uploads;
+  // Remote approvals: the CLI's PermissionRequest hook posts to this loopback
+  // endpoint with a per-run token; the gateway waits for the phone's answer.
+  state.approvalToken = crypto.randomBytes(24).toString('hex');
+  const approvalPort = args.port || Number(process.env.BRIDGE_PORT) || DEFAULT_PORT;
+  const approvalUrl = `http://127.0.0.1:${approvalPort}/api/internal/approval`;
+  if (args.demo) {
+    // Demo / store-review mode: the built-in echo agent answers prompts and
+    // handlePublicAuth approves new devices on the spot (never admin, never remembered).
+    args.harness = 'cli';
+    const demoAgent = path.join(path.dirname(fileURLToPath(import.meta.url)), 'demo-agent.mjs');
+    args.cliCommand = `node "${demoAgent}"`;
+    state.demo = true;
+    console.log('[demo] demo mode: built-in echo agent; new devices are approved automatically (view, send, models, files; no admin, not remembered)');
+  }
   const harnessId = args.harness || process.env.POCKETHARNESS_HARNESS || 'bionic';
   let adapter;
   try {
@@ -1877,6 +1961,10 @@ async function main() {
       uploads,
       id: harnessId,
       log: (m) => console.log(m),
+      approvalUrl,
+      approvalToken: state.approvalToken,
+      claudeApprovals: !args.noClaudeApprovals && process.env.POCKETHARNESS_CLAUDE_APPROVALS !== '0',
+      codexApprovals: !args.noCodexApprovals && process.env.POCKETHARNESS_CODEX_APPROVALS !== '0',
       bionicHome: args.bionicHome || process.env.BIONIC_HOME || path.join(os.homedir(), '.lmstudio'),
       cdpPort: args.cdpPort || Number(process.env.BIONIC_CDP_PORT) || 9222,
       openaiBase: args.openaiBase || process.env.OPENAI_BASE_URL || 'http://127.0.0.1:1234/v1',

@@ -6,8 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../app_settings.dart';
+import '../auto_compact.dart';
 import '../chat_prefs.dart';
 import '../control_text.dart';
+import '../drafts.dart';
 import '../events.dart';
 import '../models.dart';
 import '../notification_center.dart';
@@ -869,7 +871,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _load(silent: true);
   }
 
-  /// Swipe-left on a chat: rename it or remove it from the list (restorable).
+  /// Swipe-left on a chat: rename, move to a project, pin or remove it from the list.
   Future<void> _chatActions(_ChatView c) async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -885,6 +887,13 @@ class _HomeScreenState extends State<HomeScreen> {
               title: Text('Rename chat', style: TextStyle(fontSize: 14.5, color: BColor.text)),
               onTap: () => Navigator.of(ctx).pop('rename'),
             ),
+            if (_canMoveChats)
+              ListTile(
+                key: const ValueKey('chat-action-move'),
+                leading: Icon(Icons.drive_file_move_outline, size: 20, color: BColor.dim),
+                title: Text('Move to project…', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+                onTap: () => Navigator.of(ctx).pop('move'),
+              ),
             ListTile(
               leading: Icon(Icons.push_pin_outlined, size: 20, color: BColor.dim),
               title: Text(c.pinned ? 'Unpin' : 'Pin to top', style: TextStyle(fontSize: 14.5, color: BColor.text)),
@@ -902,6 +911,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (!mounted || action == null) return;
+    if (action == 'move') {
+      await _moveChat(c);
+      return;
+    }
     if (action == 'pin') {
       await ChatPrefsStore.setPinned(widget.prefs, c.projectId, c.session.id, !c.pinned);
       if (mounted) setState(() {});
@@ -952,6 +965,195 @@ class _HomeScreenState extends State<HomeScreen> {
       await ChatPrefsStore.rename(widget.prefs, c.projectId, c.session.id, name);
       if (mounted) setState(() {});
     }
+  }
+
+  bool get _canMoveChats => _canSend && widget.client.harnessCan('moveSession');
+  bool get _canCreateProjects => _canSend && widget.client.harnessCan('createProject');
+
+  /// Move sheet: pick a destination project (or create a new one on the PC).
+  Future<void> _moveChat(_ChatView c) async {
+    if (!_canMoveChats) return;
+    const newChoice = '__new_project__';
+    final targets = _projects
+        .where((p) => p.id != c.projectId && p.id != 'default-project-identifier')
+        .toList();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: BColor.panel,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.7),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Move to project', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: BColor.text)),
+                    const SizedBox(height: 2),
+                    Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: BColor.dim)),
+                  ],
+                ),
+              ),
+              if (targets.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+                  child: Text('No other projects', style: TextStyle(fontSize: 13, color: BColor.muted)),
+                )
+              else
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    children: [
+                      for (final p in targets)
+                        ListTile(
+                          key: ValueKey('move-target-${p.id}'),
+                          dense: true,
+                          leading: Icon(Icons.folder_outlined, size: 20, color: BColor.dim),
+                          title: Text(p.name == kNoProject ? 'No Project' : p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14.5, color: BColor.text)),
+                          onTap: () => Navigator.of(ctx).pop(p.id),
+                        ),
+                    ],
+                  ),
+                ),
+              if (_canCreateProjects) ...[
+                Divider(height: 1, color: BColor.border),
+                ListTile(
+                  key: const ValueKey('move-new-project'),
+                  leading: Icon(Icons.create_new_folder_outlined, size: 20, color: BColor.accent),
+                  title: Text('New project…', style: TextStyle(fontSize: 14.5, color: BColor.accent)),
+                  onTap: () => Navigator.of(ctx).pop(newChoice),
+                ),
+              ],
+              const SizedBox(height: 6),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == newChoice) {
+      final created = await _createProject(announce: false);
+      if (created != null && mounted) await _moveChatTo(c, created);
+      return;
+    }
+    final target = _projects.where((p) => p.id == choice).firstOrNull;
+    if (target != null && mounted) await _moveChatTo(c, target);
+  }
+
+  /// Moves the chat on the PC, carries the phone-side prefs over to the new
+  /// project/session id and refreshes the list.
+  Future<void> _moveChatTo(_ChatView c, ProjectInfo target) async {
+    if (!mounted || !_canMoveChats) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    var dialogOpen = true;
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: BColor.panel,
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 14),
+              Text('Moving…', style: TextStyle(fontSize: 14.5, color: BColor.text)),
+            ],
+          ),
+        ),
+      ),
+    ).whenComplete(() => dialogOpen = false));
+    ControlResult r;
+    try {
+      r = await widget.client.moveSession(
+        projectId: c.projectId,
+        sessionId: c.session.id,
+        targetProjectId: target.id,
+      );
+    } catch (e) {
+      r = ControlResult(ok: false, error: '$e');
+    } finally {
+      if (dialogOpen && navigator.mounted) navigator.pop();
+    }
+    if (!mounted) return;
+    if (!r.ok) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(controlErrorText(r.error, fallback: 'Could not move the chat. Try again.')),
+      ));
+      return;
+    }
+    // The harness copies the chat under a new session id: carry pin/title/mute,
+    // the unsent draft and the auto-compact setting over to the new key.
+    final newSid = r.sessionId.isNotEmpty ? r.sessionId : c.session.id;
+    await ChatPrefsStore.move(
+      widget.prefs,
+      fromProjectId: c.projectId,
+      fromSessionId: c.session.id,
+      toProjectId: target.id,
+      toSessionId: newSid,
+    );
+    await DraftStore.move(
+      widget.prefs,
+      widget.client.baseUrl,
+      fromProjectId: c.projectId,
+      fromSessionId: c.session.id,
+      toProjectId: target.id,
+      toSessionId: newSid,
+    );
+    await AutoCompactStore.move(
+      widget.prefs,
+      widget.client.baseUrl,
+      fromProjectId: c.projectId,
+      fromSessionId: c.session.id,
+      toProjectId: target.id,
+      toSessionId: newSid,
+    );
+    if (!mounted) return;
+    final targetLabel = target.name == kNoProject ? 'No Project' : target.name;
+    final sourceLabel = c.projectName == kNoProject ? 'No Project' : c.projectName;
+    setState(() {
+      _expanded.add(target.id);
+      if (_selSession?.id == c.session.id && _selProjectId == c.projectId) {
+        _selProjectId = target.id;
+        _selProjectName = target.name;
+        _selNonce++;
+      }
+    });
+    await _load(silent: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(r.sourceRetained
+          ? 'Moved to “$targetLabel”, but the original chat stayed in “$sourceLabel”'
+          : 'Moved to “$targetLabel”'),
+    ));
+  }
+
+  /// Dialog to create a project on the PC; refreshes the list and returns it.
+  Future<ProjectInfo?> _createProject({bool announce = true}) async {
+    if (!_canCreateProjects) return null;
+    final created = await showDialog<ProjectInfo>(
+      context: context,
+      builder: (_) => _NewProjectDialog(client: widget.client),
+    );
+    if (created == null || !mounted) return null;
+    setState(() => _expanded.add(created.id));
+    await _load(silent: true);
+    if (!mounted) return created;
+    if (announce) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Project “${created.name}” created')),
+      );
+    }
+    return created;
   }
 
   void _openSettings() {
@@ -1289,11 +1491,45 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     // Projects section
-    children.add(const _SectionHeader('Projects'));
+    final canCreateProject = _canCreateProjects;
+    children.add(_SectionHeader(
+      'Projects',
+      action: canCreateProject
+          ? IconButton(
+              key: const ValueKey('new-project-button'),
+              tooltip: tr(context, 'New project'),
+              icon: Icon(Icons.create_new_folder_outlined, size: 19, color: BColor.dim),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 26),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _createProject(),
+            )
+          : null,
+    ));
     if (named.isEmpty) {
       children.add(Padding(
-        padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Text('No projects yet', style: TextStyle(fontSize: 13, color: BColor.muted)),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('No projects yet', style: TextStyle(fontSize: 13, color: BColor.muted)),
+            if (canCreateProject)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: TextButton.icon(
+                  key: const ValueKey('new-project-empty-button'),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => _createProject(),
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                  label: const Text('New project'),
+                ),
+              ),
+          ],
+        ),
       ));
     }
     for (final p in named) {
@@ -1407,7 +1643,7 @@ class _HomeScreenState extends State<HomeScreen> {
         secondaryBackground: _SwipeBg(
           alignment: Alignment.centerRight,
           icon: Icons.more_horiz_rounded,
-          label: 'Rename · Remove',
+          label: 'Rename · Move · Remove',
           color: BColor.amber,
         ),
         confirmDismiss: (dir) async {
@@ -1439,10 +1675,11 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title, {this.trailing});
+  const _SectionHeader(this.title, {this.trailing, this.action});
 
   final String title;
   final String? trailing;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -1463,6 +1700,7 @@ class _SectionHeader extends StatelessWidget {
           ),
           if (trailing != null)
             Text(trailing!, style: TextStyle(fontSize: 11, color: BColor.muted)),
+          ?action,
         ],
       ),
     );
@@ -1557,6 +1795,112 @@ class _ChatView {
   final SessionMeta session;
   final String title;
   final bool pinned;
+}
+
+/// Creates a project on the PC: name + optional working directory.
+class _NewProjectDialog extends StatefulWidget {
+  const _NewProjectDialog({required this.client});
+
+  final ApiClient client;
+
+  @override
+  State<_NewProjectDialog> createState() => _NewProjectDialogState();
+}
+
+class _NewProjectDialogState extends State<_NewProjectDialog> {
+  final _name = TextEditingController();
+  final _wd = TextEditingController();
+  bool _busy = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _wd.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Enter a project name.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    ControlResult r;
+    try {
+      r = await widget.client.createProject(name: name, workingDirectory: _wd.text);
+    } catch (e) {
+      r = ControlResult(ok: false, error: '$e');
+    }
+    if (!mounted) return;
+    if (r.ok && r.project != null) {
+      Navigator.of(context).pop(r.project);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = r.error == 'create_project_failed' && r.detail.isNotEmpty
+          ? r.detail
+          : controlErrorText(r.error, fallback: 'Could not create the project.');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: BColor.panel,
+      title: const Text('New project', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('new-project-name'),
+              controller: _name,
+              autofocus: true,
+              enabled: !_busy,
+              maxLength: 120,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(labelText: tr(context, 'Project name'), counterText: ''),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('new-project-dir'),
+              controller: _wd,
+              enabled: !_busy,
+              decoration: InputDecoration(
+                labelText: tr(context, 'Working directory'),
+                helperText: tr(context, 'Optional. Leave empty to let the harness create the folder'),
+                helperMaxLines: 2,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(_error, style: TextStyle(fontSize: 12.5, color: BColor.red)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          key: const ValueKey('new-project-create'),
+          style: FilledButton.styleFrom(minimumSize: const Size(92, 42)),
+          onPressed: _busy ? null : _submit,
+          child: _busy
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Create'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Coloured background revealed when a chat row is swiped.

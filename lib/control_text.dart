@@ -80,6 +80,25 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       return 'Session id is missing.';
     case 'not_supported':
       return 'This harness does not support this action.';
+    case 'same_project':
+      return 'The chat is already in this project.';
+    case 'move_failed':
+      return 'Could not move the chat. Try again.';
+    case 'destination_not_found':
+      return 'The destination project was not found on the PC.';
+    case 'session_not_found':
+      return 'The chat was not found on the PC. Refresh the list.';
+    case 'create_project_failed':
+      return 'Could not create the project.';
+    case 'name_required':
+      return 'Enter a project name.';
+    case 'project_name_too_long':
+      return 'The project name is too long.';
+    case 'rpc_timeout':
+    case 'move_timeout':
+      return 'The harness did not respond in time. Try again.';
+    case 'rpc_unavailable':
+      return 'Remote control is not available.';
     case 'harness_unavailable':
       return 'The harness on the PC is not reachable.';
     case 'session_busy':

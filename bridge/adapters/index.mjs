@@ -49,22 +49,22 @@ export const ADAPTERS = [
   {
     id: 'bionic',
     name: 'LM Studio Bionic',
-    description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP. The richest adapter: projects, sub-sessions, files, approvals, model picker, queue, slash commands, usage limits.',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing'],
+    description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP. The richest adapter: projects, sub-sessions, files, approvals, model picker, queue, slash commands, usage limits, moving chats between projects and creating projects.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing', 'moveSession', 'createProject'],
     install: 'run Bionic with --remote-debugging-port=9222 (scripts/start-bionic-debug.cmd)',
   },
   {
     id: 'claude',
     name: 'Claude Code',
-    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice (sonnet/opus/haiku + custom), effort levels, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue'],
+    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice (sonnet/opus/haiku + custom), effort levels, conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook). Chats are stored locally by the gateway.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals'],
     install: 'install and log in to Claude Code (claude CLI), then pass --claude-command if it is not on PATH; options: --claude-cwd, --claude-model, --claude-permission-mode, --claude-effort, --claude-models, --claude-extra-arg',
   },
   {
     id: 'codex',
     name: 'OpenAI Codex CLI',
-    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue'],
+    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook). Chats are stored locally by the gateway.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals'],
     install: 'install and log in to the Codex CLI (codex), then pass --codex-command if it is not on PATH; options: --codex-cwd, --codex-model, --codex-models, --codex-reasoning-effort, --codex-extra-arg',
   },
   {
@@ -238,6 +238,9 @@ export async function createAdapter(opts = {}) {
       models: Array.isArray(opts.claudeModels) && opts.claudeModels.length ? opts.claudeModels : null,
       extraArgs: Array.isArray(opts.claudeExtraArgs) ? opts.claudeExtraArgs : [],
       timeoutMs: opts.claudeTimeoutMs || 600000,
+      enableApprovals: opts.claudeApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
     });
   }
   if (id === 'codex') {
@@ -251,6 +254,10 @@ export async function createAdapter(opts = {}) {
       effortFlag: typeof opts.codexEffortFlag === 'boolean' ? opts.codexEffortFlag : null,
       extraArgs: Array.isArray(opts.codexExtraArgs) ? opts.codexExtraArgs : [],
       timeoutMs: opts.codexTimeoutMs || 600000,
+      enableApprovals: opts.codexApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
+      approvalSupport: typeof opts.codexApprovalSupport === 'boolean' ? opts.codexApprovalSupport : null,
     });
   }
   if (id === 'deepseek') {

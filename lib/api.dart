@@ -471,6 +471,26 @@ class ApiClient {
     }
   }
 
+  /// POST `/api/control/move_session` — moves a chat to another project on the
+  /// PC. The harness copies the chat under a new session id ([ControlResult.sessionId]).
+  Future<ControlResult> moveSession({
+    required String projectId,
+    required String sessionId,
+    required String targetProjectId,
+  }) =>
+      controlPost('move_session', {
+        'projectId': projectId,
+        'sessionId': sessionId,
+        'targetProjectId': targetProjectId,
+      });
+
+  /// POST `/api/control/create_project` — creates a new project on the PC.
+  Future<ControlResult> createProject({required String name, String workingDirectory = ''}) =>
+      controlPost('create_project', {
+        'name': name.trim(),
+        if (workingDirectory.trim().isNotEmpty) 'workingDirectory': workingDirectory.trim(),
+      });
+
   Future<HealthInfo> health() async {
     final h = HealthInfo.fromJson(await _get('/api/health', timeout: const Duration(seconds: 8)));
     applyHealth(h);

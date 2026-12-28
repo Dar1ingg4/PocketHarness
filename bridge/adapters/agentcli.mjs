@@ -240,7 +240,10 @@ export function createAgentCliAdapter(opts) {
     promptVia = 'stdin', plain = false,
     enableQueue = false, enableAttachments = false, uploads = null, readHostFile = null,
     modelsProvider = null,
+    enableApprovals = false, approvalUrl = '', approvalToken = '',
   } = opts;
+  const approvalsOn = !!enableApprovals && !!approvalUrl && !!approvalToken;
+  const approvalEnv = approvalsOn ? { POCKETHARNESS_APPROVAL_URL: approvalUrl, POCKETHARNESS_APPROVAL_TOKEN: approvalToken } : {};
   const store = new JsonStore(`${dataDir}/${id}.json`, () => ({ version: 1, sessions: {} }));
   const busy = new Map(); // sid -> entry
   let lastActiveSid = '';
@@ -304,7 +307,63 @@ export function createAgentCliAdapter(opts) {
       else if (last.kind === 'assistant') preview = titleFromText((last.segments || []).map((x) => x.text || (x.call && x.call.title) || '').join(' '), 80);
       else if (last.kind === 'error') preview = titleFromText(last.message, 80);
     }
-    return sessionMeta(s, { status: busy.has(s.id) ? 'working' : 'idle', preview, queuedCount: Array.isArray(s.queue) ? s.queue.length : 0 });
+    const entry = busy.get(s.id);
+    const status = entry ? (entry.pending ? 'awaiting_approval' : 'working') : 'idle';
+    return sessionMeta(s, { status, preview, queuedCount: Array.isArray(s.queue) ? s.queue.length : 0 });
+  }
+
+  // ---- Remote approvals (the CLI's PermissionRequest hook asks the phone) ----
+  function toolInputText(input) {
+    if (input == null) return '';
+    if (typeof input === 'string') return input;
+    if (typeof input !== 'object') return String(input);
+    if (typeof input.command === 'string' && input.command.trim()) return input.command;
+    if (typeof input.file_path === 'string' && input.file_path.trim()) return input.file_path;
+    if (typeof input.path === 'string' && input.path.trim()) return input.path;
+    if (typeof input.url === 'string' && input.url.trim()) return input.url;
+    if (typeof input.description === 'string' && input.description.trim()) return input.description;
+    try { return JSON.stringify(input); } catch { return ''; }
+  }
+
+  function approvalCardFor(info) {
+    const tool = String((info && info.toolName) || 'tool');
+    let detail = toolInputText(info && info.toolInput).trim();
+    const desc = String((info && info.toolInputDescription) || '').trim();
+    if (desc && !detail.includes(desc)) detail = detail ? `${desc} — ${detail}` : desc;
+    if (detail.length > 1600) detail = detail.slice(0, 1600) + '…';
+    return {
+      title: `Allow ${tool}?`,
+      description: `${name} · permission request`,
+      question: detail || `The agent wants to use ${tool}.`,
+      choices: ['Allow', 'Deny'],
+    };
+  }
+
+  function settlePending(entry, behavior, message) {
+    const p = entry && entry.pending;
+    if (!p || p.settled) return false;
+    p.settled = true;
+    entry.pending = null;
+    try {
+      p.resolve(behavior === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: message || 'Denied on the phone.' });
+    } catch {}
+    return true;
+  }
+
+  // Called by the gateway when the CLI's approval hook asks for a decision.
+  // Settles when the phone answers (controlAction "answer"), the turn is
+  // stopped or the CLI process ends.
+  function requestApproval(sid, info) {
+    if (!approvalsOn) return Promise.resolve({ behavior: 'deny', message: 'Remote approvals are off for this harness.' });
+    const entry = busy.get(sid);
+    if (!entry || entry.finished) return Promise.resolve({ behavior: 'deny', message: 'No active turn for this chat.' });
+    if (entry.pending) return Promise.resolve({ behavior: 'deny', message: 'Another approval is already waiting in this chat.' });
+    lastActiveSid = sid;
+    return new Promise((resolve) => {
+      entry.pending = { id: newId(), createdAt: Date.now(), info: info || {}, settled: false, resolve };
+      // Waiting for a person must not eat the CLI's turn timeout.
+      if (entry.timer && typeof entry.timer.refresh === 'function') entry.timer.refresh();
+    });
   }
 
   // ---- Attachments: phone uploads and PC host files -------------------------
@@ -386,7 +445,7 @@ export function createAgentCliAdapter(opts) {
       detached: process.platform !== 'win32',
       cwd: baseCwd,
       windowsHide: true,
-      env: { ...process.env, POCKETHARNESS_SESSION_ID: sid, POCKETHARNESS_WORKDIR: baseCwd },
+      env: { ...process.env, POCKETHARNESS_SESSION_ID: sid, POCKETHARNESS_WORKDIR: baseCwd, ...approvalEnv },
     });
     entry.child = child;
 
@@ -395,6 +454,7 @@ export function createAgentCliAdapter(opts) {
       entry.finished = true;
       clearTimeout(entry.timer);
       if (busy.get(sid) === entry) busy.delete(sid);
+      settlePending(entry, 'deny', 'The turn ended.');
       try { fn(); } catch (e) { log(`[${id}] finish error: ${e.message}`); }
       if (!entry.closed) {
         entry.closed = true;
@@ -506,7 +566,7 @@ export function createAgentCliAdapter(opts) {
     });
     const entry = {
       child: null, timer: null, interrupted: false, timedOut: false, finished: false, closed: false,
-      sawText: false, sawError: false, plainText: '', attachments: item.attachments || [], sendNowNext: null,
+      sawText: false, sawError: false, plainText: '', attachments: item.attachments || [], sendNowNext: null, pending: null,
     };
     busy.set(sid, entry);
     lastActiveSid = sid;
@@ -563,6 +623,7 @@ export function createAgentCliAdapter(opts) {
   capabilities.push('newChat');
   if (enableAttachments) capabilities.push('attachments');
   if (enableQueue) capabilities.push('queue');
+  if (approvalsOn) capabilities.push('approvals');
 
   const adapter = {
     id,
@@ -678,7 +739,10 @@ export function createAgentCliAdapter(opts) {
             model: (active && active.model) || defaultModel || '',
             reasoning: (active && active.reasoning) || defaultReasoning || '',
           },
-          pending: null,
+          pending: (() => {
+            const pendingEntry = lastActiveSid ? busy.get(lastActiveSid) : null;
+            return pendingEntry && pendingEntry.pending ? approvalCardFor(pendingEntry.pending.info) : null;
+          })(),
           tabs: [],
         },
       };
@@ -768,7 +832,7 @@ export function createAgentCliAdapter(opts) {
         let stopped = 0;
         for (const t of targets) {
           const e = busy.get(t);
-          if (e) { e.interrupted = true; killProcessTree(e.child); stopped++; }
+          if (e) { e.interrupted = true; settlePending(e, 'deny', 'Stopped on the PC.'); killProcessTree(e.child); stopped++; }
         }
         if (!stopped) return { ok: false, error: 'not_working' };
         return { ok: true };
@@ -833,6 +897,7 @@ export function createAgentCliAdapter(opts) {
         if (cur) {
           cur.sendNowNext = item;
           cur.interrupted = true;
+          settlePending(cur, 'deny', 'Stopped on the PC.');
           killProcessTree(cur.child);
         } else {
           startPrompt(sid, item);
@@ -840,7 +905,14 @@ export function createAgentCliAdapter(opts) {
         return { ok: true };
       }
       if (action === 'answer') {
-        return { ok: false, error: 'not_supported' };
+        if (!approvalsOn) return { ok: false, error: 'not_supported' };
+        if (!sid) return { ok: false, error: 'sessionId_required' };
+        const e = busy.get(sid);
+        if (!e || !e.pending) return { ok: false, error: 'no_pending_approval' };
+        const label = String(body.label || '').trim().toLowerCase();
+        if (label.startsWith('allow')) { settlePending(e, 'allow'); return { ok: true }; }
+        if (label.startsWith('deny')) { settlePending(e, 'deny', 'Denied on the phone.'); return { ok: true }; }
+        return { ok: false, error: 'bad_answer' };
       }
       return { ok: false, error: 'unknown_action' };
     },
@@ -850,10 +922,12 @@ export function createAgentCliAdapter(opts) {
     },
 
     close() {
-      for (const e of busy.values()) { e.interrupted = true; killProcessTree(e.child); }
+      for (const e of busy.values()) { e.interrupted = true; settlePending(e, 'deny', 'The gateway is closing.'); killProcessTree(e.child); }
       busy.clear();
     },
   };
+
+  if (approvalsOn) adapter.requestApproval = requestApproval;
 
   if (enableQueue) {
     adapter.queue = (pid, sid) => {

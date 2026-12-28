@@ -59,6 +59,17 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   открывает его на весь экран (щипок — зум, перетаскивание — панорама, двойной
   тап — приблизить/сбросить, ✕ или Назад — закрыть).
 - Можно открыть любую существующую сессию.
+- **Действия со списком чатов:** свайп вправо закрепляет / открепляет чат,
+  свайп влево открывает **Rename · Move · Remove** (переименовать на телефоне,
+  закрепить наверху, скрыть из списка на этом телефоне с отменой). **Move to
+  project…** (capability `moveSession`, Bionic) перемещает чат в другой проект
+  на ПК; харнесс копирует чат под новым id сессии, а телефон переносит на
+  копию закрепление, название, mute, черновик и настройку auto-compact.
+  **Move to project → New project…** создаёт проект и сразу переносит туда чат.
+- **Проекты:** в заголовке раздела **Projects** есть кнопка **New project**
+  (capability `createProject`, Bionic): имя проекта и необязательная рабочая
+  папка (пусто — харнесс создаст папку сам); новый проект сразу появляется в
+  списке раскрытым.
 - **Удобства для телефона:** композер хранит **черновик для каждой сессии**
   (переживает переключение чатов и перезапуск приложения), при прокрутке вверх,
   пока агент пишет, появляется кнопка **«N new messages / Jump to latest»**, а
@@ -834,6 +845,48 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 
 `Win+R` → `shell:startup` → положить туда ярлык на `bridge\start-bridge.cmd`.
 
+### Десктопное приложение для ПК (Windows)
+
+Тот же проект собирается в нативное Windows-приложение — пульт управления
+шлюзом на этом ПК:
+
+```sh
+flutter build windows --release
+build/windows/x64/runner/Release/pocket_harness.exe
+```
+
+- **Шлюз**: кнопка «Запустить шлюз» поднимает `node bridge/bridge.mjs` из
+  выбранной папки, «Стоп» — останавливает; уже запущенный шлюз приложение
+  подхватывает само. Папка, порт, харнесс, доп. аргументы и CDP-порт
+  запоминаются в «Настройках».
+- **Обзор** — запросы доступа (Разрешить / Отклонить / Запомнить устройство),
+  статистика, карточка шлюза (версия, хост, харнесс, порт, PID, время старта,
+  «Перезапустить» и «Стоп») и карточка «Телефон как хост».
+- **Подключения** — переключатели Tailscale и Wi-Fi, живой адрес `IP:PORT`,
+  нумерованные условия с зелёными галочками и красными крестиками, кнопка
+  «Разрешить в брандмауэре Windows».
+- **Сопряжение** — одноразовый код с таймером, QR-код и адреса, копирование
+  адреса и ссылки привязки.
+- **Доступ** — устройства (Запомнено / Сессия), редактор прав с пресетами,
+  «Сохранить права» и «Отозвать доступ».
+- **Безопасность** — задать или убрать пароль удалённого управления.
+- **Харнессы** — статус CDP у Bionic и кнопка «Перезапустить Bionic с CDP»,
+  проверка установки остальных харнессов, кнопка **Debug-запуск** (открывает
+  терминал с отладочной командой: `claude --debug`, `RUST_LOG=debug codex`,
+  `gemini --debug`…) и «Шлюз использует его».
+- **Журнал** — вывод шлюза и журнал безопасности.
+- **Настройки** — папка, параметры запуска, автозапуск в Windows (запись
+  `PocketHarness` в HKCU Run), язык (15 языков) и оформление как на телефоне:
+  системная / светлая / тёмная / своя тема с предпросмотром, AMOLED, акцентный
+  цвет со своим слотом, цвет текста со своим слотом, масштаб текста.
+
+**Bionic в debug-режиме.** `scripts\start-bionic-debug.cmd` (он же
+`scripts/bionic-debug.ps1`) проверяет `http://127.0.0.1:9222/json/version`,
+освобождает порт, если его унаследовал старый `adb.exe` (`adb kill-server`),
+и запускает `Bionic.exe --remote-debugging-port=9222`. Если Bionic уже открыт
+без CDP, скрипт честно об этом сообщает и предлагает перезапуск (`-Restart` —
+без вопросов). `-Json` печатает одну строку с результатом для приложения.
+
 ## API
 
 Всё, кроме публичных auth-эндпоинтов, требует
@@ -880,6 +933,8 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 | `GET /api/control/slash-commands?projectId=&sessionId=` | Встроенные слэш-команды (scope `send`, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic читает список живьём из своего меню «/» (`mode`: `direct`, `dialog`, `card`, `template`) |
 | `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Выполнить встроенную слэш-команду через меню харнесса (`command` = id, keyword или label: `compact`, `/compact`, `Compact`; `text` = аргумент для `/rename`) (capability `slashCommands`) |
 | `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id} | {hostPath}]}` | Отправить задачу / поставить в очередь, с файлами (capability `send`). `{id}` — файл из хранилища пользователя (scope `userFiles`, после успешной отправки удаляется из хранилища); `{hostPath}` — файл из хранилища хоста (scope `hostFiles`, читается с диска ПК при каждой отправке и не удаляется). До 8 файлов, 30 МБ суммарно. Если весь текст — встроенная слэш-команда (`/compact`, `/rename Новое имя`), выполняется команда, а не отправка модели |
+| `POST /api/control/move_session` `{projectId, sessionId, targetProjectId}` | Переместить чат в другой проект (scope `send`, capability `moveSession`, Bionic): харнесс копирует чат под **новым** `sessionId` (возвращается в ответе); `sourceRetained: true`, если оригинал остался в исходном проекте. Ошибки: `same_project`, `project_not_found`, `destination_not_found`, `session_not_found`, `move_failed` |
+| `POST /api/control/create_project` `{name, workingDirectory?}` | Создать проект на ПК (scope `send`, capability `createProject`, Bionic): возвращает `{ok, project: {id, name, projectType, sessionCount, subSessionCount, totalSessions, shortIdentifier}}`. Ошибки: `name_required`, `project_name_too_long`, `text_too_long`, `create_project_failed` с `detail` от харнесса (например, про несуществующую папку) |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop текущего хода (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Удалить сообщение из очереди (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Отредактировать сообщение в очереди (capability `queue`) |
@@ -1221,6 +1276,7 @@ bridge/
   test/                   тесты node --test + mock OpenAI / CLI / Claude / Codex (net.test.mjs: слушатели, правила netsh, условия)
 scripts/
   start-bionic-debug.cmd  запуск Bionic с --remote-debugging-port=9222
+  bionic-debug.ps1        проверка CDP, освобождение порта от adb, перезапуск Bionic, -Json для приложения
 lib/
   main.dart               старт, тихий вход запомненного устройства, сохранённое подключение
   api.dart, models.dart   HTTP-клиент, модели, scopes, capabilities харнесса
@@ -1249,6 +1305,8 @@ lib/
   screens/                connect / qr_scan (камера, QR-сканер) / access_pending / home (сайдбар) / session (лента + композер)
   widgets/                блоки транскрипта, Markdown, composer, model sheet, диалоги обновления, шторки вложений и лимитов,
                           диалог проблемы голосового ввода (error_permission), brand_logo.dart (эмблема + широкий логотип)
+  desktop/                десктопное приложение (Windows): шлюз, подключения, сопряжение, доступ,
+                          безопасность, харнессы с debug-запуском, журнал, настройки, темы и палитры
 test/                     Flutter-тесты (вход, QR/поиск хостов, черновики, UX сессии, сервис обновлений, фичи,
                           слэш-команды, хранилища, лимиты, авто-реконнект после Stop, уведомления,
                           auto-compact, фокус клавиатуры, брендинг)
@@ -1257,6 +1315,7 @@ CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  релиз-ноты, га�
 assets/branding/          logo.png (эмблема), logo_wide.png (баннер для README), logo_wide_blend.png (широкий логотип для приложения),
                           logo.svg (монохромный векторный контур эмблемы)
 android/, pubspec.yaml    Flutter-проект (адаптивная иконка: mipmap-anydpi-v26/ic_launcher.xml)
+windows/                  нативная оболочка Windows: Runner, заголовок окна, иконка приложения
 ```
 
 ## Как написать адаптер
@@ -1298,16 +1357,50 @@ node --test bridge/test/*.test.mjs
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release   # → build/app/outputs/flutter-apk/app-release.apk
+flutter run --flavor github         # два Android-флейвора: github (APK с GitHub) / play (Google Play)
+flutter build apk --release --flavor github   # → build/app/outputs/flutter-apk/app-github-release.apk
+flutter build appbundle --release --flavor play --dart-define=PH_PLAY_BUILD=true
+                                     # Play AAB → build/app/outputs/bundle/playRelease/app-play-release.aab
+flutter build windows --release  # десктопное приложение → build/windows/x64/runner/Release/
 
 # локальный тест обновлений: направить приложение на другую ленту Releases JSON
-flutter build apk --release --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
+flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
+
+# установщик Windows (Inno Setup 6): десктоп-сборка, bridge/ и scripts/
+iscc /DAppVersion=2.5.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.5.0.exe
 ```
+
+**Флейворы.** `github` сохраняет встроенный апдейтер APK (`REQUEST_INSTALL_PACKAGES`),
+а `play` убирает это разрешение (`android/app/src/play/AndroidManifest.xml`) и
+собирается с `PH_PLAY_BUILD=true` — проверка обновлений на GitHub выключена,
+обновлениями занимается Google Play. Гайд по публикации и тексты листинга —
+`docs/play/GOOGLE_PLAY.md`, политика конфиденциальности — `PRIVACY.md` и
+`docs/privacy.html`.
 
 CI гоняет тесты шлюза и `flutter analyze` / `flutter test` на каждый push
 (`.github/workflows/ci.yml`). Пуш тега `v*` запускает те же проверки и
-публикует GitHub Release с собранным APK (`release.yml`); workflow можно
-запустить и вручную из вкладки Actions.
+публикует GitHub Release с APK, Play AAB и установщиком Windows (`release.yml`);
+workflow можно запустить и вручную из вкладки Actions.
+
+**Демо-харнесс.** `node bridge/bridge.mjs --harness cli --cli-command "node bridge/demo-agent.mjs"`
+запускает PocketHarness с крошечным встроенным агентом-эхом — без AI CLI и
+API-ключа. Удобно для первого знакомства, тестов и ревью в сторе.
+
+**Поблагодарить.** В свайп-меню есть пункт «Поблагодарить» с бесплатными
+способами помочь (звезда на GitHub, issues, копирование ссылки). Каналы для
+донатов читаются из `docs/support.json` при каждом открытии (иконки: favorite,
+star, card, crypto, coffee, telegram, bolt), так что список можно менять на
+GitHub без нового релиза приложения.
+
+**Approvals на телефоне для CLI-харнессов.** Claude Code и Codex CLI
+пересылают свой хук `PermissionRequest` в шлюз (`bridge/approval-hook.mjs` →
+loopback `POST /api/internal/approval`), а телефон отвечает той же карточкой
+Allow / Deny, что и для Bionic (`POST /api/control/answer`, capability
+`approvals`). Claude получает per-run `--settings`; Codex —
+`-c hooks.PermissionRequest=... --dangerously-bypass-hook-trust -a on-request`,
+если `codex exec --help` поддерживает хуки. Отключается флагами
+`--no-claude-approvals` / `--no-codex-approvals` (или
+`POCKETHARNESS_CLAUDE_APPROVALS=0` / `POCKETHARNESS_CODEX_APPROVALS=0`).
 
 **Подпись релизов.** Официальные APK подписываются релизным ключом
 PocketHarness: `release.yml` восстанавливает его из секретов репозитория

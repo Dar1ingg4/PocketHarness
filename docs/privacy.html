@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketHarness — Privacy Policy</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0e1216; color: #e7edf3; font: 16px/1.6 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: 30px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .meta { color: #8b98a5; font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; }
+  p, li { color: #c9d3dd; }
+  ul { padding-left: 20px; }
+  a { color: #8ea2ff; }
+  code { background: #1a2128; padding: 1px 5px; border-radius: 5px; font-size: 14px; }
+  strong { color: #f2f6fa; }
+  footer { margin-top: 40px; color: #8b98a5; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+<h1>PocketHarness Privacy Policy</h1>
+<div class="meta">Last updated: December 28, 2026</div>
+
+<p>PocketHarness is an open-source (MIT) client for controlling an AI agent harness running on your own computer. It has no backend of its own: there is no PocketHarness account, no PocketHarness server, no analytics and no advertising.</p>
+
+<h2>What the app does with your data</h2>
+<ul>
+  <li><strong>Your phone talks only to the host you choose.</strong> Every request goes to the PC address you enter (your own computer, on your local network, Tailscale or another network you control). The app does not send your chats, prompts, files, screen content, voice recordings or connection details to the developer or to any third party.</li>
+  <li><strong>Locally stored on the phone:</strong> saved hosts, the device identity and access token issued by your PC, app settings (theme, language, text size, model and auto-compact preferences), chat pins/renames and drafts, and the last update check result. This data stays on your device until you remove the app, clear its data or revoke the device.</li>
+  <li><strong>Gateway on the PC:</strong> the companion gateway (<code>bridge/bridge.mjs</code>) stores access tokens, remembered devices, the connection password hash, an audit log and app settings in its own data folder on your PC. It is operated by you, on your machine.</li>
+  <li><strong>Microphone:</strong> used only for voice dictation while you hold the dictation button; audio is processed by the speech recognition service of your device and only the recognised text is inserted into the message box.</li>
+  <li><strong>Camera:</strong> used only to scan the pairing QR code shown on your PC.</li>
+  <li><strong>Photos / files:</strong> used only when you attach an image or a file to a message; the file is sent to your PC gateway.</li>
+  <li><strong>Notifications:</strong> used to alert you when an agent finishes a task or asks for approval.</li>
+  <li><strong>Install unknown apps:</strong> used only for in-app updates, so the app can hand a downloaded PocketHarness APK to Android's package installer.</li>
+  <li><strong>Screen capture / accessibility (optional, “phone as a host” role):</strong> only when you explicitly turn on host mode; the screen and commands are shared with the PC you paired with.</li>
+</ul>
+
+<h2>Network requests made by the app</h2>
+<ol>
+  <li>The host you configure (your PC).</li>
+  <li><code>api.github.com</code> — checks the latest GitHub Release for an update (only the version metadata is requested).</li>
+  <li><code>raw.githubusercontent.com</code> — downloads <code>docs/support.json</code> (the optional list of donation links) from the project repository.</li>
+</ol>
+<p>These requests contain no personal data and no identifiers other than the usual HTTP metadata (IP address, user agent) seen by GitHub as the hosting provider. GitHub's own privacy statement applies to them.</p>
+
+<h2>No tracking, no ads, no data sales</h2>
+<p>PocketHarness collects no analytics, has no advertising SDKs, does not sell or share data, and does not require an account or registration.</p>
+
+<h2>Children</h2>
+<p>PocketHarness is a developer tool and is not directed at children.</p>
+
+<h2>Changes &amp; contact</h2>
+<p>Any change to this policy will be published in this file in the project repository: <a href="https://github.com/Dar1ingg4/PocketHarness">github.com/Dar1ingg4/PocketHarness</a>. Questions: open an issue at <a href="https://github.com/Dar1ingg4/PocketHarness/issues">github.com/Dar1ingg4/PocketHarness/issues</a>.</p>
+
+<footer>PocketHarness is free software under the MIT License.</footer>
+</main>
+</body>
+</html>

@@ -555,7 +555,10 @@ function listProjectIds() {
   return ents
     .filter((e) => e.isDirectory())
     .map((e) => e.name)
-    .filter((n) => /^[0-9a-f-]{8,64}$/i.test(n));
+    .filter((n) => /^[0-9a-f-]{8,64}$/i.test(n))
+    // Partial deletes and leftover folders have no project.json: skip them so
+    // Bionic's leftovers never show up as fake projects in the phone list.
+    .filter((n) => { try { return fs.existsSync(path.join(state.projectsRoot, n, 'project.json')); } catch { return false; } });
 }
 
 function openProject(pid) {
@@ -1216,6 +1219,105 @@ async function runControlAction(action, body) {
     return await control.newChat();
   }
 
+  // ---- Project management ----------------------------------------------------
+  // Both go through Bionic's own host RPCs (the desktop UI uses the same ones):
+  // moveSessionToProject copies the chat to the target project under a NEW
+  // session id and removes the original, and createProject also opens the new
+  // project in its own Bionic window on the PC.
+  if (action === 'move_session') {
+    const targetPid = typeof body.targetProjectId === 'string'
+      ? body.targetProjectId
+      : (typeof body.destinationProjectId === 'string' ? body.destinationProjectId : '');
+    if (!pid) return { ok: false, error: 'projectId_required' };
+    if (!sid) return { ok: false, error: 'sessionId_required' };
+    if (!targetPid) return { ok: false, error: 'targetProjectId_required' };
+    if (pid === targetPid) return { ok: false, error: 'same_project' };
+    const src = openProject(pid);
+    if (!src) return { ok: false, error: 'project_not_found' };
+    if (!openProject(targetPid)) return { ok: false, error: 'destination_not_found' };
+    try {
+      const row = stmt(src, 'SELECT session_id FROM sessions WHERE session_id = ?').get(sid);
+      if (!row) return { ok: false, error: 'session_not_found' };
+    } catch { /* let Bionic report the real problem */ }
+    const r = await control.moveSessionToProject(pid, sid, targetPid);
+    if (!r || !r.ok) {
+      const out = { ok: false, error: (r && r.error) || 'move_failed' };
+      if (r && r.message) out.detail = r.message;
+      return out;
+    }
+    const movedId = (r.result && r.result.sessionId) || sid;
+    const retained = !!(r.result && r.result.sourceRetained);
+    // Bionic returns after the copy; make sure the destination can already be
+    // read by the gateway before telling the phone the move succeeded.
+    const inDest = await waitUntil(() => {
+      try {
+        const proj = openProject(targetPid);
+        return proj && stmt(proj, 'SELECT session_id FROM sessions WHERE session_id = ?').get(movedId);
+      } catch { return null; }
+    }, 8000);
+    if (!inDest) {
+      return { ok: false, error: 'move_failed', detail: 'the chat did not appear in the destination project' };
+    }
+    let sourceStillHas = retained;
+    if (!retained) {
+      const gone = await waitUntil(() => {
+        try {
+          const proj = openProject(pid);
+          if (!proj) return true;
+          return stmt(proj, 'SELECT session_id FROM sessions WHERE session_id = ?').get(sid) ? null : true;
+        } catch { return true; }
+      }, 5000);
+      sourceStillHas = !gone;
+    }
+    return {
+      ok: true,
+      moved: true,
+      sessionId: movedId,
+      sourceProjectId: pid,
+      targetProjectId: targetPid,
+      sourceRetained: sourceStillHas,
+      verified: true,
+    };
+  }
+
+  if (action === 'create_project') {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const wd = typeof body.workingDirectory === 'string' ? body.workingDirectory.trim() : '';
+    if (!name) return { ok: false, error: 'name_required' };
+    if (name.length > 120) return { ok: false, error: 'project_name_too_long' };
+    if (wd.length > 1000) return { ok: false, error: 'text_too_long' };
+    const r = await control.createProject(name, wd);
+    if (!r || !r.ok) {
+      const out = { ok: false, error: (r && r.error) || 'create_project_failed' };
+      if (r && r.message) out.detail = r.message;
+      return out;
+    }
+    const newPid = r.project && r.project.id;
+    if (!newPid) return { ok: false, error: 'create_project_failed' };
+    // Wait for Bionic to write the new project's folder (project.json + DB) so
+    // the very next projects() call on the phone already lists it.
+    const created = await waitUntil(() => {
+      try {
+        if (!fs.existsSync(path.join(state.projectsRoot, newPid, 'project.json'))) return null;
+        return openProject(newPid) || null;
+      } catch { return null; }
+    }, 8000);
+    if (!created) return { ok: false, error: 'create_project_failed', detail: 'the project folder did not appear on disk' };
+    const proj = created;
+    return {
+      ok: true,
+      project: {
+        id: newPid,
+        name: proj.project.name || (r.project && r.project.name) || name,
+        projectType: proj.project.projectType || 'regular',
+        sessionCount: 0,
+        subSessionCount: 0,
+        totalSessions: 0,
+        shortIdentifier: (r.project && r.project.shortIdentifier) || '',
+      },
+    };
+  }
+
   if (action === 'answer') {
     if (!sid) return { ok: false, error: 'sessionId_required' };
     const eo = await ensureOpen();
@@ -1570,7 +1672,7 @@ export function createBionicAdapter({ bionicHome, cdp = null, control = null, up
     id: 'bionic',
     name: 'LM Studio Bionic',
     description: 'LM Studio Bionic sessions (SQLite, read-only) + UI control over CDP',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'eval', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing', 'moveSession', 'createProject'],
     offlineHint: 'start Bionic with scripts/start-bionic-debug.cmd (CDP port 9222)',
     cdp,
     dataInfo: `Bionic data: ${bionicHome}`,

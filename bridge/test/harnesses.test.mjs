@@ -624,6 +624,8 @@ test('--harness auto: configured command → Bionic data → CLI on PATH → loc
   try {
     const h = await api(g3.base, 'GET', '/api/health', { token: g3.token });
     assert.equal(h.data.harness.id, 'bionic');
+    assert.ok(h.data.harness.capabilities.includes('moveSession'));
+    assert.ok(h.data.harness.capabilities.includes('createProject'));
   } finally {
     await stopGateway(g3);
   }

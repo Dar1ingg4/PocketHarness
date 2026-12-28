@@ -1,0 +1,4 @@
+{
+  "_readme": "Donation channels shown in the app under Thank the author -> Support the project. Add one object per platform, for example {\"id\": \"boosty\", \"title\": \"Boosty\", \"subtitle\": \"Monthly support\", \"url\": \"https://boosty.to/your-name\", \"icon\": \"favorite\"}. Icons: favorite, star, card, crypto, coffee, telegram, bolt. The app picks changes up the next time the sheet opens, without a new release.",
+  "channels": []
+}

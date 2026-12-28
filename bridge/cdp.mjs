@@ -12,6 +12,44 @@ const DEFAULT_PORT = 9222;
 const REQUEST_TIMEOUT_MS = 15000;
 const CONNECT_TIMEOUT_MS = 6000;
 
+const PAGE_CONTEXT_EXPR = `(() => {
+  try {
+    const w = window.appWindow;
+    if (!w) return null;
+    const ctx = w.windowContext || {};
+    return { type: String(ctx.type || ''), projectIdentifier: String(w.projectIdentifier || '') };
+  } catch { return null; }
+})()`;
+
+/**
+ * Picks which Bionic window to drive when several are open: creating a project
+ * opens it in its own window, while the session sidebar with every project and
+ * chat lives in the workspace window. `probes` maps a page id to its
+ * `window.appWindow.windowContext` ({type: 'workspace' | 'singleProject' | ...}).
+ * The previously used workspace window stays selected while it is open.
+ */
+export function chooseWorkspacePage(pages, probes, previousWorkspaceId) {
+  if (!Array.isArray(pages) || pages.length === 0) return null;
+  if (pages.length === 1) return pages[0];
+  const at = (p) => (probes && typeof probes.get === 'function' ? probes.get(p.id) : (probes || {})[p.id]) || null;
+  const workspace = pages.find((p) => {
+    const info = at(p);
+    return info && info.type === 'workspace';
+  });
+  if (workspace) return workspace;
+  if (previousWorkspaceId) {
+    const prev = pages.find((p) => p.id === previousWorkspaceId);
+    if (prev) return prev;
+  }
+  // A page that could not be probed is not trusted over a known single-project
+  // window: if every probe failed we still fall back to the first page below.
+  const loose = pages.find((p) => {
+    const info = at(p);
+    return info && info.type !== 'singleProject' && info.type !== 'newProjectWindow' && info.type !== 'dedicatedProjectWindow';
+  });
+  return loose || pages[0];
+}
+
 export class CdpClient {
   constructor({ host = DEFAULT_HOST, port = DEFAULT_PORT } = {}) {
     this.host = host;
@@ -22,6 +60,7 @@ export class CdpClient {
     this.pending = new Map();
     this.target = null;
     this.lastError = null;
+    this._workspace = false;
   }
 
   get baseUrl() {
@@ -43,11 +82,50 @@ export class CdpClient {
     return byName || pages[0];
   }
 
+  /** Asks a page (without keeping the connection) what kind of Bionic window it is. */
+  async _probePage(target) {
+    if (!target || !target.webSocketDebuggerUrl) return null;
+    return new Promise((resolve) => {
+      let done = false;
+      let ws;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { if (ws) ws.close(); } catch {}
+        resolve(v);
+      };
+      const timer = setTimeout(() => finish(null), 1800);
+      try {
+        ws = new WebSocket(target.webSocketDebuggerUrl);
+      } catch {
+        finish(null);
+        return;
+      }
+      ws.addEventListener('open', () => {
+        try {
+          ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: PAGE_CONTEXT_EXPR, returnByValue: true, timeout: 1200 } }));
+        } catch { finish(null); }
+      });
+      ws.addEventListener('message', (ev) => {
+        try {
+          const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8'));
+          if (msg.id !== 1) return;
+          const v = msg.result && msg.result.result && msg.result.result.value;
+          finish(v && typeof v === 'object' ? v : null);
+        } catch { finish(null); }
+      });
+      ws.addEventListener('error', () => finish(null));
+      ws.addEventListener('close', () => finish(null));
+    });
+  }
+
   /** Cheap probe used by /api/control/status. */
   async status() {
     try {
       const targets = await this.listTargets();
-      const target = CdpClient.pickPage(targets);
+      const connected = !!(this.ws && this.ws.readyState === 1 && this.target);
+      const target = connected ? this.target : CdpClient.pickPage(targets);
       this.lastError = null;
       return {
         available: true,
@@ -80,8 +158,20 @@ export class CdpClient {
     this._dropSocket(new Error('reconnecting'));
 
     const targets = await this.listTargets();
-    const target = CdpClient.pickPage(targets);
-    if (!target) throw new Error('No page target found on the Bionic debugging port');
+    const pages = targets.filter((t) => t && t.type === 'page' && t.webSocketDebuggerUrl);
+    if (pages.length === 0) throw new Error('No page target found on the Bionic debugging port');
+    let target = null;
+    if (pages.length === 1) {
+      target = pages[0];
+    } else {
+      const probes = new Map();
+      const prevWorkspaceId = this._workspace && this.target && pages.some((p) => p.id === this.target.id) ? this.target.id : null;
+      if (!prevWorkspaceId) {
+        for (const p of pages) probes.set(p.id, await this._probePage(p));
+      }
+      target = chooseWorkspacePage(pages, probes, prevWorkspaceId);
+      if (probes.has(target.id)) this._workspace = !!(probes.get(target.id) && probes.get(target.id).type === 'workspace');
+    }
 
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {

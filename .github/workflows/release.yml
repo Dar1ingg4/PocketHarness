@@ -65,21 +65,25 @@ jobs:
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
-      - name: Build release APK
-        run: flutter build apk --release
+      - name: Build release APK (GitHub flavor, in-app updates)
+        run: flutter build apk --release --flavor github
+      - name: Build release App Bundle (Google Play flavor)
+        run: flutter build appbundle --release --flavor play --dart-define=PH_PLAY_BUILD=true
       - name: Verify release signing certificate
         run: |
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+            "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-github-release.apk
           fi
       - name: Name the APK after the tag
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk "PocketHarness-${TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-github-release.apk "PocketHarness-${TAG}.apk"
+          cp build/app/outputs/bundle/playRelease/app-play-release.aab "PocketHarness-${TAG}.aab"
           sha256sum "PocketHarness-${TAG}.apk" > "PocketHarness-${TAG}.apk.sha256"
-          ls -lh "PocketHarness-${TAG}.apk"
+          sha256sum "PocketHarness-${TAG}.aab" > "PocketHarness-${TAG}.aab.sha256"
+          ls -lh "PocketHarness-${TAG}.apk" "PocketHarness-${TAG}.aab"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -89,4 +93,37 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             PocketHarness-*.apk
-            PocketHarness-*.apk.sha256
+            PocketHarness-*.aab
+            PocketHarness-*.sha256
+
+  desktop:
+    name: Windows desktop installer
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          cache: true
+      - run: flutter pub get
+      - name: Build the Windows desktop app
+        run: flutter build windows --release
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build the installer
+        shell: bash
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DAppVersion=${VER}" installer/pocketharness.iss
+          ls -lh build/installer
+      - name: Publish the installer to the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: |
+            build/installer/PocketHarness-Setup-*.exe

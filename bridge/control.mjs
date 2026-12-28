@@ -175,6 +175,61 @@ const pendingCard = (c) => {
   }
   return null;
 };
+// --- Bionic host RPC (React context -> main-process RPC ports) ---
+// Moving a session and creating a project are not exposed in the DOM: the UI
+// calls the host RPC ports directly. We find the same port object through the
+// React context (fiber tree) and call the very same RPCs the desktop UI uses.
+const isPortsObject = (v) => !!(v && typeof v === 'object' && v.appActions && v.deepLinkHandling && v.multiplexedNGSessions);
+const portsFromFiber = (fiber) => {
+  for (let f = fiber, d = 0; f && d < 260; d++, f = f.return) {
+    const deps = f.dependencies && f.dependencies.firstContext;
+    for (let p = deps, i = 0; p && i < 120; p = p.next, i++) {
+      if (isPortsObject(p.memoizedValue)) return p.memoizedValue;
+    }
+  }
+  return null;
+};
+const findBionicPorts = () => {
+  if (isPortsObject(window.__pocketHarnessBionicPorts)) return window.__pocketHarnessBionicPorts;
+  const seeds = [...document.querySelectorAll('[data-bionic-session-location], [data-bionic-session-composer]')].slice(0, 4);
+  for (const el of seeds) {
+    const k = Object.keys(el).find((x) => x.startsWith('__reactFiber$'));
+    if (!k) continue;
+    const ports = portsFromFiber(el[k]);
+    if (ports) { window.__pocketHarnessBionicPorts = ports; return ports; }
+  }
+  const rootEl = document.getElementById('root') || document.body;
+  const rk = rootEl ? Object.keys(rootEl).find((x) => x.startsWith('__reactContainer$')) : null;
+  const first = rk && rootEl[rk] ? rootEl[rk].child : null;
+  const queue = first ? [first] : [];
+  let seen = 0;
+  while (queue.length && seen < 20000) {
+    const f = queue.shift();
+    seen++;
+    const v = f && f.memoizedProps ? f.memoizedProps.value : null;
+    if (isPortsObject(v)) { window.__pocketHarnessBionicPorts = v; return v; }
+    if (f && f.child) queue.push(f.child);
+    if (f && f.sibling) queue.push(f.sibling);
+  }
+  return null;
+};
+const callBionicPort = async (portName, endpoint, params, timeoutMs) => {
+  const ports = findBionicPorts();
+  const port = ports && ports[portName];
+  if (!port || typeof port.callRpc !== 'function') throw new Error('rpc_unavailable');
+  let timer = null;
+  try {
+    return await Promise.race([
+      port.callRpc(endpoint, params),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('rpc_timeout')), timeoutMs || 25000); }),
+    ]);
+  } catch (e) {
+    try { delete window.__pocketHarnessBionicPorts; } catch {}
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
 const describeCard = (card) => {
   if (!card) return null;
   const h2 = card.querySelector('h2');
@@ -841,5 +896,66 @@ export function createControl(cdp) {
     `, 10000);
   }
 
-  return { status, open, prompt, interrupt, models, setModel, setReasoning, newChat, answer, queueRemove, queueSteer, queueEdit, shellMode, slashCommands, slashCommand, fillRenameDialog };
+  /**
+   * Moves a session to another project through Bionic's own RPC
+   * (`moveSessionToProject`). Returns { ok, result: { sessionId, sourceRetained } }
+   * or { ok: false, error, message }.
+   */
+  async function moveSessionToProject(sourcePid, sessionId, destinationPid) {
+    return run({ sourcePid: sourcePid || '', sessionId: sessionId || '', destinationPid: destinationPid || '' }, `
+      if (!sourcePid || !sessionId || !destinationPid) return { ok: false, error: 'bad_request' };
+      if (sourcePid === destinationPid) return { ok: false, error: 'same_project' };
+      try {
+        const r = await callBionicPort('multiplexedNGSessions', 'moveSessionToProject', {
+          device: { type: 'local' },
+          projectIdentifier: sourcePid,
+          sessionId: sessionId,
+          destinationProjectIdentifier: destinationPid,
+        }, 60000);
+        return {
+          ok: true,
+          result: {
+            sessionId: (r && r.sessionId) || sessionId,
+            shortIdentifier: (r && r.shortIdentifier) || '',
+            sourceRetained: !!(r && r.sourceRetained),
+          },
+        };
+      } catch (e) {
+        const message = String((e && e.message) || e || '').slice(0, 400);
+        let error = 'move_failed';
+        if (/session/i.test(message) && /not found/i.test(message)) error = 'session_not_found';
+        else if (/project/i.test(message) && /not found/i.test(message)) error = 'destination_not_found';
+        return { ok: false, error: error, message: message };
+      }
+    `, 70000);
+  }
+
+  /**
+   * Creates a project through Bionic's own RPC (`createProject`). Bionic opens
+   * the new project in its own window; the workspace window keeps being driven.
+   * Returns { ok, project: { id, name, shortIdentifier } } or { ok:false, error, message }.
+   */
+  async function createProject(name, workingDirectory) {
+    return run({ name: name || '', workingDirectory: workingDirectory || '' }, `
+      if (!name) return { ok: false, error: 'name_required' };
+      try {
+        const params = { name: name, device: { type: 'local' } };
+        if (workingDirectory) params.projectWorkingDirectoryPath = workingDirectory;
+        const r = await callBionicPort('multiplexedProjects', 'createProject', params, 60000);
+        if (!r || !r.projectIdentifier) return { ok: false, error: 'create_project_failed', message: 'empty createProject response' };
+        return {
+          ok: true,
+          project: {
+            id: r.projectIdentifier,
+            name: r.projectName || name,
+            shortIdentifier: r.shortIdentifier || '',
+          },
+        };
+      } catch (e) {
+        return { ok: false, error: 'create_project_failed', message: String((e && e.message) || e || '').slice(0, 400) };
+      }
+    `, 70000);
+  }
+
+  return { status, open, prompt, interrupt, models, setModel, setReasoning, newChat, answer, queueRemove, queueSteer, queueEdit, shellMode, slashCommands, slashCommand, fillRenameDialog, moveSessionToProject, createProject };
 }

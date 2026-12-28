@@ -19,6 +19,7 @@ import '../saved_hosts.dart';
 import '../theme.dart';
 import '../update_center.dart';
 import '../widgets/brand_logo.dart';
+import '../widgets/thank_you_sheet.dart';
 import '../widgets/update_dialog.dart';
 import 'access_pending_screen.dart';
 import 'home_screen.dart';
@@ -1106,6 +1107,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     onPressed: _busy ? null : _openRoleScreen,
                     icon: const Icon(Icons.swap_horiz_rounded, size: 18),
                     label: const Text('Change role'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const Key('connect-thank-you'),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            _closeDrawer();
+                            showThankYouSheet(context);
+                          },
+                    icon: const Icon(Icons.favorite_outline_rounded, size: 18),
+                    label: const Text('Thank the author'),
                   ),
                 ],
               ),

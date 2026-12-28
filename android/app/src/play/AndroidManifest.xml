@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!--
+      Google Play flavor: the store updates the app itself, so the in-app APK
+      updater is off (dart-define PH_PLAY_BUILD=true) and the app must not ask
+      for the restricted "install unknown apps" permission.
+    -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+</manifest>

@@ -10,6 +10,7 @@
  * anything else: thinking + Bash tool call + tool result + text + result.
  */
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 const argv = process.argv.slice(2);
 if (process.env.MOCK_ARGS_FILE) {
@@ -27,6 +28,24 @@ process.stdin.on('end', () => {
 
   if (prompt.includes('slow')) {
     setTimeout(() => {}, 60000);
+    return;
+  }
+  if (prompt.includes('needs approval')) {
+    // Runs the PermissionRequest hook from --settings the way Claude Code
+    // does: hook input JSON on stdin, decision JSON on stdout.
+    let out = 'no-settings';
+    try {
+      const i = argv.indexOf('--settings');
+      const settings = JSON.parse(fs.readFileSync(argv[i + 1], 'utf8'));
+      const hook = settings.hooks.PermissionRequest[0].hooks[0];
+      const r = spawnSync(hook.command, {
+        shell: true, encoding: 'utf8', timeout: 30000, env: process.env,
+        input: JSON.stringify({ session_id: sid, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, cwd: process.cwd() }),
+      });
+      out = (r.stdout || '').trim() || ('hook-stderr:' + (r.stderr || '').trim());
+    } catch (e) { out = 'settings-error:' + e.message; }
+    emit({ type: 'assistant', message: { role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'text', text: 'Decision: ' + out }] }, session_id: sid });
+    emit({ type: 'result', subtype: 'success', is_error: false, result: 'Decision: ' + out, session_id: sid, duration_ms: 5, usage: { input_tokens: 1, output_tokens: 1 } });
     return;
   }
   if (prompt.includes('please fail')) {
