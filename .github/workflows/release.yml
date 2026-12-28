@@ -117,9 +117,13 @@ jobs:
         shell: bash
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          # Git Bash on Windows would turn /DAppVersion=... into a file path.
+          MSYS_NO_PATHCONV: '1'
         run: |
           VER="${TAG#v}"
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DAppVersion=${VER}" installer/pocketharness.iss
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then ISCC="/c/Users/runneradmin/AppData/Local/Programs/Inno Setup 6/ISCC.exe"; fi
+          "$ISCC" "/DAppVersion=${VER}" installer/pocketharness.iss
           ls -lh build/installer
       - name: Publish the installer to the GitHub Release
         uses: softprops/action-gh-release@v2
