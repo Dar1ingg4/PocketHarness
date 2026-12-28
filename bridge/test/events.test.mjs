@@ -275,6 +275,49 @@ test('SSE hub: hello, focus, watcher-driven session/queue updates, coalescing, r
   }
 });
 
+test('SSE hub: adapters without a watcher announce sessions.changed from the session-list poll', async () => {
+  const fake = {
+    id: 'cli',
+    capabilities: ['view', 'send'],
+    items: [{ id: 's1', title: 'Chat', status: 'working', updatedAt: 1 }],
+    async projects() { return { projects: [{ id: 'p1', name: 'Chats' }] }; },
+    async sessions(pid) { return { project: { id: pid, name: 'Chats' }, counts: {}, sessions: this.items.map((x) => ({ ...x })) }; },
+  };
+  const auth = { authenticate: (t) => (t === 'tok' ? { id: 'dev_1', name: 'Unit phone', scopes: ['view'] } : null) };
+  const hub = createEventHub({ getAdapter: () => fake, getAuth: () => auth, version: 'test' });
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      hub.handleStream(req, res, { id: 'dev_1', name: 'Unit phone', scopes: ['view'] }, 'tok');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const conn = await openEvents(base, 'tok');
+  try {
+    await waitForEvent(conn, (e) => e.event === 'hello');
+    // Baseline poll: no sessions.changed until something actually moves.
+    await sleep(1300);
+    assert.equal(conn.events.filter((e) => e.event === 'sessions.changed').length, 0);
+
+    // The turn finishes: the poll notices the status change and announces it.
+    fake.items = [{ id: 's1', title: 'Chat', status: 'idle', updatedAt: 2 }];
+    const sc = await waitForEvent(conn, (e) => e.event === 'sessions.changed', 5000);
+    assert.equal(sc.data.projectId, 'p1');
+
+    // Nothing moves -> no repeated sessions.changed.
+    await sleep(1400);
+    assert.equal(conn.events.filter((e) => e.event === 'sessions.changed').length, 1);
+  } finally {
+    conn.close();
+    hub.close();
+    await new Promise((r) => server.close(r));
+  }
+});
+
 test('Gateway: SSE endpoint auth, focus and live events with the OpenAI-compatible adapter', async () => {
   const mock = await startMockOpenAi();
   const g = await startGateway({ harness: 'openai', extraArgs: ['--openai-base', `http://127.0.0.1:${mock.port}/v1`] });

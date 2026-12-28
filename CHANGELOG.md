@@ -18,6 +18,32 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
   adapters (plus `auto`), installer download, `--demo`, CLI approvals and the
   new startup behaviour.
 
+### Phone host
+
+- **Stopping host mode now ends screen sharing.** Stop hosting, Change role,
+  Stop / Revoke on the PC, a replaced connection, a revoked or forbidden
+  device and leaving the screen all stop the media-projection foreground
+  service as well: the screen is no longer captured and the "Screen is
+  available to your PC" notification disappears instead of staying in the
+  shade after hosting is gone.
+
+### Sessions & notifications
+
+- **Session polling for CLI adapters.** Adapters without a file watcher
+  (CLI, OpenAI-compatible servers) are now polled once a second, so
+  `sessions.changed` fires when a run finishes: the "Agent finished"
+  notification arrives while the app is in the background and the chat list
+  refreshes live.
+
+### Play Store assets
+
+- **Screenshots and FGS videos.** Six phone screenshots in English and
+  Russian (`store/play/screenshots/{en,ru}/`, 1080×2400; smaller copies for
+  the READMEs in `docs/screenshots/`) and two screen recordings for the
+  Google Play foreground-service declarations (`store/play/videos/`, kept out
+  of git). `docs/play/GOOGLE_PLAY.md` now covers the FGS forms and the video
+  links.
+
 ## 2.5.0
 
 ### Approvals on the phone for Claude Code & Codex CLI

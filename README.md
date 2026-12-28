@@ -393,6 +393,21 @@ Ten adapters ship in the box, plus `auto`, which picks one for your PC:
 capabilities; the app uses them to hide controls the harness does not support
 (for example, the model chip disappears for the `cli` adapter).
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/en/01-connect.jpg" width="220" alt="Connect screen"><br><sub><b>Connect</b> — IP:port, QR, LAN discovery, quick hosts</sub></td>
+    <td align="center"><img src="docs/screenshots/en/02-chats.jpg" width="220" alt="Chats"><br><sub><b>Chats</b> — projects, search, pinned chats</sub></td>
+    <td align="center"><img src="docs/screenshots/en/03-session.jpg" width="220" alt="Session"><br><sub><b>Session</b> — live transcript, code blocks, composer</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/en/04-menu.jpg" width="220" alt="Menu"><br><sub><b>Menu</b> — hosts, settings, usage limits, updates</sub></td>
+    <td align="center"><img src="docs/screenshots/en/05-settings.jpg" width="220" alt="Settings"><br><sub><b>Settings</b> — theme, accent and text colours, updates</sub></td>
+    <td align="center"><img src="docs/screenshots/en/06-phone-host.jpg" width="220" alt="Phone host"><br><sub><b>Phone host</b> — the PC agent can see and drive this phone</sub></td>
+  </tr>
+</table>
+
 ## Quick start
 
 ### 1. PC — run the gateway
@@ -1169,7 +1184,9 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   Bionic adapter the gateway watches the projects folder (`fs.watch` on
   `projects/<id>/.internal/ng-sessions*`) and debounces the events; on a slow
   network drive the watcher may lag, and a missed event is repaired by the
-  reconnect snapshot or the Refresh button.
+  reconnect snapshot or the Refresh button. Adapters without a file watcher
+  (CLI, OpenAI-compatible) are polled once a second, so `sessions.changed`
+  still fires when a run finishes.
 - **Notifications** are Android-only and driven by the SSE stream (gateway
   1.9.0+). Approval buttons come from the Bionic, Claude Code and Codex CLI
   adapters; the others report working/finished from their session list.

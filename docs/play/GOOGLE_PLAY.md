@@ -14,6 +14,8 @@
 | Политика конфиденциальности (MD) | `PRIVACY.md` |
 | Политика конфиденциальности (страница для Play) | `docs/privacy.html` |
 | Тексты листинга EN/RU | ниже в этом файле |
+| Скриншоты телефона 1080×2400 (6 EN + 6 RU) | `store/play/screenshots/en/`, `store/play/screenshots/ru/` |
+| Видео для FGS-деклараций | `store/play/videos/fgs-media-projection.mp4` (26 с), `store/play/videos/fgs-special-use.mp4` (42 с) — в git не лежат, залить на YouTube (Unlisted) или Google Drive |
 | Демо-режим для ревью | `node bridge/bridge.mjs --demo --set-password <пароль>` |
 
 **URL политики конфиденциальности.** Включите GitHub Pages один раз:
@@ -65,9 +67,11 @@ Branch: `main`, папка `/docs` → Save**. Через 1–2 минуты с�
 4. **Store presence → Main store listing** (тексты ниже):
    - App name, Short description, Full description (EN и RU).
    - App icon 512×512, Feature graphic 1024×500.
-   - Phone screenshots: минимум 2 (лучше 4–6), 1080×1920 или 1080×2400:
-     экран подключения, список чатов, сессия с ответом агента, карточка
-     Allow / Deny, свайп-меню с «Поблагодарить», лимиты.
+   - Phone screenshots: готовые PNG 1080×2400 лежат в
+     `store/play/screenshots/en/` (для EN-листинга) и
+     `store/play/screenshots/ru/` (для RU-листинга): экран подключения, чаты,
+     сессия с ответом агента, свайп-меню, настройки, экран «Телефон-хост».
+     Загружать в том же порядке (01…06).
 5. **Closed testing → Production**:
    - Личный аккаунт разработчика, созданный после 13.11.2023, обязан сначала
      провести **closed testing: 12 тестировщиков 14 дней подряд** (opt-in), и
@@ -77,6 +81,56 @@ Branch: `main`, папка `/docs` → Save**. Через 1–2 минуты с�
      Ревью обычно 1–3 дня (первое — дольше).
 6. **После публикации**: в README/релизах добавить ссылку
    `https://play.google.com/store/apps/details?id=dev.pocketharness.app`.
+
+## Заявление о foreground-сервисах (FGS) и видео
+
+В приложении два foreground-сервиса, оба объявлены в `AndroidManifest.xml`:
+
+| Сервис | Тип FGS | Что делает | Уведомление |
+| --- | --- | --- | --- |
+| `PhConnectionService` | `specialUse` (`remote-control-connection`) | держит живое соединение с ПК, пока приложение в фоне: SSE-обновления, уведомления «Agent finished», кнопки Stop / Approve | *Connected to Workstation* / *Agent is working* |
+| `PhoneHostScreenService` | `mediaProjection` | «Телефон-хост»: передаёт экран телефона агенту на ПК **только** после нажатия Allow и системного диалога MediaProjection | *Screen is available to your PC* с кнопкой Stop |
+
+В Play Console это **App content → Foreground service permissions** (или
+«Foreground services» в разделе Policy). Для каждого типа нужно описать
+сценарий и приложить ссылку на видео (YouTube Unlisted или Google Drive с
+доступом по ссылке). Готовые видео:
+
+- `store/play/videos/fgs-media-projection.mp4` (26 с) — экран «Телефон-хост» →
+  **Разрешить** → системный диалог MediaProjection → **Начать** → в шэйде
+  появляется *Screen is available to your PC* с кнопкой Stop → возврат в
+  приложение → **Остановить хостинг** → в шэйде снова «Нет уведомлений»
+  (сервис и уведомление закрываются вместе с хостингом).
+- `store/play/videos/fgs-special-use.mp4` (42 с) — чат с агентом → отправка
+  задачи → Home → в шэйде постоянное уведомление *PocketHarness · Подключено
+  к Workstation · агент работает* меняется на *Агент закончил* с превью
+  ответа → возврат в приложение → меню → **Отключиться** → экран подключения.
+
+Тексты для формы (вставить, подставив ссылки на видео):
+
+**MediaProjection (Screen capture):**
+
+```text
+PocketHarness lets a user's own AI agent on their PC see the phone screen, but
+only while the user turns on "Phone as a host" and confirms Android's
+MediaProjection dialog. The foreground service (type mediaProjection) runs the
+virtual display and keeps the capture alive while the user switches apps; the
+ongoing notification "Screen is available to your PC" has a Stop action that
+ends sharing immediately, and sharing also stops when hosting is stopped, the
+role is changed, or the PC disconnects or revokes access.
+```
+
+**Special use (`remote-control-connection`):**
+
+```text
+PocketHarness is a remote control for AI agent harnesses running on the user's
+own PC. The specialUse foreground service keeps the WebSocket/SSE connection
+to that PC alive while the app is in the background so that long agent runs
+keep streaming and the user still gets "Agent finished" and approval
+notifications with working Stop / Allow / Deny buttons. It starts only after
+the user connects to their own gateway and stops when the user disconnects or
+swipes the app away.
+```
 
 ## Store listing — English
 
@@ -220,8 +274,9 @@ Source code (MIT): https://github.com/Dar1ingg4/PocketHarness
 
 - [ ] GitHub Pages включён → `https://dar1ingg4.github.io/PocketHarness/privacy.html` открывается
 - [ ] В Play Console вставлены Privacy policy URL, тексты EN/RU, иконка, feature graphic
-- [ ] Загружены минимум 2 скриншота телефона (лучше 4–6)
+- [ ] Загружены скриншоты из `store/play/screenshots/en/` (EN) и `store/play/screenshots/ru/` (RU)
+- [ ] Видео из `store/play/videos/` залиты на YouTube (Unlisted) / Google Drive, ссылки вставлены в FGS-декларации
 - [ ] AAB `PocketHarness-v2.5.0.aab` загружен в Internal testing, установка из Play работает
-- [ ] Заполнены App content: App access (с живым демо-хостом!), Data safety, Content rating, Target audience
+- [ ] Заполнены App content: App access (с живым демо-хостом!), Data safety, Content rating, Target audience, Foreground service permissions (mediaProjection + specialUse)
 - [ ] Пройдено closed testing 12 тестировщиков × 14 дней (если аккаунт личный)
 - [ ] Production → Review and release

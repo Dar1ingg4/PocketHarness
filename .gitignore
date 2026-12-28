@@ -2,6 +2,9 @@
 /dist/
 PROJECT_STATE.md
 
+# Play listing videos: uploaded to YouTube / Drive for the Play forms, not stored in git
+/store/play/videos/*.mp4
+
 # Miscellaneous
 *.class
 *.log

@@ -413,6 +413,35 @@ void main() {
       service.dispose();
     });
 
+    test('stopping hosting also ends screen sharing (cast notification does not outlive it)', () async {
+      native.st = const HostStatus(screen: true, accessibility: false, width: 1080, height: 2400, model: 'Pixel 9', android: '15');
+      final service = makeService();
+      await service.start();
+      await _settle();
+      expect(service.state, HostConnState.connected);
+      expect(service.permissions?.screen, isTrue);
+
+      await service.stop();
+      await _settle(4);
+      expect(service.state, HostConnState.idle);
+      expect(native.stopScreenCalls, 1);
+      expect(service.permissions?.screen, isFalse);
+      service.dispose();
+    });
+
+    test('the PC stopping hosting ends screen sharing too', () async {
+      native.st = const HostStatus(screen: true, accessibility: false, width: 1080, height: 2400, model: 'Pixel 9', android: '15');
+      final service = makeService();
+      await service.start();
+      await _settle();
+      await socket.serverClose(HostService.closeDisconnectedOnPc, 'Stopped on the PC');
+      await _settle(12);
+      expect(service.state, HostConnState.stoppedByPc);
+      expect(native.stopScreenCalls, 1);
+      expect(service.permissions?.screen, isFalse);
+      service.dispose();
+    });
+
     test('permission changes are announced with a fresh hello', () async {
       final service = makeService();
       await service.start();

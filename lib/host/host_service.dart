@@ -177,7 +177,8 @@ class HostService extends ChangeNotifier {
     await _open();
   }
 
-  /// Stops hosting right now (the PC sees the phone disconnect).
+  /// Stops hosting right now (the PC sees the phone disconnect) and ends
+  /// screen sharing — the cast notification must not outlive hosting.
   Future<void> stop() async {
     _want = false;
     _retryTimer?.cancel();
@@ -198,6 +199,18 @@ class HostService extends ChangeNotifier {
     if (sock != null) {
       try { unawaited(sock.close(1000, 'Host stopped')); } catch (_) {}
     }
+    await _stopScreenSharing();
+  }
+
+  /// Ends Android screen sharing (the media-projection foreground service)
+  /// when it is still on, so the screen is never captured and the cast
+  /// notification never stays behind after hosting stops.
+  Future<void> _stopScreenSharing() async {
+    if (permissions?.screen != true) return;
+    try {
+      await _native.stopScreen();
+    } catch (_) {}
+    await refreshPermissions(announce: false);
   }
 
   Future<void> _open() async {
@@ -211,6 +224,7 @@ class HostService extends ChangeNotifier {
       if (auth.unauthorized) {
         _want = false;
         _setState(HostConnState.stoppedByPc, detail: auth.message);
+        unawaited(_stopScreenSharing());
         return;
       }
       if (auth.transient) {
@@ -220,6 +234,7 @@ class HostService extends ChangeNotifier {
       if (!auth.hasHostScope) {
         _want = false;
         _setState(HostConnState.forbidden);
+        unawaited(_stopScreenSharing());
         return;
       }
       final socket = await _connector(_wsUri(), {'Authorization': 'Bearer ${client.token}'});
@@ -287,6 +302,7 @@ class HostService extends ChangeNotifier {
             ? 'Hosting was moved to a newer connection.'
             : 'Remote control was stopped on the PC.',
       );
+      unawaited(_stopScreenSharing());
     } else if (_want) {
       _scheduleRetry('Connection to the PC was lost');
     } else if (state != HostConnState.idle) {
@@ -464,6 +480,9 @@ class HostService extends ChangeNotifier {
     _socket = null;
     try { unawaited(sub?.cancel()); } catch (_) {}
     try { unawaited(sock?.close(1000, 'Host closed')); } catch (_) {}
+    if (permissions?.screen == true) {
+      unawaited(_native.stopScreen().then((_) {}, onError: (_) {}));
+    }
     super.dispose();
   }
 }

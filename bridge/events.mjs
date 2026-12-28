@@ -158,6 +158,40 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
     }
   }
 
+  // Adapters without watch() (the CLI harnesses, the OpenAI-compatible API)
+  // have no change feed: poll their session lists once a second and announce
+  // sessions.changed when something moved, so the phone's chat list and the
+  // "Agent finished" notification work for them too.
+  let sessionsPollBusy = false;
+  const lastSessionsPoll = new Map();
+
+  async function runSessionsTick() {
+    if (sessionsPollBusy || streams.size === 0) return;
+    const adapter = getAdapter();
+    if (!adapter || typeof adapter.watch === 'function') return;
+    if (typeof adapter.projects !== 'function' || typeof adapter.sessions !== 'function') return;
+    sessionsPollBusy = true;
+    try {
+      let projects = [];
+      try {
+        const r = await adapter.projects();
+        projects = r && Array.isArray(r.projects) ? r.projects : [];
+      } catch { projects = []; }
+      for (const p of projects) {
+        const pid = p && p.id;
+        if (!pid) continue;
+        let list = null;
+        try { list = await adapter.sessions(pid, { includeTransient: false }); } catch { list = null; }
+        const json = list ? JSON.stringify(list) : '';
+        const prev = lastSessionsPoll.get(pid);
+        lastSessionsPoll.set(pid, json);
+        if (prev !== undefined && prev !== json) sessionsChanged(pid);
+      }
+    } finally {
+      sessionsPollBusy = false;
+    }
+  }
+
   // Run a tick soon: after a watcher event, a control action or a new focus.
   function scheduleTick(delay = 0) {
     if (closed || tickTimeout) return;
@@ -227,6 +261,7 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
         if (streams.size === 0) return;
         runControlTick();
         runFocusTick();
+        runSessionsTick();
       }, TICK_MS);
       if (tickInterval.unref) tickInterval.unref();
     }
@@ -248,6 +283,7 @@ export function createEventHub({ getAdapter, getAuth, version = '', log = () => 
     if (tickTimeout) { clearTimeout(tickTimeout); tickTimeout = null; }
     if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; watchHint = ''; }
     if (sessionsTimer) { clearTimeout(sessionsTimer); sessionsTimer = null; sessionsHint = ''; }
+    lastSessionsPoll.clear();
     if (stopWatch) {
       try { if (typeof stopWatch.close === 'function') stopWatch.close(); } catch {}
       stopWatch = null;

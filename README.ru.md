@@ -400,6 +400,21 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 приложение по ним скрывает недоступные элементы (например, у `cli` исчезает
 чип модели).
 
+## Скриншоты
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/ru/01-connect.jpg" width="220" alt="Экран подключения"><br><sub><b>Подключение</b> — IP:порт, QR, поиск в Wi‑Fi, быстрые хосты</sub></td>
+    <td align="center"><img src="docs/screenshots/ru/02-chats.jpg" width="220" alt="Чаты"><br><sub><b>Чаты</b> — проекты, поиск, закреплённые чаты</sub></td>
+    <td align="center"><img src="docs/screenshots/ru/03-session.jpg" width="220" alt="Сессия"><br><sub><b>Сессия</b> — живой ответ, блоки кода, поле ввода</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/ru/04-menu.jpg" width="220" alt="Меню"><br><sub><b>Меню</b> — хосты, настройки, лимиты, обновления</sub></td>
+    <td align="center"><img src="docs/screenshots/ru/05-settings.jpg" width="220" alt="Настройки"><br><sub><b>Настройки</b> — тема, акцентный цвет и цвет текста</sub></td>
+    <td align="center"><img src="docs/screenshots/ru/06-phone-host.jpg" width="220" alt="Телефон-хост"><br><sub><b>Телефон-хост</b> — агент на ПК видит телефон и управляет им</sub></td>
+  </tr>
+</table>
+
 ## Быстрый старт
 
 ### 1. ПК — запустить шлюз
@@ -1168,7 +1183,9 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   Bionic шлюз следит за папкой проектов (`fs.watch` на
   `projects/<id>/.internal/ng-sessions*`) и склеивает события; на медленном
   сетевом диске слежение может запаздывать, пропущенное событие чинится
-  снимком при переподключении или кнопкой Refresh.
+  снимком при переподключении или кнопкой Refresh. Адаптеры без слежения за
+  файлами (CLI, OpenAI-совместимые) опрашиваются раз в секунду, так что
+  `sessions.changed` приходит и у них, когда ход завершён.
 - **Уведомления** — только Android и только по SSE-потоку (шлюз 1.9.0+).
   Кнопки подтверждений дают адаптеры Bionic, Claude Code и Codex CLI;
   остальные адаптеры сообщают о работе/завершении по списку сессий.
