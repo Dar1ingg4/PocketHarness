@@ -10,13 +10,9 @@ import 'app_lock.dart';
 import 'app_role.dart';
 import 'app_settings.dart';
 import 'desktop/ui/desktop_app.dart';
-import 'device_identity.dart';
 import 'l10n.dart';
 import 'platform_native.dart';
-import 'saved_hosts.dart';
 import 'screens/connect_screen.dart';
-import 'screens/home_screen.dart';
-import 'screens/host_screen.dart';
 import 'screens/role_screen.dart';
 import 'theme.dart';
 import 'theme_controller.dart';
@@ -122,7 +118,9 @@ class _PocketHarnessAppState extends State<PocketHarnessApp> with WidgetsBinding
 }
 
 /// Root gate: picks the next screen for the saved role (RoleScreen on first
-/// launch, then Home for the user role or HostScreen for the host role).
+/// launch, then ConnectScreen). The app never connects on its own at startup —
+/// neither to the PC (user role) nor as a phone host (host role): the connect
+/// screen opens with the last host filled in and waits for Connect.
 class StartGate extends StatefulWidget {
   const StartGate({super.key, required this.prefs});
 
@@ -138,99 +136,30 @@ class StartGateState extends State<StartGate> {
   @override
   void initState() {
     super.initState();
-    _probe();
+    _route();
   }
 
-  Widget _forRole(AppRole role, ApiClient client, String? hostname) => role == AppRole.host
-      ? HostScreen(client: client, prefs: widget.prefs, hostname: hostname)
-      : HomeScreen(client: client, prefs: widget.prefs, hostname: hostname);
-
-  Future<void> _probe() async {
+  void _route() {
     final role = AppRoleController.load(widget.prefs);
     if (role == null) {
-      if (!mounted) return;
-      setState(() => _page = RoleScreen(prefs: widget.prefs));
+      _page = RoleScreen(prefs: widget.prefs);
       return;
     }
     final saved = ConnectionStore.load(widget.prefs);
     if (saved == null) {
-      if (!mounted) return;
-      setState(() => _page = ConnectScreen(prefs: widget.prefs, role: role));
+      _page = ConnectScreen(prefs: widget.prefs, role: role);
       return;
     }
-    // The PC stopped remote control (■ Stop) and automatic reconnecting is
-    // off: wait for the user to tap Connect instead of signing in silently.
+    // No automatic connection on app start — for the PC user role and for
+    // the phone host role alike. The last host is filled in; the sign-in
+    // (silent for a remembered device) starts only when the user taps Connect.
     final held = StopHoldStore.isHeld(widget.prefs, saved.baseUrl);
-    const heldNotice = 'Remote control was stopped on the PC. Tap Connect to sign in again.';
-    if (held && !AppSettings.autoReconnectAfterStop(widget.prefs)) {
-      if (!mounted) return;
-      setState(() => _page = ConnectScreen(
-            prefs: widget.prefs,
-            role: role,
-            initialUrl: saved.baseUrl,
-            initialNotice: heldNotice,
-          ));
-      return;
-    }
-    final clientId = await DeviceIdentityStore.clientId(widget.prefs);
-    // Silent sign-in: a device the PC remembers gets in without a password.
-    // The credential is looked up by the PC's stable hostId too, so a phone
-    // remembered via Tailscale signs in through Wi-Fi as well (and vice versa).
-    try {
-      final resolved = await DeviceIdentityStore.resolveWithInfo(widget.prefs, saved.baseUrl);
-      final info = resolved.info;
-      final cred = resolved.credential;
-      final res = await ApiClient.login(baseUrl: saved.baseUrl, clientId: clientId, token: cred?.token ?? saved.token);
-      if (res.status != 'approved' || res.token == null) {
-        if (!mounted) return;
-        setState(() => _page = ConnectScreen(
-              prefs: widget.prefs,
-              role: role,
-              initialUrl: saved.baseUrl,
-              initialNeedPassword: !held,
-              initialNotice: held ? heldNotice : null,
-            ));
-        return;
-      }
-      final token = res.token!;
-      final client = ApiClient(baseUrl: saved.baseUrl, token: token, scopes: res.scopes, isMaster: false);
-      final health = await client.health();
-      try {
-        client.applyAccess(await client.authMe());
-      } catch (_) {}
-      await ConnectionStore.save(
-        widget.prefs,
-        SavedConnection(
-          baseUrl: client.baseUrl,
-          token: token,
-          hostname: health.hostname,
-          scopes: res.scopes,
-          deviceName: saved.deviceName,
-          isMaster: false,
-        ),
-      );
-      await DeviceIdentityStore.save(widget.prefs, client.baseUrl, deviceId: res.deviceId, token: token, hostId: info?.hostId);
-      final hostId = info?.hostId ?? '';
-      if (hostId.isNotEmpty) {
-        final net = await NativePlatform.networkType();
-        await HostAddressBook.remember(widget.prefs, hostId, client.baseUrl, net);
-        await HostStore.setHostId(widget.prefs, client.baseUrl, hostId);
-      }
-      await StopHoldStore.clear(widget.prefs, client.baseUrl);
-      if (!mounted) {
-        client.close();
-        return;
-      }
-      setState(() => _page = _forRole(role, client, health.hostname));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _page = ConnectScreen(
-            prefs: widget.prefs,
-            role: role,
-            initialUrl: saved.baseUrl,
-            initialError: e.toString(),
-          ));
-    }
+    _page = ConnectScreen(
+      prefs: widget.prefs,
+      role: role,
+      initialUrl: saved.baseUrl,
+      initialNotice: held ? 'Remote control was stopped on the PC. Tap Connect to sign in again.' : null,
+    );
   }
 
   @override

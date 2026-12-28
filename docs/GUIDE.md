@@ -52,8 +52,9 @@ Both pages open on the PC only.
    are in without a password. If not, the app shows the password field (or uses
    the QR code instead) and sends an access request.
 3. On the PC open `http://127.0.0.1:8787/admin`, tick the permissions, keep
-   **Remember this device** ticked and press **Approve**. The phone connects and
-   signs in silently next time.
+   **Remember this device** ticked and press **Approve**. The phone connects
+   right away; next time the app opens on the connect screen with the PC
+   already filled in — just tap **Connect** (no password needed).
 
 Everything is free and local: no cloud, no accounts, no telemetry. Outside home
 Wi-Fi install Tailscale on both devices and use the `100.x.y.z:8787` address

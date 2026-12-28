@@ -1,15 +1,15 @@
 # Contributing to PocketHarness
 
-Thanks for wanting to help! PocketHarness is an Android app (Flutter) plus a
-zero-dependency Node.js gateway. Bug reports, adapter ideas, docs fixes and
-pull requests are all welcome.
+Thanks for wanting to help! PocketHarness is an Android app (Flutter), a
+Windows desktop control room and a zero-dependency Node.js gateway. Bug
+reports, adapter ideas, docs fixes and pull requests are all welcome.
 
 ## Good first contributions
 
 - **A new harness adapter** — one file in `bridge/adapters/` registered in
   `bridge/adapters/index.mjs` (see [Writing an adapter](README.md#writing-an-adapter));
-  `bridge/adapters/claude.mjs`, `codex.mjs`, `openai.mjs` and `cli.mjs` are
-  short templates. Add a mock CLI + a `node --test` test next to it.
+  `bridge/adapters/openai.mjs`, `cli.mjs` and `deepseek.mjs` are short
+  templates. Add a mock CLI + a `node --test` test next to it.
 - **Translations and docs** — README / GUIDE wording, troubleshooting notes.
 - **UI polish** — small, focused improvements to the Flutter screens.
 
@@ -29,7 +29,8 @@ node --test bridge/test/*.test.mjs
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --release --flavor github
+flutter build windows --release      # desktop app
 ```
 
 Both suites must be green before a PR. If you touch the gateway, also run the

@@ -4,14 +4,17 @@
 
 # PocketHarness
 
-**Ваш AI-агентный харнесс в кармане.** Android-приложение (Flutter) и небольшой
-шлюз на Node.js без зависимостей, который позволяет смотреть и вести сессии
-AI-агента на ПК с телефона — по домашнему Wi-Fi или через
-[Tailscale](https://tailscale.com).
+**Ваш AI-агентный харнесс в кармане.** Android-приложение (Flutter), нативное
+десктоп-приложение для Windows и небольшой шлюз на Node.js без зависимостей,
+которые позволяют смотреть и вести сессии AI-агента на ПК с телефона — по
+домашнему Wi-Fi или через [Tailscale](https://tailscale.com).
 
 Интерфейс повторяет сайдбар, ленту и композер харнесса и адаптирован под
 телефон: проекты и чаты, живой транскрипт, Markdown, reasoning, tool calls,
-подтверждения, выбор модели, Stop, New Chat.
+подтверждения, выбор модели, Stop, New Chat. В комплекте десять адаптеров
+харнессов — LM Studio Bionic, Claude Code, Codex CLI, DeepSeek Harness, Google
+Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совместимый API и
+универсальный CLI, — а `--harness auto` сам выбирает установленный на ПК.
 
 Работает и в обратную сторону: выберите на телефоне роль **хоста**, и ИИ-агент
 на ПК сможет работать с самим телефоном — скриншоты, нажатия, ввод текста,
@@ -22,11 +25,16 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 ```
 Телефон (приложение PocketHarness)  ──HTTP──▶  Шлюз (bridge.mjs, Node 22+, без зависимостей)  ──▶  Адаптер харнесса
-   LAN / Tailscale                            доступ, API, оверлей, админка, QR-привязка           ├─ bionic  (LM Studio Bionic)
-                                                                                                  ├─ claude  (Claude Code CLI)
-                                                                                                  ├─ codex   (OpenAI Codex CLI)
-                                                                                                  ├─ openai  (любой /v1/chat/completions)
-                                                                                                  └─ cli     (любая консольная команда)
+   LAN / Tailscale                            доступ, API, оверлей, админка, QR-привязка           ├─ bionic       (LM Studio Bionic)
+                                                                                                  ├─ claude       (Claude Code CLI)
+                                                                                                  ├─ codex        (OpenAI Codex CLI)
+                                                                                                  ├─ deepseek     (DeepSeek Harness)
+                                                                                                  ├─ antigravity  (Google Antigravity CLI)
+                                                                                                  ├─ gemini       (Google Gemini CLI)
+                                                                                                  ├─ qwen         (Qwen Code CLI)
+                                                                                                  ├─ opencode     (OpenCode CLI)
+                                                                                                  ├─ openai       (любой /v1/chat/completions)
+                                                                                                  └─ cli          (любая консольная команда)
 ```
 
 ## Что умеет
@@ -279,8 +287,9 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
   тихого входа, ни переподключения SSE — и показывает *Disconnected on the PC*
   с кнопкой **Reconnect**. Это действует и после **✕** на ПК: устройство
   остаётся запомненным, но приложение само не входит, пока вы не нажмёте
-  **Reconnect** (пароль не нужен) или не откроете приложение заново и не
-  нажмёте **Connect** на показанном там уведомлении. Переключатель
+  **Reconnect** (пароль не нужен) или не откроете приложение заново — оно
+  откроется на экране подключения с подставленным последним хостом и тем же
+  уведомлением — и не нажмёте **Connect**. Переключатель
   **Settings → Auto-reconnect after Stop on the PC** (в левом меню, по
   умолчанию выключен) возвращает автоматический вход: приложение повторяет
   попытку каждые 2 с, пока экран на переднем плане, и само продолжает работу,
@@ -322,6 +331,11 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 
 **Экран подключения**
 
+- **Без автоподключения при запуске:** приложение всегда открывается на этом
+  экране с подставленным последним хостом (список Quick connect ниже) — и в
+  роли *Control my PC*, и в роли телефона-*хоста*. PocketHarness входит (или
+  начинает хостинг) только после нажатия **Connect**; запомненное устройство
+  после этого входит без пароля.
 - Вводится только **IP и порт** — `100.64.0.10:8787`, без `http://`
   (`http://` и `https://` тоже принимаются; порт по умолчанию `8787`).
 - **Connect**: если ПК помнит этот телефон, вход в один тап и без пароля; иначе
@@ -366,15 +380,21 @@ AI-агента на ПК с телефона — по домашнему Wi-Fi 
 **Адаптеры харнессов**
 
 Шлюз не знает, с каким харнессом работает: всё специфичное — в адаптере. В
-комплекте пять адаптеров:
+комплекте десять адаптеров и `auto`, который сам выбирает один для вашего ПК:
 
 | Адаптер | С чем работает | Возможности |
 | --- | --- | --- |
-| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands` |
-| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): размышления, текст, tool calls, выбор модели, продолжение диалога | `view, send, interrupt, models, newChat` |
-| `codex` | OpenAI Codex CLI (`codex exec --json`): размышления, сообщения, shell-команды, изменения файлов, продолжение диалога | `view, send, interrupt, newChat` |
+| `auto` | Автодетект: первый найденный на ПК харнесс (явная команда CLI → данные Bionic → CLI в PATH → локальный OpenAI-совместимый сервер) | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
+| `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands, billing, moveSession, createProject` |
+| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): размышления, текст, tool calls, выбор модели, продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
+| `codex` | OpenAI Codex CLI (`codex exec --json`): размышления, сообщения, shell-команды, изменения файлов, продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
+| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): размышления, текст, tool calls с результатами, продолжение сессии | `view, send, interrupt, newChat, attachments, queue` |
+| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): текст, шаги инструментов, модели из `agy models`, усилие, беседы | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
+| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): ответы, tool calls, продолжение | `view, send, interrupt, models, newChat, attachments, queue` |
+| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): ответы, размышления, tool calls, продолжение | `view, send, interrupt, models, newChat, attachments, queue` |
+| `opencode` | OpenCode CLI (`opencode run --format json`): текст, размышления, tool calls, модели из `opencode models`, продолжение сессии, вложения через `-f` | `view, send, interrupt, models, newChat, attachments, queue` |
 | `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
-| `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat` |
+| `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat, attachments, queue` |
 
 `/api/health` и `/api/harness` сообщают активный харнесс и его capabilities;
 приложение по ним скрывает недоступные элементы (например, у `cli` исчезает
@@ -418,8 +438,11 @@ Local: http://127.0.0.1:8787
 ```
 --port <n>             порт (по умолчанию 8787, env BRIDGE_PORT)
 --host <addr>          фиксированная одна привязка (по умолчанию: 127.0.0.1 + управляемые слушатели Tailscale и Wi-Fi), env BRIDGE_HOST
---harness <id>         адаптер: bionic | claude | codex | openai | cli (по умолчанию bionic, env POCKETHARNESS_HARNESS)
+--harness <id>         адаптер: auto | bionic | claude | codex | deepseek | antigravity | gemini | qwen | opencode | openai | cli
+                       (по умолчанию bionic, env POCKETHARNESS_HARNESS)
 --list-harnesses       показать доступные адаптеры и выйти
+--demo                 быстрый запуск / режим для ревью стора: встроенный агент-эхо, новые устройства
+                       одобряются сразу (view, send, models, files; никогда admin и не запоминаются)
 --set-password [pw]    задать remote-control пароль (без аргумента — спросит в консоли)
 --clear-password       снять пароль
 --list-devices         список одобренных устройств
@@ -848,7 +871,10 @@ tailnet. LM Studio LM Link с Tailscale сосуществует (так нап�
 ### Десктопное приложение для ПК (Windows)
 
 Тот же проект собирается в нативное Windows-приложение — пульт управления
-шлюзом на этом ПК:
+шлюзом на этом ПК. Скачайте `PocketHarness-Setup-<версия>.exe` из
+[Releases](https://github.com/Dar1ingg4/PocketHarness/releases) — установщик
+содержит само приложение, `bridge\` и отладочные скрипты (на ПК должен быть
+установлен Node.js 22+) — или соберите сами:
 
 ```sh
 flutter build windows --release
@@ -1144,9 +1170,10 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   сетевом диске слежение может запаздывать, пропущенное событие чинится
   снимком при переподключении или кнопкой Refresh.
 - **Уведомления** — только Android и только по SSE-потоку (шлюз 1.9.0+).
-  Кнопки подтверждений даёт адаптер Bionic; остальные адаптеры сообщают о
-  работе/завершении по списку сессий. Уведомления приходят, пока приложение
-  запущено или удерживается в фоне foreground-сервисом; свайп из недавних
+  Кнопки подтверждений дают адаптеры Bionic, Claude Code и Codex CLI;
+  остальные адаптеры сообщают о работе/завершении по списку сессий.
+  Уведомления приходят, пока приложение запущено или удерживается в фоне
+  foreground-сервисом; свайп из недавних
   останавливает сервис и закрывает соединение до следующего открытия
   приложения. На Android 13+ нужно разрешение на уведомления — без него всё
   остальное работает, просто без оповещений.
@@ -1167,8 +1194,9 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   запомненных без вопроса; пока открыт вопрос, ячейки остальных устройств
   остаются на месте. В свёрнутом квадрате с `!` справа снизу — число активных
   подключений. После Stop приложение не шлёт к ПК запросов и ждёт **Reconnect**
-  (или включает настройка *Auto-reconnect after Stop on the PC*); холодный старт
-  в этом случае показывает экран подключения с уведомлением вместо тихого входа.
+  (или включает настройка *Auto-reconnect after Stop on the PC*). Холодный
+  старт никогда не входит сам: экран подключения открывается с подставленным
+  последним хостом, а после Stop ещё и показывает уведомление.
   Квадрат Stop в композере приложения — другое: он прерывает ход агента.
 - **Слушатели сети:** без `--host` шлюз держит отдельные сокеты на `127.0.0.1`,
   адресе Tailscale и адресе Wi-Fi/LAN — они переключаются в окне Connections
@@ -1198,8 +1226,11 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   (`--claude-effort`); Codex использует модель CLI по умолчанию, если не задан
   `--codex-model`, список моделей задаётся `--codex-models a,b`, а `--effort`
   включается сам, если `codex exec --help` его знает (иначе
-  `-c model_reasoning_effort`). Есть очередь и вложения; нет проектов и
-  карточек подтверждений; чаты лежат в `~/.pocketharness/adapters/<id>.json`.
+  `-c model_reasoning_effort`). Есть очередь и вложения; карточки подтверждений
+  работают через хук `PermissionRequest` каждого CLI (см. *Approvals на телефоне
+  для CLI-харнессов* ниже) — интерактивные инструменты вроде `AskUserQuestion`
+  сразу отклоняются; проектов нет; чаты лежат в
+  `~/.pocketharness/adapters/<id>.json`.
   Оба CLI работают с правами пользователя ПК — `--claude-permission-mode
   acceptEdits` (по умолчанию) разрешает Claude править файлы в рабочей папке.
 - **Адаптеры DeepSeek Harness / Antigravity / Gemini / Qwen / OpenCode:** один
@@ -1278,7 +1309,7 @@ scripts/
   start-bionic-debug.cmd  запуск Bionic с --remote-debugging-port=9222
   bionic-debug.ps1        проверка CDP, освобождение порта от adb, перезапуск Bionic, -Json для приложения
 lib/
-  main.dart               старт, тихий вход запомненного устройства, сохранённое подключение
+  main.dart               старт: выбор роли / экран подключения с сохранённым хостом (без автовхода), проверки обновлений
   api.dart, models.dart   HTTP-клиент, модели, scopes, capabilities харнесса
   events.dart             SSE-клиент: события, фокус, переподключение с задержкой, состояние запасного опроса
   notification_center.dart  уведомления агента по SSE: working / approval / finished / disconnected, foreground-сервис, запуск auto-compact
@@ -1382,9 +1413,13 @@ CI гоняет тесты шлюза и `flutter analyze` / `flutter test` на
 публикует GitHub Release с APK, Play AAB и установщиком Windows (`release.yml`);
 workflow можно запустить и вручную из вкладки Actions.
 
-**Демо-харнесс.** `node bridge/bridge.mjs --harness cli --cli-command "node bridge/demo-agent.mjs"`
-запускает PocketHarness с крошечным встроенным агентом-эхом — без AI CLI и
-API-ключа. Удобно для первого знакомства, тестов и ревью в сторе.
+**Демо-харнесс.** `node bridge/bridge.mjs --demo` (сначала задайте
+remote-control пароль) запускает PocketHarness с крошечным встроенным агентом-
+эхом и сразу одобряет новые устройства (только на сессию: view, send, models,
+files — никогда admin и не запоминаются). Тот же агент работает и без
+автоодобрения: `--harness cli --cli-command "node bridge/demo-agent.mjs"`. Не
+нужен ни AI CLI, ни API-ключ — удобно для первого знакомства, тестов и ревью
+в сторе.
 
 **Поблагодарить.** В свайп-меню есть пункт «Поблагодарить» с бесплатными
 способами помочь (звезда на GitHub, issues, копирование ссылки). Каналы для

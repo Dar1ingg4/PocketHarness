@@ -4,13 +4,17 @@
 
 # PocketHarness
 
-**Your AI agent harness in your pocket.** An Android app (Flutter) plus a small,
-zero-dependency Node.js gateway that lets you watch and drive AI agent sessions
-on your PC from your phone — over home Wi-Fi or [Tailscale](https://tailscale.com).
+**Your AI agent harness in your pocket.** An Android app (Flutter), a Windows
+desktop control room and a small, zero-dependency Node.js gateway that let you
+watch and drive AI agent sessions on your PC from your phone — over home Wi-Fi
+or [Tailscale](https://tailscale.com).
 
 The interface mirrors the harness sidebar, transcript and composer and is tuned
 for a phone: projects and chats, live transcript, Markdown, reasoning, tool
-calls, approvals, model picker, Stop, New Chat.
+calls, approvals, model picker, Stop, New Chat. Ten harness adapters ship in
+the box — LM Studio Bionic, Claude Code, Codex CLI, DeepSeek Harness, Google
+Antigravity, Gemini CLI, Qwen Code, OpenCode, any OpenAI-compatible API and a
+generic CLI — and `--harness auto` picks the one installed on your PC.
 
 It also works in reverse: pick the **host** role on the phone and the AI agent
 on the PC can work with the phone itself — screenshots, taps, typing, the UI
@@ -22,11 +26,16 @@ cloud, no accounts, no telemetry.
 
 ```
 Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, no deps)  ──▶  Harness adapter
-   LAN / Tailscale                     access control, API, remote-control        ├─ bionic  (LM Studio Bionic)
-                                       indicator, admin page, pairing QR          ├─ claude  (Claude Code CLI)
-                                                                                  ├─ codex   (OpenAI Codex CLI)
-                                                                                  ├─ openai  (any /v1/chat/completions)
-                                                                                  └─ cli     (any command-line agent)
+   LAN / Tailscale                     access control, API, remote-control        ├─ bionic       (LM Studio Bionic)
+                                       indicator, admin page, pairing QR          ├─ claude       (Claude Code CLI)
+                                                                                  ├─ codex        (OpenAI Codex CLI)
+                                                                                  ├─ deepseek     (DeepSeek Harness)
+                                                                                  ├─ antigravity  (Google Antigravity CLI)
+                                                                                  ├─ gemini       (Google Gemini CLI)
+                                                                                  ├─ qwen         (Qwen Code CLI)
+                                                                                  ├─ opencode     (OpenCode CLI)
+                                                                                  ├─ openai       (any /v1/chat/completions)
+                                                                                  └─ cli          (any command-line agent)
 ```
 
 ## Features
@@ -270,7 +279,8 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   SSE reconnect — and shows *Disconnected on the PC* with a **Reconnect**
   button. That holds even after **✕** on the PC: the device stays remembered,
   but the app does not sign back in until you tap **Reconnect** (no password
-  needed) or reopen the app and press **Connect** on the notice shown there.
+  needed) or reopen the app — it starts on the connect screen with the last
+  host filled in and the same notice — and press **Connect**.
   The switch **Settings → Auto-reconnect after Stop on the PC** (in the left
   menu, off by default) turns automatic sign-in back on: the app then retries
   every 2 s while the screen is in front and resumes by itself as soon as the
@@ -311,6 +321,11 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 **Connect screen**
 
+- **No auto-connect on launch:** the app always opens on this screen with the
+  last host filled in (the quick-connect list is right below) — in the *Control
+  my PC* role and in the phone *host* role alike. PocketHarness signs in — or
+  starts hosting — only after you tap **Connect**; a remembered device then
+  gets in without a password.
 - Enter only **IP and port** — `100.64.0.10:8787`, no `http://` needed
   (`http://` and `https://` are also accepted; the default port is `8787`).
 - **Connect**: if the PC remembers this phone, one tap signs in without a
@@ -358,15 +373,21 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 **Harness adapters**
 
 The gateway is harness-agnostic; the harness-specific part lives in an adapter.
-Five adapters ship in the box:
+Ten adapters ship in the box, plus `auto`, which picks one for your PC:
 
 | Adapter | What it talks to | Capabilities |
 | --- | --- | --- |
-| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands` |
-| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): reasoning, text, tool calls, model choice, conversation resume | `view, send, interrupt, models, newChat` |
-| `codex` | OpenAI Codex CLI (`codex exec --json`): reasoning, messages, shell commands, file changes, conversation resume | `view, send, interrupt, newChat` |
+| `auto` | Auto-detect: the first harness installed on the PC (an explicit CLI command → Bionic data → CLI on PATH → local OpenAI-compatible server) | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
+| `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands, billing, moveSession, createProject` |
+| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): reasoning, text, tool calls, model choice, conversation resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
+| `codex` | OpenAI Codex CLI (`codex exec --json`): reasoning, messages, shell commands, file changes, conversation resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
+| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): reasoning, text, tool calls with results, session resume | `view, send, interrupt, newChat, attachments, queue` |
+| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): text, tool steps, models from `agy models`, effort, conversations | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
+| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): answers, tool calls, resume | `view, send, interrupt, models, newChat, attachments, queue` |
+| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): answers, reasoning, tool calls, resume | `view, send, interrupt, models, newChat, attachments, queue` |
+| `opencode` | OpenCode CLI (`opencode run --format json`): text, reasoning, tool calls, models from `opencode models`, session resume, `-f` attachments | `view, send, interrupt, models, newChat, attachments, queue` |
 | `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
-| `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat` |
+| `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat, attachments, queue` |
 
 `/api/health` and `/api/harness` report the active harness and its
 capabilities; the app uses them to hide controls the harness does not support
@@ -412,8 +433,11 @@ Options:
 ```
 --port <n>             Port to listen on (default 8787, env BRIDGE_PORT)
 --host <addr>          Fixed single bind (default: 127.0.0.1 + managed Tailscale and Wi-Fi listeners), env BRIDGE_HOST
---harness <id>         Harness adapter: bionic | claude | codex | openai | cli (default bionic, env POCKETHARNESS_HARNESS)
+--harness <id>         Harness adapter: auto | bionic | claude | codex | deepseek | antigravity | gemini | qwen | opencode | openai | cli
+                       (default bionic, env POCKETHARNESS_HARNESS)
 --list-harnesses       Print the available harness adapters and exit
+--demo                 Quick-try / store-review mode: built-in echo agent, new devices approved on the spot
+                       (view, send, models, files; never admin, never remembered)
 --set-password [pw]    Set the remote-control password (asked on stdin when omitted)
 --clear-password       Remove the remote-control password
 --list-devices         Print approved remote devices and exit
@@ -849,7 +873,10 @@ Studio's LM Link can coexist with Tailscale — their FAQ says so.)
 ### Desktop app for the PC (Windows)
 
 The same project builds a native Windows application: the control room for the
-gateway on this PC.
+gateway on this PC. Download `PocketHarness-Setup-<version>.exe` from
+[Releases](https://github.com/Dar1ingg4/PocketHarness/releases) — the installer
+bundles the desktop app, `bridge\` and the debug scripts (Node.js 22+ must be
+installed on the PC) — or build it yourself:
 
 ```sh
 flutter build windows --release
@@ -1144,12 +1171,13 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   network drive the watcher may lag, and a missed event is repaired by the
   reconnect snapshot or the Refresh button.
 - **Notifications** are Android-only and driven by the SSE stream (gateway
-  1.9.0+). Approval buttons come from the Bionic adapter; other adapters
-  report working/finished from their session list. Alerts arrive while the app
-  is running or kept in the background by the foreground service; swiping the
-  app away from Recents stops the service and closes the connection until the
-  app is opened again. Android 13+ needs the notification permission — without
-  it everything else works, just without alerts.
+  1.9.0+). Approval buttons come from the Bionic, Claude Code and Codex CLI
+  adapters; the others report working/finished from their session list.
+  Alerts arrive while the app is running or kept in the background by the
+  foreground service; swiping the app away from Recents stops the service and
+  closes the connection until the app is opened again. Android 13+ needs the
+  notification permission — without it everything else works, just without
+  alerts.
 - **Auto-compact** needs a harness with the `slashCommands` capability
   (Bionic) and a device with the `send` scope; the button is hidden otherwise.
   It fires only while the session is idle and the reported context is at or
@@ -1171,9 +1199,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   last SSE stream) clears the active device at once, so the overlay disappears
   promptly; the device stays remembered. After Stop the app sends no requests
   to the PC and waits for **Reconnect** (or for the *Auto-reconnect after Stop
-  on the PC* setting); a cold start then shows the connect screen with a
-  notice instead of signing in silently. The Stop square in the app's composer
-  is different: it interrupts the agent's current turn.
+  on the PC* setting). A cold start never signs in by itself: the connect
+  screen opens with the last host filled in, and after a Stop it also shows
+  the notice. The Stop square in the app's composer is different: it
+  interrupts the agent's current turn.
 - **Network listeners:** without `--host` the gateway binds `127.0.0.1`, the
   Tailscale address and the Wi-Fi/LAN address as separate sockets, switched in
   the Connections window (`http://127.0.0.1:8787/connections`, local PC only).
@@ -1202,8 +1231,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   `--effort low|medium|high|xhigh|max` (`--claude-effort`); Codex uses the CLI
   default model unless `--codex-model` is set, `--codex-models a,b` adds a model
   list, and `--effort` is used when `codex exec --help` knows it (otherwise
-  `-c model_reasoning_effort`). Queue and attachments are supported; no
-  projects or approvals cards; chats live in
+  `-c model_reasoning_effort`). Queue and attachments are supported; approval
+  cards work through each CLI's `PermissionRequest` hook (see *Approvals on the
+  phone for CLI harnesses* below) — interactive tools such as
+  `AskUserQuestion` are denied right away; no projects; chats live in
   `~/.pocketharness/adapters/<id>.json`. Both CLIs run with the permissions of
   the PC user — `--claude-permission-mode acceptEdits` (default) lets Claude
   edit files in the working directory.
@@ -1282,7 +1313,7 @@ scripts/
   start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
   bionic-debug.ps1        CDP check, frees the port from adb, restarts Bionic without CDP, -Json for the desktop app
 lib/
-  main.dart               startup, silent login of a remembered device, saved connection
+  main.dart               startup gate: role picker / connect screen with the saved host (never an automatic sign-in), update checks
   api.dart, models.dart   HTTP client, data models, scopes, harness capabilities
   events.dart             SSE client: events, focus, reconnect with backoff, polling fallback state
   notification_center.dart  agent notifications from SSE: working / approval / finished / disconnected, foreground service, auto-compact trigger
@@ -1387,9 +1418,12 @@ publishes a GitHub Release with the built APK, the Play AAB and the Windows
 installer (`release.yml`); the release workflow can also be started by hand from
 the Actions tab.
 
-**Demo harness.** `node bridge/bridge.mjs --harness cli --cli-command "node bridge/demo-agent.mjs"`
-runs PocketHarness with a tiny built-in echo agent — no AI CLI or API key needed.
-Handy for a first look, for tests and for store reviewers.
+**Demo harness.** `node bridge/bridge.mjs --demo` (set the remote-control
+password first) runs PocketHarness with a tiny built-in echo agent and approves
+new devices on the spot (session only: view, send, models, files — never admin,
+never remembered). The same agent also works without auto-approval as
+`--harness cli --cli-command "node bridge/demo-agent.mjs"`. No AI CLI or API
+key needed — handy for a first look, for tests and for store reviewers.
 
 **Thank the author.** The swipe menu has a *Thank the author* entry with the
 free ways to help (GitHub star, issues, copy link). Donation channels are read

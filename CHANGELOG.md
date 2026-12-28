@@ -4,6 +4,20 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## Unreleased
+
+### Startup
+
+- **No automatic connection at app start.** Launching the app no longer signs
+  in to the last PC by itself and the phone-host role no longer starts hosting
+  by itself. The connect screen opens with the last host filled in (both
+  roles); the sign-in — silent for a remembered device — starts only when the
+  user taps **Connect**. The "stopped on the PC" notice is still shown there
+  after a Stop.
+- **README**: adapters table and `--harness` list updated for all ten
+  adapters (plus `auto`), installer download, `--demo`, CLI approvals and the
+  new startup behaviour.
+
 ## 2.5.0
 
 ### Approvals on the phone for Claude Code & Codex CLI
