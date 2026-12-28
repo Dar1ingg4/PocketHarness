@@ -82,9 +82,10 @@ function shortPathOf(p) {
 }
 
 /**
- * hooks.PermissionRequest override for `codex -c`, as TOML with no double
- * quotes. Returns '' when no quote-free hook command can be built (approvals
- * stay off for this run).
+ * hooks.PermissionRequest override for `codex -c`, as TOML with single-quoted
+ * literal strings only (shellQuote doubles every `"` on POSIX, so a JSON or
+ * basic-string value would be mangled by the shell). Returns '' when a
+ * quote-safe hook command cannot be built (approvals stay off for this run).
  */
 export function codexApprovalHookOverride() {
   const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'approval-hook.mjs');
@@ -97,9 +98,17 @@ export function codexApprovalHookOverride() {
     if (!plainPath(exe) || !plainPath(sc)) return '';
     return "[{hooks=[{type='command',command='" + exe + ' ' + sc + "',timeout=" + timeout + '}]}]';
   }
-  const q = String.fromCharCode(34);
-  const cmd = q + process.execPath + q + ' ' + q + script + q;
-  return JSON.stringify([{ hooks: [{ type: 'command', command: cmd, timeout }] }]);
+  // POSIX: paths may contain spaces, so they are double-quoted inside the TOML
+  // literal string. The whole -c value is then wrapped once by shellQuote; the
+  // only double quotes inside are these path quotes, which "\"" restores.
+  const quote = String.fromCharCode(39);
+  const dollar = String.fromCharCode(36);
+  const tick = String.fromCharCode(96);
+  const unsafe = (p) => p.includes(quote) || p.includes(dollar) || p.includes(tick) || p.includes('\n');
+  if (unsafe(process.execPath) || unsafe(script)) return '';
+  const dq = String.fromCharCode(34);
+  const command = dq + process.execPath + dq + ' ' + dq + script + dq;
+  return "[{hooks=[{type='command',command='" + command + "',timeout=" + timeout + '}]}]';
 }
 
 /** True when `codex exec --help` knows hook-trust bypass and approval policy (hooks era Codex CLI). */
