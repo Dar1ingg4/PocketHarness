@@ -212,8 +212,9 @@ Source code (MIT): https://github.com/Dar1ingg4/PocketHarness
 - Do you provide a way for users to request that their data is deleted? — **No**
   (аккаунтов нет; данные удаляются вместе с приложением или отзывом устройства
   на ПК — поясните это в поле описания).
-- Is your app's data collection limited to what is described? — Yes.
-- Families policy — **No**; Ads — **No**; In-app purchases — **No**.
+- Children / Families policy — **No**; Ads — **No**; In-app purchases — **No**.
+- Security practices: Data is encrypted in transit — **No**; you do not ask
+  users to create an account — отметьте «My app does not have accounts».
 
 ## Финальный чек-лист
 
