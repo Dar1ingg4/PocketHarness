@@ -54,9 +54,18 @@ class SupportChannel {
   }
 }
 
-/// Channels compiled into the app. Empty until the author picks platforms;
-/// the sheet then shows only the free ways to help.
-const List<SupportChannel> kDonationChannels = <SupportChannel>[];
+/// Channels compiled into the app as the offline fallback. The live list is
+/// read from docs/support.json on every open; this one is shown when GitHub is
+/// unreachable.
+const List<SupportChannel> kDonationChannels = <SupportChannel>[
+  SupportChannel(
+    id: 'boosty',
+    title: 'Support on Boosty',
+    subtitle: 'One-time or monthly · cards in RUB, USD and EUR',
+    url: 'https://boosty.to/dar1ingg/donate',
+    icon: 'favorite',
+  ),
+];
 
 IconData supportIcon(String key) {
   switch (key) {

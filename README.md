@@ -1473,11 +1473,13 @@ never remembered). The same agent also works without auto-approval as
 `--harness cli --cli-command "node bridge/demo-agent.mjs"`. No AI CLI or API
 key needed — handy for a first look, for tests and for store reviewers.
 
-**Thank the author.** The swipe menu has a *Thank the author* entry with the
-free ways to help (GitHub star, issues, copy link). Donation channels are read
-from `docs/support.json` on every open (icon keys: favorite, star, card, crypto,
-coffee, telegram, bolt), so the list can be edited on GitHub without a new app
-release.
+**Thank the author.** The swipe menu has a *Thank the author* entry. Donation
+channels are read from `docs/support.json` on every open — currently Boosty
+(<https://boosty.to/dar1ingg/donate>, one-time or monthly, cards in rubles, US
+dollars and euros) — followed by the free ways to help (GitHub star, issues,
+copy link). Icon keys: favorite, star, card, crypto, coffee, telegram, bolt, so
+a channel can be added or changed on GitHub without a new app release. All ways
+to help are also on the [support page](https://dar1ingg4.github.io/PocketHarness/support.html).
 
 **Approvals on the phone for CLI harnesses.** Claude Code and Codex CLI forward
 their `PermissionRequest` hook to the gateway (`bridge/approval-hook.mjs` →
