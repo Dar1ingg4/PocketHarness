@@ -263,7 +263,7 @@ pre code { padding: 0; border: 0; background: none; color: inherit; font: inheri
       <div class="hero__copy">
         <h1 id="hero-title">Remote control for AI agents on your PC</h1>
         <p class="lede">PocketHarness connects your phone to the AI agent harness on your PC over home Wi-Fi or Tailscale. Read the transcript, answer approvals and send the next task from another room.</p>
-        <p class="fact">Ten harnesses, including LM Studio Bionic, Claude Code and Codex CLI.</p>
+        <p class="fact">Ten harnesses, including LM Studio Bionic, Claude Code and Codex CLI — every CLI harness gets projects, shell modes and slash commands on the phone.</p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/Dar1ingg4/PocketHarness/releases/latest">Download for Android</a>
           <a class="btn btn--ghost" href="https://github.com/Dar1ingg4/PocketHarness/blob/main/docs/GUIDE.md">Read the setup guide</a>
@@ -300,8 +300,16 @@ pre code { padding: 0; border: 0; background: none; color: inherit; font: inheri
             <p>Change both per chat, and read the usage limits from the harness billing tab.</p>
           </li>
           <li>
+            <h3>Organise chats into projects</h3>
+            <p>Projects are folders on the PC. Create one from the phone and move a chat into it — the chat keeps its id, and on CLI harnesses a new folder starts a fresh session with a digest of the old conversation.</p>
+          </li>
+          <li>
+            <h3>Set how shell commands run</h3>
+            <p>Off, ask every time, auto-review or allow all — the same four policies as Bionic, mapped onto each CLI's own permission flags.</p>
+          </li>
+          <li>
             <h3>Run slash commands</h3>
-            <p>Type <code>/</code> for the harness's own commands; auto-compact sends <code>/compact</code> at a token count you set.</p>
+            <p>Type <code>/</code> for the harness's own commands: <code>/compact</code> and <code>/rename</code> work on every CLI harness, and auto-compact sends <code>/compact</code> at a token count you set.</p>
           </li>
         </ul>
       </div>
@@ -331,18 +339,18 @@ pre code { padding: 0; border: 0; background: none; color: inherit; font: inheri
   <section class="section" id="harnesses" aria-labelledby="harnesses-title">
     <div class="wrap">
       <h2 id="harnesses-title">Works with ten harnesses</h2>
-      <p class="lede-sm">One harness per gateway. With <code>--harness auto</code> the gateway picks the one installed on the PC.</p>
+      <p class="lede-sm">One harness per gateway. With <code>--harness auto</code> the gateway picks the one installed on the PC. Every CLI harness gets the same phone actions as Bionic — projects, chat moves, slash commands and images from tool results — plus shell modes wherever the CLI has permission flags to map onto.</p>
       <ul class="hgrid">
-        <li><span class="hname">LM Studio Bionic</span><span class="hdesc">Projects, sub-sessions, files, approvals, model picker, slash commands, usage limits</span></li>
-        <li><span class="hname">Claude Code</span><span class="hdesc">Phone approvals, models, effort levels, queue</span></li>
-        <li><span class="hname">Codex CLI</span><span class="hdesc">Phone approvals, shell commands, file edits, effort levels, queue</span></li>
-        <li><span class="hname">DeepSeek Harness</span><span class="hdesc">Reasoning, tool calls, queue</span></li>
-        <li><span class="hname">Google Antigravity CLI</span><span class="hdesc">Models, effort levels, reasoning, queue</span></li>
-        <li><span class="hname">Google Gemini CLI</span><span class="hdesc">Models, tool calls, queue</span></li>
-        <li><span class="hname">Qwen Code CLI</span><span class="hdesc">Models, reasoning, tool calls, queue</span></li>
-        <li><span class="hname">OpenCode</span><span class="hdesc">Models, queue</span></li>
+        <li><span class="hname">LM Studio Bionic</span><span class="hdesc">Projects, sub-sessions, files, approvals, model picker, shell modes, slash commands, usage limits</span></li>
+        <li><span class="hname">Claude Code</span><span class="hdesc">Projects, shell modes, headless slash commands, tool images, phone approvals, models, effort levels, queue</span></li>
+        <li><span class="hname">Codex CLI</span><span class="hdesc">Projects, shell modes, <code>/compact</code> and <code>/rename</code>, phone approvals, file edits, effort levels, queue</span></li>
+        <li><span class="hname">DeepSeek Harness</span><span class="hdesc">Projects, <code>/compact</code> and <code>/rename</code>, tool images, reasoning, tool calls, queue</span></li>
+        <li><span class="hname">Google Antigravity CLI</span><span class="hdesc">Projects, shell modes, <code>/compact</code> and <code>/rename</code>, models, effort levels, reasoning, queue</span></li>
+        <li><span class="hname">Google Gemini CLI</span><span class="hdesc">Projects, shell modes, <code>/compact</code> and <code>/rename</code>, models, tool calls, queue</span></li>
+        <li><span class="hname">Qwen Code CLI</span><span class="hdesc">Projects, shell modes, <code>/compact</code> and <code>/rename</code>, models, reasoning, tool calls, queue</span></li>
+        <li><span class="hname">OpenCode</span><span class="hdesc">Projects, <code>/compact</code> and <code>/rename</code>, models, reasoning, tool calls, queue</span></li>
         <li><span class="hname">OpenAI-compatible API</span><span class="hdesc">LM Studio Server, Ollama, llama.cpp, any /v1/chat/completions server</span></li>
-        <li><span class="hname">Generic CLI</span><span class="hdesc">Any command that reads a prompt on stdin and prints the answer</span></li>
+        <li><span class="hname">Generic CLI</span><span class="hdesc">Projects, <code>/compact</code> and <code>/rename</code>, attachments, queue — any command that reads a prompt on stdin and prints the answer</span></li>
       </ul>
     </div>
   </section>

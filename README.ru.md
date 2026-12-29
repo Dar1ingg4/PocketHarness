@@ -81,14 +81,18 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 - **Действия со списком чатов:** свайп вправо закрепляет / открепляет чат,
   свайп влево открывает **Rename · Move · Remove** (переименовать на телефоне,
   закрепить наверху, скрыть из списка на этом телефоне с отменой). **Move to
-  project…** (capability `moveSession`, Bionic) перемещает чат в другой проект
-  на ПК; харнесс копирует чат под новым id сессии, а телефон переносит на
-  копию закрепление, название, mute, черновик и настройку auto-compact.
+  project…** (capability `moveSession`) перемещает чат в другой проект на ПК —
+  в Bionic харнесс копирует чат под новым id сессии, а телефон переносит на
+  копию закрепление, название, mute, черновик и настройку auto-compact; у
+  CLI-харнессов проекты — это папки, чат сохраняет свой id, а перенос в другую
+  папку начинает новую сессию CLI с коротким дайджестом прошлого диалога.
   **Move to project → New project…** создаёт проект и сразу переносит туда чат.
 - **Проекты:** в заголовке раздела **Projects** есть кнопка **New project**
-  (capability `createProject`, Bionic): имя проекта и необязательная рабочая
-  папка (пусто — харнесс создаст папку сам); новый проект сразу появляется в
-  списке раскрытым.
+  (capability `createProject`): имя проекта и необязательная рабочая папка (в
+  Bionic пустое поле — Bionic создаст папку сам; у CLI-харнессов это рабочая
+  папка шлюза, а несуществующий путь или файл вместо папки отклоняются до
+  создания); новый проект сразу появляется в списке раскрытым. Работает с
+  Bionic и всеми CLI-харнессами.
 - **Удобства для телефона:** композер хранит **черновик для каждой сессии**
   (переживает переключение чатов и перезапуск приложения), при прокрутке вверх,
   пока агент пишет, появляется кнопка **«N new messages / Jump to latest»**, а
@@ -103,14 +107,17 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
   сообщение сразу же; при работающем ходе спрашивает подтверждение),
   **Steer after tools** (переключатель-молния), **Edit** (диалог на месте) и
   **удаление из очереди**.
-- **Слэш-команды**: ввод `/` в композере открывает список команд харнесса
-  (Bionic: Install Skill, Create Skill, Archive, Rename Session, Fork, Compact,
-  Code Review) с описаниями и живой фильтрацией по мере ввода. Тап по команде
-  подставляет её ключевое слово в композер — **Send** запускает её как
-  настоящую команду через меню «/» самого Bionic: `/compact` сжимает чат, а не
-  уходит модели как текст, `/rename Новое имя` переименовывает чат, `/review`
-  открывает карточку Code Review и т.д. Набранное вручную ключевое слово
-  работает так же (подсказка над полем говорит, что сделает Send).
+- **Слэш-команды**: ввод `/` в композере открывает список команд харнесса с
+  описаниями и живой фильтрацией по мере ввода. Тап по команде подставляет её
+  ключевое слово в композер — **Send** запускает её как настоящую команду: в
+  Bionic она идёт через его меню «/» (Install Skill, Create Skill, Archive,
+  Rename Session, Fork, Compact, Code Review — `/compact` сжимает чат, а не
+  уходит модели как текст, `/review` открывает карточку Code Review), а у
+  каждого CLI-харнесса есть `/compact` и `/rename` (Claude Code добавляет свои
+  headless-команды: `/clear`, `/context`, `/usage`, `/init`, `/review`,
+  `/security-review`, `/mcp`, `/doctor`). Набранное вручную ключевое слово
+  работает так же (подсказка над полем говорит, что сделает Send); `/слово`,
+  не являющееся встроенной командой, уходит как обычный текст.
 - **Вложения** (скрепка): шторка **Attach files** с двумя хранилищами, у
   каждого своё право доступа:
   - **Хранилище пользователя** (`userFiles`): файлы, загруженные с телефона и
@@ -135,16 +142,21 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
   `view`), читает локальный кэш облачного аккаунта Bionic (`cloud-account.json`).
 - **Shell mode** (иконка щита / робота / предупреждения, цвет показывает
   режим): *Off*, *Ask every time*, *Auto Review*, *Allow all* — как в Bionic
-  Command approval settings (нужно право `admin`).
+  Command approval settings. У CLI-харнессов те же четыре режима отображаются
+  на родные флаги прав (Claude Code `--permission-mode`, Codex `--sandbox` /
+  `-a`, Antigravity `--mode`, Gemini/Qwen `--approval-mode`); у DeepSeek
+  Harness, OpenCode и универсального CLI надёжного флага нет, поэтому кнопка
+  там скрыта. Смена режима требует права `admin`.
 - **Меню действий композера** (кнопка ⋯ слева от Shell mode, акцентная при
   включённом auto-compact): раскрывает три компактные кнопки, которые раньше
   стояли в ряд, — **Вставить изображение из буфера**, **Auto-compact** и
   **Отправить позже** (появляется, когда есть текст или вложение).
   **Auto-compact** открывает шторку с переключателем для сессии и порогом
   контекста в токенах (по умолчанию 100000); пока функция включена, а сессия
-  свободна и контекст достиг порога, шлюз запускает `/compact` через штатное
-  меню команд харнесса (нужны право `send` и возможность `slashCommands` —
-  Bionic).
+  свободна и контекст достиг порога, шлюз запускает `/compact` (нужны право
+  `send` и возможность `slashCommands`: Bionic и все CLI-харнессы — Claude
+  Code сжимает своей headless-командой, остальные CLI получают дайджест,
+  написанный шлюзом).
 - **Свой акцентный цвет** (Настройки → Внешний вид → Акцентный цвет): рядом с
   пятью пресетами есть радужный слот **Свой цвет**; тап открывает палитру с
   полем насыщенность/яркость, полосой оттенка и живым предпросмотром (кнопка,
@@ -966,11 +978,11 @@ build/windows/x64/runner/Release/pocket_harness.exe
 | `GET /api/control/status` | Состояние управления, активный композер, pending-подтверждение, вкладки |
 | `GET /api/control/models?projectId=&sessionId=` | Модели и уровни reasoning (capability `models`) |
 | `GET /api/control/billing` | План и лимиты использования (scope `view`, capability `billing`): `{ok, supported, available, generatedAtIso, account: {type, organization}, plan: {name, monthlyPriceMicrodollars} | null, limits: [{category, modelIdentifier, modelLabel, fiveHour?, weekly: {limitMicrocredits, remainingMicrocredits, remainingBasisPoints, resetsAtIso, canFundNextRequest}}]}` — очищенный вид кэша облачного аккаунта харнесса (без id и токенов) |
-| `GET /api/control/slash-commands?projectId=&sessionId=` | Встроенные слэш-команды (scope `send`, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic читает список живьём из своего меню «/» (`mode`: `direct`, `dialog`, `card`, `template`) |
+| `GET /api/control/slash-commands?projectId=&sessionId=` | Встроенные слэш-команды (scope `send`, capability `slashCommands`): `{ok, supported, source: "ui"|"static"|"cli", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic читает список живьём из своего меню «/» (`mode`: `direct`, `dialog`, `card`, `template`); CLI-харнессы отдают `/compact` и `/rename`, Claude Code — ещё и свои headless-команды |
 | `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Выполнить встроенную слэш-команду через меню харнесса (`command` = id, keyword или label: `compact`, `/compact`, `Compact`; `text` = аргумент для `/rename`) (capability `slashCommands`) |
 | `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id} | {hostPath}]}` | Отправить задачу / поставить в очередь, с файлами (capability `send`). `{id}` — файл из хранилища пользователя (scope `userFiles`, после успешной отправки удаляется из хранилища); `{hostPath}` — файл из хранилища хоста (scope `hostFiles`, читается с диска ПК при каждой отправке и не удаляется). До 8 файлов, 30 МБ суммарно. Если весь текст — встроенная слэш-команда (`/compact`, `/rename Новое имя`), выполняется команда, а не отправка модели |
-| `POST /api/control/move_session` `{projectId, sessionId, targetProjectId}` | Переместить чат в другой проект (scope `send`, capability `moveSession`, Bionic): харнесс копирует чат под **новым** `sessionId` (возвращается в ответе); `sourceRetained: true`, если оригинал остался в исходном проекте. Ошибки: `same_project`, `project_not_found`, `destination_not_found`, `session_not_found`, `move_failed` |
-| `POST /api/control/create_project` `{name, workingDirectory?}` | Создать проект на ПК (scope `send`, capability `createProject`, Bionic): возвращает `{ok, project: {id, name, projectType, sessionCount, subSessionCount, totalSessions, shortIdentifier}}`. Ошибки: `name_required`, `project_name_too_long`, `text_too_long`, `create_project_failed` с `detail` от харнесса (например, про несуществующую папку) |
+| `POST /api/control/move_session` `{projectId, sessionId, targetProjectId}` | Переместить чат в другой проект (scope `send`, capability `moveSession`, Bionic и CLI-харнессы): в Bionic харнесс копирует чат под **новым** `sessionId` (возвращается в ответе; `sourceRetained: true`, если оригинал остался в исходном проекте); у CLI-харнессов чат сохраняет свой id и возвращается `{ok: true, moved: true, sessionId, sourceProjectId, targetProjectId, sourceRetained: false, verified: true}`, а перенос в другую папку начинает новую сессию CLI с дайджестом прошлого диалога. Ошибки: `same_project`, `project_not_found`, `destination_not_found`, `session_not_found`, `session_busy`, `move_failed` |
+| `POST /api/control/create_project` `{name, workingDirectory?}` | Создать проект на ПК (scope `send`, capability `createProject`, Bionic и CLI-харнессы): возвращает `{ok, project: {id, name, projectType, sessionCount, subSessionCount, totalSessions, shortIdentifier}}` (у CLI-харнессов ещё и `workingDirectory`). Ошибки: `name_required`, `project_name_too_long`, `text_too_long`, `create_project_failed` с `detail` от харнесса (например, про несуществующую папку) |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop текущего хода (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Удалить сообщение из очереди (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Отредактировать сообщение в очереди (capability `queue`) |
@@ -1437,7 +1449,7 @@ flutter build windows --release  # десктопное приложение →
 flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 
 # установщик Windows (Inno Setup 6): десктоп-сборка, bridge/ и scripts/
-iscc /DAppVersion=2.5.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.5.0.exe
+iscc /DAppVersion=2.6.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.6.0.exe
 ```
 
 **Флейворы.** `github` сохраняет встроенный апдейтер APK (`REQUEST_INSTALL_PACKAGES`),

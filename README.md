@@ -91,13 +91,16 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   it right away — asks for confirmation when a turn is running), **Steer after
   tools** (bolt toggle), **Edit** (in-place dialog) and **Remove from queue**.
 - **Slash commands**: typing `/` in the composer opens the harness command
-  list (Bionic: Install Skill, Create Skill, Archive, Rename Session, Fork,
-  Compact, Code Review) with descriptions and live filtering as you type. Tap
-  a command to put its keyword into the composer — **Send** then runs it as a
-  real command through Bionic's own "/" menu: `/compact` compacts the chat
-  instead of being sent to the model, `/rename New name` renames the chat,
-  `/review` opens the Code Review card, and so on. Typing a keyword by hand
-  works the same way (a hint above the input says what Send will do).
+  list with descriptions and live filtering as you type. Tap a command to put
+  its keyword into the composer — **Send** then runs it as a real command:
+  with Bionic it goes through Bionic's own "/" menu (Install Skill, Create
+  Skill, Archive, Rename Session, Fork, Compact, Code Review — `/compact`
+  compacts the chat instead of being sent to the model, `/review` opens the
+  Code Review card), and every CLI harness offers `/compact` and `/rename`
+  (Claude Code adds its own headless commands: `/clear`, `/context`, `/usage`,
+  `/init`, `/review`, `/security-review`, `/mcp`, `/doctor`). Typing a keyword
+  by hand works the same way (a hint above the input says what Send will do);
+  a `/word` that is not a built-in command is sent as ordinary text.
 - **Attachments** (paperclip): an **Attach files** sheet with two storages,
   each guarded by its own permission:
   - **User storage** (`userFiles`): files uploaded from this phone and kept on
@@ -123,15 +126,21 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   the cloud account cache Bionic keeps locally (`cloud-account.json`).
 - **Shell mode** button (shield / robot / warning icon, colour shows the
   policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
-  Bionic's Command approval settings (requires the `admin` permission).
+  Bionic's Command approval settings. With the CLI harnesses the same four
+  policies map onto each CLI's own permission flags (Claude Code
+  `--permission-mode`, Codex `--sandbox` / `-a`, Antigravity `--mode`,
+  Gemini/Qwen `--approval-mode`); DeepSeek Harness, OpenCode and the generic
+  CLI have no reliable flag to map onto, so the button stays hidden there.
+  Changing it requires the `admin` permission.
 - **Composer actions menu** (⋯ button left of Shell mode, accent while
   auto-compact is on): expands the three compact buttons that used to sit in
   the row — **Paste image from clipboard**, **Auto-compact** and **Send later**
   (shown when there is text or an attachment). **Auto-compact** opens a sheet
   with a per-session switch and a context threshold in tokens (default 100000);
   while it is on and the session is idle with context at or above the
-  threshold, the gateway runs `/compact` through the harness's own command menu
-  (needs the `send` scope and `slashCommands`; Bionic).
+  threshold, the gateway runs `/compact` (needs the `send` scope and
+  `slashCommands`: Bionic and every CLI harness — Claude Code compacts with
+  its own headless command, the other CLIs get a gateway-written digest).
 - **Custom accent colour** (Settings → Appearance → Accent colour): next to the
   five presets there is a rainbow **Custom colour** slot; tapping it opens a
   palette pop-up with a saturation/brightness field, a hue bar and a live
@@ -164,15 +173,20 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 - **New Chat** and opening a session in the desktop harness.
 - **Chat list actions:** swipe a chat right to pin/unpin it, swipe left for
   **Rename · Move · Remove** (rename on the phone, pin to top, hide from the
-  list on this phone with Undo). **Move to project…** (capability `moveSession`,
-  Bionic) moves the chat to another project on the PC; the harness copies it
+  list on this phone with Undo). **Move to project…** (capability `moveSession`)
+  moves the chat to another project on the PC — on Bionic the harness copies it
   under a new session id and the phone carries the pin, title, mute, draft and
-  auto-compact setting over to the copy. **Move to project → New project…**
-  creates a project and moves the chat into it in one go.
+  auto-compact setting over to the copy; on the CLI harnesses projects are
+  folders, the chat keeps its id, and a move to another folder starts a fresh
+  CLI session with a short digest of the previous conversation.
+  **Move to project → New project…** creates a project and moves the chat into
+  it in one go.
 - **Projects:** the **Projects** section header has a **New project** button
-  (capability `createProject`, Bionic): project name plus an optional working
-  directory (empty lets the harness create the folder); the new project appears
-  in the list right away, expanded.
+  (capability `createProject`): project name plus an optional working directory
+  (on Bionic an empty field lets Bionic create the folder; on the CLI harnesses
+  it means the gateway's working folder, and a path that is missing or is not
+  a folder is reported before anything is created); the new project appears in
+  the list right away, expanded. Works with Bionic and every CLI harness.
 
 **Phone as a host (reverse control)**
 
@@ -960,11 +974,11 @@ other `/api/*` route; `403 insufficient_scope` without `view`.
 | `GET /api/control/status` | Control interface state, active composer, pending approval, tabs |
 | `GET /api/control/models?projectId=&sessionId=` | Models and reasoning levels (capability `models`) |
 | `GET /api/control/billing` | Plan and usage limits (`view` scope, capability `billing`): `{ok, supported, available, generatedAtIso, account: {type, organization}, plan: {name, monthlyPriceMicrodollars} | null, limits: [{category, modelIdentifier, modelLabel, fiveHour?, weekly: {limitMicrocredits, remainingMicrocredits, remainingBasisPoints, resetsAtIso, canFundNextRequest}}]}` — a sanitised view of the harness cloud account cache (no account ids or tokens) |
-| `GET /api/control/slash-commands?projectId=&sessionId=` | Built-in slash commands (`send` scope, capability `slashCommands`): `{ok, supported, source: "ui"|"static", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic reads the list live from its "/" menu (`mode`: `direct`, `dialog`, `card`, `template`) |
+| `GET /api/control/slash-commands?projectId=&sessionId=` | Built-in slash commands (`send` scope, capability `slashCommands`): `{ok, supported, source: "ui"|"static"|"cli", commands: [{id, keyword, aliases, label, description, mode, args}]}` — Bionic reads the list live from its "/" menu (`mode`: `direct`, `dialog`, `card`, `template`); CLI harnesses return `/compact` and `/rename`, Claude Code also its headless commands |
 | `POST /api/control/slash_command` `{projectId, sessionId, command, text?}` | Run a built-in slash command through the harness menu (`command` = id, keyword or label: `compact`, `/compact`, `Compact`; `text` = argument for `/rename`) (capability `slashCommands`) |
 | `POST /api/control/prompt` `{projectId, sessionId, text, attachments?: [{id} | {hostPath}]}` | Send a prompt / queue a message, optionally with files (capability `send`). `{id}` = a file from the user storage (`userFiles` scope, removed from storage after a successful send); `{hostPath}` = a file from the host storage (`hostFiles` scope, read from the PC's disk on every send and never removed). Up to 8 files, 30 MB in total. If the whole text is a built-in slash command (`/compact`, `/rename New name`) it runs as that command instead of being sent to the model |
-| `POST /api/control/move_session` `{projectId, sessionId, targetProjectId}` | Move a chat to another project (`send` scope, capability `moveSession`, Bionic): the harness copies the chat under a **new** `sessionId` returned in the answer; `sourceRetained: true` when the original stayed in the source project. Errors: `same_project`, `project_not_found`, `destination_not_found`, `session_not_found`, `move_failed` |
-| `POST /api/control/create_project` `{name, workingDirectory?}` | Create a project on the PC (`send` scope, capability `createProject`, Bionic): returns `{ok, project: {id, name, projectType, sessionCount, subSessionCount, totalSessions, shortIdentifier}}`. Errors: `name_required`, `project_name_too_long`, `text_too_long`, `create_project_failed` with the harness's `detail` (for example a missing folder) |
+| `POST /api/control/move_session` `{projectId, sessionId, targetProjectId}` | Move a chat to another project (`send` scope, capability `moveSession`, Bionic and CLI harnesses): on Bionic the harness copies the chat under a **new** `sessionId` returned in the answer (`sourceRetained: true` when the original stayed in the source project); on the CLI harnesses the chat keeps its id and `{ok: true, moved: true, sessionId, sourceProjectId, targetProjectId, sourceRetained: false, verified: true}` comes back, a move to another folder starts a fresh CLI session with a handoff digest. Errors: `same_project`, `project_not_found`, `destination_not_found`, `session_not_found`, `session_busy`, `move_failed` |
+| `POST /api/control/create_project` `{name, workingDirectory?}` | Create a project on the PC (`send` scope, capability `createProject`, Bionic and CLI harnesses): returns `{ok, project: {id, name, projectType, sessionCount, subSessionCount, totalSessions, shortIdentifier}}` (CLI harnesses also include `workingDirectory`). Errors: `name_required`, `project_name_too_long`, `text_too_long`, `create_project_failed` with the harness's `detail` (for example a missing folder) |
 | `POST /api/control/interrupt` `{projectId, sessionId}` | Stop the current turn (capability `interrupt`) |
 | `POST /api/control/queue_remove` `{projectId, sessionId, queuedUserTurnId}` | Remove a queued message (capability `queue`) |
 | `POST /api/control/queue_edit` `{projectId, sessionId, queuedUserTurnId, text}` | Edit a queued message (capability `queue`) |
@@ -1436,7 +1450,7 @@ flutter build windows --release      # desktop app → build/windows/x64/runner/
 flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 
 # Windows installer (Inno Setup 6): bundles the desktop build, bridge/ and scripts/
-iscc /DAppVersion=2.5.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.5.0.exe
+iscc /DAppVersion=2.6.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.6.0.exe
 ```
 
 **Flavors.** `github` keeps the in-app APK updater (`REQUEST_INSTALL_PACKAGES`);

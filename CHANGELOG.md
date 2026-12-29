@@ -4,7 +4,7 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
-## Unreleased
+## 2.6.0
 
 ### CLI harnesses at Bionic parity
 
