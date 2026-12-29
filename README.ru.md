@@ -7,15 +7,17 @@
   <a href="https://github.com/Dar1ingg4/PocketHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Dar1ingg4/PocketHarness?label=release" alt="Последний релиз"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Dar1ingg4/PocketHarness?label=license" alt="Лицензия MIT"></a>
   <img src="https://img.shields.io/badge/platform-Android%20%7C%20Windows-1f6feb" alt="Платформы: Android и Windows">
-  <img src="https://img.shields.io/badge/gateway-Node.js%2022%2B%2C%20no%20dependencies-3c873a" alt="Шлюз: Node.js 22+, без зависимостей">
+  <img src="https://img.shields.io/badge/PC-Windows%20desktop%20app%20%2B%20Node.js%20gateway-1f6feb" alt="ПК: десктоп-приложение для Windows и шлюз на Node.js">
 </p>
 
 # PocketHarness
 
-**Ваш AI-агентный харнесс в кармане.** Android-приложение (Flutter), нативное
-десктоп-приложение для Windows и небольшой шлюз на Node.js без зависимостей,
-которые позволяют смотреть и вести сессии AI-агента на ПК с телефона — по
-домашнему Wi-Fi или через [Tailscale](https://tailscale.com).
+**Ваш AI-агентный харнесс в кармане.** Android-приложение и десктоп-приложение
+для Windows, которые позволяют смотреть и вести сессии AI-агента на ПК с
+телефона — по домашнему Wi-Fi или через [Tailscale](https://tailscale.com).
+Десктоп-приложение это пульт управления на ПК: оно же запускает небольшой
+шлюз на Node.js без зависимостей (доступ, API, оверлей удалённого управления,
+админ-страница).
 
 Интерфейс повторяет сайдбар, ленту и композер харнесса и адаптирован под
 телефон: проекты и чаты, живой транскрипт, Markdown, reasoning, tool calls,
@@ -429,10 +431,17 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 
 ## Быстрый старт
 
-### 1. ПК — запустить шлюз
+### 1. ПК — запустить десктоп-приложение
 
-Нужен [Node.js](https://nodejs.org) 22+ (проверено на Node 26). `npm install`
-не нужен — у шлюза нет зависимостей.
+Скачайте `PocketHarness-Setup-<version>.exe` из
+[Releases](https://github.com/Dar1ingg4/PocketHarness/releases/latest),
+запустите установщик и нажмите **Start gateway** в приложении. Нужен
+[Node.js](https://nodejs.org) 22 или новее; `npm install` не нужен, у шлюза
+нет зависимостей. Десктоп-приложение это пульт управления ПК-стороной:
+подключения, привязка, доступ, харнессы и логи (см.
+[Десктопное приложение для ПК](#десктопное-приложение-для-пк-windows)).
+
+Без десктоп-приложения можно запустить шлюз из репозитория:
 
 ```sh
 node bridge/bridge.mjs
@@ -934,11 +943,15 @@ build/windows/x64/runner/Release/pocket_harness.exe
   цвет со своим слотом, цвет текста со своим слотом, масштаб текста.
 
 **Bionic в debug-режиме.** `scripts\start-bionic-debug.cmd` (он же
-`scripts/bionic-debug.ps1`) проверяет `http://127.0.0.1:9222/json/version`,
+`scripts/bionic-debug.ps1`) проверяет `http://127.0.0.1:9222/json/version` и
+ждёт открытое окно Bionic (цель `page` в `http://127.0.0.1:9222/json`),
 освобождает порт, если его унаследовал старый `adb.exe` (`adb kill-server`),
 и запускает `Bionic.exe --remote-debugging-port=9222`. Если Bionic уже открыт
-без CDP, скрипт честно об этом сообщает и предлагает перезапуск (`-Restart` —
-без вопросов). `-Json` печатает одну строку с результатом для приложения.
+без CDP или порт отвечает, но окна нет, скрипт честно об этом сообщает и
+предлагает перезапуск (`-Restart` — без вопросов). CDP-клиент шлюза тоже
+опрашивает `/json` до 4 секунд, пока цели-страницы нет, поэтому Bionic,
+который ещё открывает окно, подключится сам. `-Json` печатает одну строку с
+результатом для приложения.
 
 ## API
 

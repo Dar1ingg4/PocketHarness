@@ -11,6 +11,12 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 9222;
 const REQUEST_TIMEOUT_MS = 15000;
 const CONNECT_TIMEOUT_MS = 6000;
+// Bionic's CDP browser endpoint can answer a moment before its first window
+// finishes loading (or while every window is closed), so /json may list no
+// page target yet. Wait this long for one before giving up.
+const PAGE_WAIT_MS = 4000;
+const PAGE_POLL_MS = 250;
+const NO_PAGE_ERROR = 'No page target found on the Bionic debugging port (Bionic has no open window, or another program holds the port)';
 
 const PAGE_CONTEXT_EXPR = `(() => {
   try {
@@ -51,9 +57,11 @@ export function chooseWorkspacePage(pages, probes, previousWorkspaceId) {
 }
 
 export class CdpClient {
-  constructor({ host = DEFAULT_HOST, port = DEFAULT_PORT } = {}) {
+  constructor({ host = DEFAULT_HOST, port = DEFAULT_PORT, pageWaitMs = PAGE_WAIT_MS, pagePollMs = PAGE_POLL_MS } = {}) {
     this.host = host;
     this.port = Number(port) || DEFAULT_PORT;
+    this.pageWaitMs = Math.max(0, Number(pageWaitMs) || 0);
+    this.pagePollMs = Math.max(10, Number(pagePollMs) || PAGE_POLL_MS);
     this.ws = null;
     this.connecting = null;
     this.nextId = 1;
@@ -75,8 +83,26 @@ export class CdpClient {
     return Array.isArray(list) ? list : [];
   }
 
+  /** Page targets that can be driven (a CDP page with a WebSocket URL). */
+  static pageTargets(targets) {
+    return (Array.isArray(targets) ? targets : []).filter((t) => t && t.type === 'page' && t.webSocketDebuggerUrl);
+  }
+
+  /**
+   * Returns the page targets, polling /json for up to pageWaitMs while there
+   * are none (Bionic starting up, or its window not open yet).
+   */
+  async _waitForPages() {
+    const deadline = Date.now() + this.pageWaitMs;
+    for (;;) {
+      const pages = CdpClient.pageTargets(await this.listTargets());
+      if (pages.length > 0 || Date.now() >= deadline) return pages;
+      await new Promise((r) => setTimeout(r, this.pagePollMs));
+    }
+  }
+
   static pickPage(targets) {
-    const pages = targets.filter((t) => t && t.type === 'page' && t.webSocketDebuggerUrl);
+    const pages = CdpClient.pageTargets(targets);
     if (pages.length === 0) return null;
     const byName = pages.find((t) => /main[_ ]?window|bionic/i.test(`${t.title || ''} ${t.url || ''}`));
     return byName || pages[0];
@@ -157,9 +183,8 @@ export class CdpClient {
   async _connect() {
     this._dropSocket(new Error('reconnecting'));
 
-    const targets = await this.listTargets();
-    const pages = targets.filter((t) => t && t.type === 'page' && t.webSocketDebuggerUrl);
-    if (pages.length === 0) throw new Error('No page target found on the Bionic debugging port');
+    const pages = await this._waitForPages();
+    if (pages.length === 0) throw new Error(NO_PAGE_ERROR);
     let target = null;
     if (pages.length === 1) {
       target = pages[0];

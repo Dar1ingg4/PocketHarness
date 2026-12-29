@@ -60,6 +60,26 @@ function Get-CdpInfo([int]$p) {
   return $null
 }
 
+function Get-CdpPageCount([int]$p) {
+  # A page target means a Bionic window is open; the browser endpoint alone can
+  # answer while every window is closed (tray) or the page is still loading.
+  $url = "http://127.0.0.1:$p/json"
+  try {
+    $req = [System.Net.HttpWebRequest]::Create($url)
+    $req.Proxy = $null
+    $req.Timeout = 1500
+    $req.ReadWriteTimeout = 1500
+    $resp = $req.GetResponse()
+    try {
+      $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+      $body = $reader.ReadToEnd()
+    } finally {
+      $resp.Close()
+    }
+    return ([regex]::Matches($body, '"type"\s*:\s*"page"')).Count
+  } catch { return 0 }
+}
+
 function Get-PortListener([int]$p) {
   try {
     return Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -173,13 +193,39 @@ if (-not $exePath) {
   Emit-Result @{ ok = $false; state = 'exe_not_found'; port = $Port } 4
 }
 
-# 1. CDP already answers - nothing to do.
+# 1. CDP already answers with an open Bionic window - nothing to do.
 $cdp = Get-CdpInfo $Port
 if ($cdp) {
   $ver = ''
   try { $ver = [string]$cdp.Browser } catch { }
   if (-not $ver) { $ver = 'CDP' }
-  Emit-Result @{ ok = $true; state = 'ready'; already = $true; port = $Port; browser = $ver; exe = $exePath } 0
+  $pages = Get-CdpPageCount $Port
+  if ($pages -gt 0) {
+    Emit-Result @{ ok = $true; state = 'ready'; already = $true; port = $Port; browser = $ver; pages = $pages; exe = $exePath } 0
+  }
+  # The browser endpoint answers but there is no page: no window is open
+  # (Bionic sits in the tray, or the page is still loading). A restart opens one.
+  if (-not $Restart) {
+    $interactive = -not $Json -and -not $Quiet
+    $doRestart = $false
+    if ($interactive) {
+      Write-Host "CDP answers on port $Port, but Bionic has no open window."
+      Write-Host 'Restarting Bionic closes it and starts it again with an open window.'
+      $answer = Read-Host "Restart Bionic now? [y/N]"
+      $doRestart = ($answer -match '^(y|yes|d|da)$')
+      if (-not $doRestart) {
+        Emit-Result @{ ok = $false; state = 'cancelled'; port = $Port; bionicRunning = $true; exe = $exePath } 2
+      }
+    }
+    if (-not $doRestart) {
+      Emit-Result @{
+        ok = $false; state = 'needs_restart'; reason = 'no_page'; port = $Port; browser = $ver; pages = 0;
+        bionicRunning = ((Get-BionicProcesses).Count -gt 0); bionicPids = @(); exe = $exePath;
+        message = 'CDP answers on the port, but Bionic has no open window. Restart Bionic to open one.';
+      } 2
+    }
+  }
+  Stop-BionicForRestart
 }
 
 # 2. A leftover adb server can inherit an old Bionic socket and keep the port busy.
@@ -188,7 +234,10 @@ $cdp = Get-CdpInfo $Port
 if ($cdp) {
   $ver = ''
   try { $ver = [string]$cdp.Browser } catch { }
-  Emit-Result @{ ok = $true; state = 'ready'; already = $true; port = $Port; browser = $ver; exe = $exePath; freedFrom = 'adb' } 0
+  $pages = Get-CdpPageCount $Port
+  if ($pages -gt 0) {
+    Emit-Result @{ ok = $true; state = 'ready'; already = $true; port = $Port; browser = $ver; pages = $pages; exe = $exePath; freedFrom = 'adb' } 0
+  }
 }
 
 $listener = Get-PortListener $Port
@@ -276,22 +325,26 @@ try {
 
 $deadline = (Get-Date).AddSeconds([Math]::Max(5, $TimeoutSec))
 $cdp = $null
+$pages = 0
 $started = $false
 while ((Get-Date) -lt $deadline) {
   Start-Sleep -Milliseconds 400
   $cdp = Get-CdpInfo $Port
-  if ($cdp) { $started = $true; break }
+  if ($cdp) {
+    $pages = Get-CdpPageCount $Port
+    if ($pages -gt 0) { $started = $true; break }
+  }
   $alive = @(Get-BionicProcesses)
   if ($alive.Count -eq 0 -and ((Get-Date) -gt $deadline.AddSeconds(-$TimeoutSec + 3))) {
     # Bionic exited right away: check the port once more, then report.
   }
 }
 
-if ($cdp) {
+if ($cdp -and $pages -gt 0) {
   $ver = ''
   try { $ver = [string]$cdp.Browser } catch { }
   if (-not $ver) { $ver = 'CDP' }
-  Emit-Result @{ ok = $true; state = 'ready'; already = $false; startRequested = $started; port = $Port; browser = $ver; exe = $exePath } 0
+  Emit-Result @{ ok = $true; state = 'ready'; already = $false; startRequested = $started; port = $Port; browser = $ver; pages = $pages; exe = $exePath } 0
 }
 
 $listener = Get-PortListener $Port
@@ -301,6 +354,14 @@ if ($listener -and (Get-ProcLabel ([int]$listener.OwningProcess)) -ne 'Bionic') 
     ok = $false; state = 'port_busy'; port = $Port; holderPid = $holderPid;
     holderName = (Get-ProcLabel $holderPid); exe = $exePath;
   } 3
+}
+
+if ($cdp) {
+  Emit-Result @{
+    ok = $false; state = 'timeout'; port = $Port; exe = $exePath; timeoutSec = $TimeoutSec;
+    bionicRunning = ((Get-BionicProcesses).Count -gt 0); pages = 0;
+    message = 'CDP answers on the port, but Bionic did not open a window in time. Open Bionic from the tray or restart it.';
+  } 5
 }
 
 Emit-Result @{

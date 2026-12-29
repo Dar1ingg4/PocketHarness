@@ -44,11 +44,30 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
   of git). `docs/play/GOOGLE_PLAY.md` now covers the FGS forms and the video
   links.
 
+### Bionic CDP
+
+- **Waiting for Bionic's window.** `CdpClient._connect` now polls `/json` for
+  up to 4 seconds while the debug port answers without a `page` target
+  (Bionic is still opening its window) instead of failing on the first empty
+  list. The error now says what to check: no open Bionic window, or another
+  program on the port. `scripts/bionic-debug.ps1` counts page targets too: it
+  reports `ready` only when a window is open, treats a port that answers
+  without one as needing a restart (`needs_restart`, `reason: no_page`) and
+  says so in the start timeout. Tests: `bridge/test/cdp.test.mjs`.
+
 ### Docs
 
 - **README badges** — CI status, latest release, MIT licence, platforms and
-  the gateway requirements now sit at the top of `README.md` and
-  `README.ru.md`.
+  the PC requirements (Windows desktop app plus Node.js gateway) now sit at
+  the top of `README.md` and `README.ru.md`; the quick start leads with the
+  desktop app and keeps `node bridge/bridge.mjs` as the CLI path.
+- **Landing page** — `docs/index.html` is served at
+  `https://dar1ingg4.github.io/PocketHarness/` (GitHub Pages, set as the
+  repository homepage): hero with a real session screenshot, the feature
+  list beside the demo GIF, phone-as-host band, the ten harness adapters,
+  setup steps, access model and download links, in the app palette
+  (`docs/assets/*.webp`, `og.png`, favicon, motion off under
+  `prefers-reduced-motion`).
 - **Demo GIF** — `docs/screenshots/demo.gif` (360×800, 11 s): chat list → a
   session answer with a code block → typing a task on the phone → the agent's
   reply. Shown at the top of the Screenshots section in both READMEs.

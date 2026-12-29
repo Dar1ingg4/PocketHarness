@@ -7,15 +7,17 @@
   <a href="https://github.com/Dar1ingg4/PocketHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Dar1ingg4/PocketHarness?label=release" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Dar1ingg4/PocketHarness?label=license" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Android%20%7C%20Windows-1f6feb" alt="Platforms: Android and Windows">
-  <img src="https://img.shields.io/badge/gateway-Node.js%2022%2B%2C%20no%20dependencies-3c873a" alt="Gateway: Node.js 22+, no dependencies">
+  <img src="https://img.shields.io/badge/PC-Windows%20desktop%20app%20%2B%20Node.js%20gateway-1f6feb" alt="PC: Windows desktop app plus Node.js gateway">
 </p>
 
 # PocketHarness
 
-**Your AI agent harness in your pocket.** An Android app (Flutter), a Windows
-desktop control room and a small, zero-dependency Node.js gateway that let you
-watch and drive AI agent sessions on your PC from your phone — over home Wi-Fi
-or [Tailscale](https://tailscale.com).
+**Your AI agent harness in your pocket.** An Android app and a Windows
+desktop app that let you watch and drive AI agent sessions on your PC from
+your phone — over home Wi-Fi or [Tailscale](https://tailscale.com). The
+desktop app is the control room on the PC and runs the small, zero-dependency
+Node.js gateway: access control, the API, the remote-control overlay and the
+admin page.
 
 The interface mirrors the harness sidebar, transcript and composer and is tuned
 for a phone: projects and chats, live transcript, Markdown, reasoning, tool
@@ -422,10 +424,17 @@ capabilities; the app uses them to hide controls the harness does not support
 
 ## Quick start
 
-### 1. PC — run the gateway
+### 1. PC — start the desktop app
 
-Requirements: [Node.js](https://nodejs.org) 22 or newer (tested on Node 26).
-No `npm install` — the gateway has zero dependencies.
+Download `PocketHarness-Setup-<version>.exe` from
+[Releases](https://github.com/Dar1ingg4/PocketHarness/releases/latest), run it
+and press **Start gateway** in the app. [Node.js](https://nodejs.org) 22 or
+newer must be installed; there is no `npm install`, the gateway has zero
+dependencies. The desktop app is the control room for the PC side:
+connections, pairing, access, harnesses and logs (see
+[Desktop app for the PC](#desktop-app-for-the-pc-windows)).
+
+No desktop app? Run the gateway from the repository instead:
 
 ```sh
 node bridge/bridge.mjs
@@ -936,11 +945,15 @@ build/windows/x64/runner/Release/pocket_harness.exe
   accent colour with a custom slot, text colour with a custom slot, text scale.
 
 **Bionic in debug mode.** `scripts\start-bionic-debug.cmd` (backed by
-`scripts/bionic-debug.ps1`) checks `http://127.0.0.1:9222/json/version`,
+`scripts/bionic-debug.ps1`) checks `http://127.0.0.1:9222/json/version` and
+waits for an open Bionic window (a `page` target in `http://127.0.0.1:9222/json`),
 releases the port when a stale `adb.exe` inherited it (`adb kill-server`) and
 starts `Bionic.exe --remote-debugging-port=9222`. When Bionic is already
-running without CDP the script says so and offers a restart (`-Restart` skips
-the question). `-Json` prints one result line for the desktop app.
+running without CDP, or the port answers but no window is open, the script
+says so and offers a restart (`-Restart` skips the question). The gateway's
+CDP client also polls `/json` for up to 4 seconds while no page target is
+listed, so a Bionic that is still opening its window connects on its own.
+`-Json` prints one result line for the desktop app.
 
 ## API
 
