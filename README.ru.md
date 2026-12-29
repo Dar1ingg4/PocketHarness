@@ -430,6 +430,25 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
   </tr>
 </table>
 
+### Десктоп-приложение (Windows)
+
+<p>Пульт управления на ПК — показан на демо-шлюзе с тестовыми данными.</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/desktop/ru/overview.jpg" width="420" alt="Десктоп-приложение: Обзор"><br><sub><b>Обзор</b> — шлюз, запросы доступа, телефон как хост</sub></td>
+    <td align="center"><img src="docs/screenshots/desktop/ru/connections.jpg" width="420" alt="Десктоп-приложение: Подключения"><br><sub><b>Подключения</b> — адреса Tailscale / Wi-Fi и чек-лист</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/desktop/ru/pairing.jpg" width="420" alt="Десктоп-приложение: Сопряжение"><br><sub><b>Сопряжение</b> — одноразовый код, QR-коды, адреса</sub></td>
+    <td align="center"><img src="docs/screenshots/desktop/ru/access.jpg" width="420" alt="Десктоп-приложение: Доступ"><br><sub><b>Доступ</b> — подтверждение запросов, права, отзыв</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/desktop/ru/security.jpg" width="420" alt="Десктоп-приложение: Безопасность"><br><sub><b>Безопасность</b> — пароль удалённого управления</sub></td>
+    <td align="center"><img src="docs/screenshots/desktop/ru/logs.jpg" width="420" alt="Десктоп-приложение: Журнал"><br><sub><b>Журнал</b> — вывод шлюза и журнал безопасности</sub></td>
+  </tr>
+</table>
+
 ## Быстрый старт
 
 ### 1. ПК — запустить десктоп-приложение
@@ -1384,7 +1403,8 @@ lib/
 test/                     Flutter-тесты (вход, QR/поиск хостов, черновики, UX сессии, сервис обновлений, фичи,
                           слэш-команды, хранилища, лимиты, авто-реконнект после Stop, уведомления,
                           auto-compact, фокус клавиатуры, брендинг)
-docs/GUIDE.md, GUIDE.ru.md  краткий гайд «подключить любой харнесс за 3 шага» (EN / RU)
+docs/GUIDE.md, GUIDE.ru.md  краткий гайд «подключить любой харнесс за 3 шага» (EN / RU) со страницами десктоп-приложения
+docs/screenshots/        скриншоты телефона (en/ru) и десктоп-приложения (desktop/en, desktop/ru)
 CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  релиз-ноты, гайд контрибьютора, политика безопасности, CI + релизный workflow
 assets/branding/          logo.png (эмблема), logo_wide.png (баннер для README), logo_wide_blend.png (широкий логотип для приложения),
                           logo.svg (монохромный векторный контур эмблемы)

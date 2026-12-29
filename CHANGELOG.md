@@ -71,6 +71,20 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 - **Demo GIF** — `docs/screenshots/demo.gif` (360×800, 11 s): chat list → a
   session answer with a code block → typing a task on the phone → the agent's
   reply. Shown at the top of the Screenshots section in both READMEs.
+- **Guide covers the desktop app** — `docs/GUIDE.md` / `docs/GUIDE.ru.md` now
+  lead with the desktop app: install the Windows app and press *Start gateway*;
+  the password, the one-time code and the connections checklist live on the
+  Security, Pairing and Connections pages (the browser pages stay as the
+  terminal path), and the approval step shows the Access page. The
+  troubleshooting list adds the desktop messages (gateway stopped, folder not
+  found, node not found).
+- **Desktop app screenshots** — Overview, Connections (both variants active and
+  the firewall checklist with red crosses and *Allow in Windows Firewall*),
+  Pairing, Access, Security and Logs in `docs/screenshots/desktop/{en,ru}/`,
+  rendered from a demo gateway with sample data (host `studio-pc`, port 8788)
+  so no real PC, network or device data is shown. Both READMEs get a desktop
+  screenshot table and the landing page shows the Overview under the setup
+  steps.
 
 ## 2.5.0
 

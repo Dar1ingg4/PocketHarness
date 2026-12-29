@@ -423,6 +423,25 @@ capabilities; the app uses them to hide controls the harness does not support
   </tr>
 </table>
 
+### Desktop app (Windows)
+
+<p>The control room on the PC — shown with a demo gateway and sample data.</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/desktop/en/overview.jpg" width="420" alt="Desktop app: Overview"><br><sub><b>Overview</b> — gateway, access requests, phone as host</sub></td>
+    <td align="center"><img src="docs/screenshots/desktop/en/connections.jpg" width="420" alt="Desktop app: Connections"><br><sub><b>Connections</b> — Tailscale / Wi-Fi addresses and checklist</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/desktop/en/pairing.jpg" width="420" alt="Desktop app: Pairing"><br><sub><b>Pairing</b> — one-time code, QR codes, addresses</sub></td>
+    <td align="center"><img src="docs/screenshots/desktop/en/access.jpg" width="420" alt="Desktop app: Access"><br><sub><b>Access</b> — approve requests, permissions, revoke</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/desktop/en/security.jpg" width="420" alt="Desktop app: Security"><br><sub><b>Security</b> — remote-control password</sub></td>
+    <td align="center"><img src="docs/screenshots/desktop/en/logs.jpg" width="420" alt="Desktop app: Logs"><br><sub><b>Logs</b> — gateway output and security audit</sub></td>
+  </tr>
+</table>
+
 ## Quick start
 
 ### 1. PC — start the desktop app
@@ -1388,7 +1407,8 @@ lib/
 test/                     Flutter widget tests (auth flow, QR/discovery, drafts, session UX, update service, features,
                           slash commands, storage, limits, Stop auto-reconnect, notifications,
                           auto-compact, keyboard focus, branding)
-docs/GUIDE.md, GUIDE.ru.md  short "connect any harness in 3 steps" guide (EN / RU)
+docs/GUIDE.md, GUIDE.ru.md  short "connect any harness in 3 steps" guide (EN / RU) with the desktop app pages
+docs/screenshots/        phone screenshots (en/ru) and desktop app screenshots (desktop/en, desktop/ru)
 CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, .github/  release notes, contributor guide, security policy, CI + release workflow
 assets/branding/          logo.png (app emblem), logo_wide.png (README banner), logo_wide_blend.png (in-app wide lockup),
                           logo.svg (monochrome vector trace of the emblem)
