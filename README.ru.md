@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://dar1ingg4.github.io/PocketHarness/"><img src="https://img.shields.io/badge/website-PocketHarness-2B7FFF" alt="Сайт"></a>
   <a href="https://github.com/Dar1ingg4/PocketHarness/actions/workflows/ci.yml"><img src="https://github.com/Dar1ingg4/PocketHarness/actions/workflows/ci.yml/badge.svg?branch=main" alt="Статус CI"></a>
   <a href="https://github.com/Dar1ingg4/PocketHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Dar1ingg4/PocketHarness?label=release" alt="Последний релиз"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Dar1ingg4/PocketHarness?label=license" alt="Лицензия MIT"></a>

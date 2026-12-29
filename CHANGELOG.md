@@ -62,8 +62,8 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
   the top of `README.md` and `README.ru.md`; the quick start leads with the
   desktop app and keeps `node bridge/bridge.mjs` as the CLI path.
 - **Landing page** — `docs/index.html` is served at
-  `https://dar1ingg4.github.io/PocketHarness/` (GitHub Pages, set as the
-  repository homepage): hero with a real session screenshot, the feature
+  `https://dar1ingg4.github.io/PocketHarness/` (GitHub Pages; linked from the
+  README badges): hero with a real session screenshot, the feature
   list beside the demo GIF, phone-as-host band, the ten harness adapters,
   setup steps, access model and download links, in the app palette
   (`docs/assets/*.webp`, `og.png`, favicon, motion off under
