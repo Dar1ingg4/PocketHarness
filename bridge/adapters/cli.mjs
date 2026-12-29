@@ -15,8 +15,11 @@
  * and listed in the prompt) work the same way as for the other CLI harnesses.
  *
  * Chats are stored locally by the gateway in ~/.pocketharness/adapters/cli.json
- * under "Chats" (No Project). Capabilities: view, send, interrupt, newChat,
- * attachments, queue.
+ * under "Chats" (No Project). /compact (the command summarises the transcript
+ * and starts a fresh run) and /rename are gateway-level slash commands;
+ * projects are folders where the command runs.
+ * Capabilities: view, send, interrupt, newChat, open, files, queue,
+ * attachments, slashCommands, moveSession, createProject.
  */
 
 import { createAgentCliAdapter, shellQuote } from './agentcli.mjs';
@@ -26,7 +29,7 @@ export function createCliAdapter({ command = '', cwd = '', timeoutMs = 10 * 60 *
   return createAgentCliAdapter({
     id: 'cli',
     name: 'Generic CLI command',
-    description: 'Runs a command-line harness per prompt (prompt on stdin, stdout is the answer).',
+    description: 'Runs a command-line harness per prompt (prompt on stdin, stdout is the answer). Slash commands (/compact, /rename), projects, queue and attachments included.',
     command: cmdLine,
     cwd,
     timeoutMs,
@@ -37,6 +40,10 @@ export function createCliAdapter({ command = '', cwd = '', timeoutMs = 10 * 60 *
     promptVia: 'stdin',
     enableAttachments: true,
     enableQueue: true,
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     models: [],
     offlineHint: 'configure --cli-command on the gateway',
     dataInfo: `CLI command: ${cmdLine || '(not configured)'}${cwd ? ` · cwd ${cwd}` : ''}`,

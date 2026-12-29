@@ -184,7 +184,7 @@ const Map<String, String> l10nRu = {
       '{0} готово в поле ввода Bionic на ПК — завершите и отправьте там',
   'Renamed this chat to “{0}”': 'Чат переименован в «{0}»',
   'Rename requested': 'Запрос на переименование отправлен',
-  '{0}: command sent to Bionic': '{0}: команда отправлена в Bionic',
+  '{0}: command sent': '{0}: команда отправлена',
   'Could not run the command': 'Не удалось выполнить команду',
   'Add a {0} after {1} — e.g. {2} Project notes':
       'Добавьте {0} после {1} — например, {2} Заметки проекта',
@@ -837,6 +837,7 @@ const Map<String, String> l10nRu = {
   'The chat is already in this project.': 'Чат уже находится в этом проекте.',
   'Could not move the chat. Try again.': 'Не удалось переместить чат. Попробуйте ещё раз.',
   'The destination project was not found on the PC.': 'Проект назначения не найден на ПК.',
+  'The project was not found on the PC.': 'Проект не найден на ПК.',
   'The chat was not found on the PC. Refresh the list.': 'Чат не найден на ПК. Обновите список.',
   'Could not create the project.': 'Не удалось создать проект.',
   'Enter a project name.': 'Введите название проекта.',

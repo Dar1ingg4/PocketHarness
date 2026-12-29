@@ -395,21 +395,39 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 
 | Адаптер | С чем работает | Возможности |
 | --- | --- | --- |
-| `auto` | Автодетект: первый найденный на ПК харнесс (явная команда CLI → данные Bionic → CLI в PATH → локальный OpenAI-совместимый сервер) | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
+| `auto` | Автодетект: первый найденный на ПК харнесс (явная команда CLI → данные Bionic → CLI в PATH → локальный OpenAI-совместимый сервер) | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
 | `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands, billing, moveSession, createProject` |
-| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): размышления, текст, tool calls, выбор модели, продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
-| `codex` | OpenAI Codex CLI (`codex exec --json`): размышления, сообщения, shell-команды, изменения файлов, продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
-| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): размышления, текст, tool calls с результатами, продолжение сессии | `view, send, interrupt, newChat, attachments, queue` |
-| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): текст, шаги инструментов, модели из `agy models`, усилие, беседы | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
-| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): ответы, tool calls, продолжение | `view, send, interrupt, models, newChat, attachments, queue` |
-| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): ответы, размышления, tool calls, продолжение | `view, send, interrupt, models, newChat, attachments, queue` |
-| `opencode` | OpenCode CLI (`opencode run --format json`): текст, размышления, tool calls, модели из `opencode models`, продолжение сессии, вложения через `-f` | `view, send, interrupt, models, newChat, attachments, queue` |
+| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): размышления, текст, tool calls, выбор модели, усилие, режимы подтверждения shell-команд, headless-команды, проекты (папки), картинки из инструментов, продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `codex` | OpenAI Codex CLI (`codex exec --json`): размышления, сообщения, shell-команды, правки файлов, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки), продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): размышления, текст, tool calls с результатами, `/compact` и `/rename`, проекты (папки), продолжение сессии | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
+| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): текст, шаги инструментов, модели из `agy models`, усилие, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки) | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): ответы, tool calls, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки), продолжение | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): ответы, размышления, tool calls, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки), продолжение | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `opencode` | OpenCode CLI (`opencode run --format json`): текст, размышления, tool calls, модели из `opencode models`, `/compact` и `/rename`, проекты (папки), продолжение сессии, вложения через `-f` | `view, send, interrupt, models, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
 | `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
-| `cli` | консольный харнесс: задача на stdin, ответ из stdout | `view, send, interrupt, newChat, attachments, queue` |
+| `cli` | консольный харнесс: задача на stdin, ответ из stdout; `/compact` и `/rename`, проекты (папки), очередь и вложения | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
 
 `/api/health` и `/api/harness` сообщают активный харнесс и его capabilities;
 приложение по ним скрывает недоступные элементы (например, у `cli` исчезает
 чип модели).
+
+**CLI-харнессы на уровне Bionic.** У каждого CLI-адаптера — Claude, Codex,
+DeepSeek Harness, Antigravity, Gemini, Qwen, OpenCode и универсальной
+команды — те же действия, что у адаптера Bionic, поэтому интерфейс на телефоне
+одинаковый, какой бы харнесс ни работал: проекты — это папки на ПК (**New
+project** спрашивает имя и папку, проект по умолчанию использует рабочую папку
+шлюза), чаты переносятся между проектами той же шторкой **Move**, `/` открывает
+список команд (с `/compact`), работает **Auto-compact**, шторка режима shell
+переводит четыре политики в родные флаги прав каждого CLI, картинки из
+результатов инструментов открываются в просмотрщике, выбор вложений работает
+так же. Что действительно отличается: `billing` и `eval` есть только у Bionic;
+карточки подтверждений — только у Claude Code и Codex CLI; режим shell не
+предлагается у DeepSeek Harness, OpenCode и универсального CLI (у них нет
+надёжного флага прав, на который это можно отобразить); `/compact` у Claude Code
+выполняется его собственной headless-командой, а у остальных CLI — суммаризацией
+шлюза (короткий дайджест чата подставляется в следующий промпт, и начинается
+новая сессия CLI); перенос чата в проект с другой папкой тоже начинает новую
+сессию CLI с дайджестом прошлого диалога.
 
 ## Скриншоты
 
@@ -590,8 +608,20 @@ node bridge/bridge.mjs --harness claude --claude-model sonnet --claude-permissio
 ```
 
 - Ключи: `--claude-command <cmd>` (по умолчанию `claude`), `--claude-cwd <dir>`,
-  `--claude-model <name>`, `--claude-permission-mode default|acceptEdits|plan|bypassPermissions`
-  (по умолчанию `acceptEdits`), `--claude-timeout <сек>`.
+  `--claude-model <name>`, `--claude-models a,b,c` (список в выборе модели,
+  по умолчанию `sonnet,opus,haiku`), `--claude-permission-mode default|acceptEdits|plan|bypassPermissions`
+  (по умолчанию `acceptEdits`), `--claude-effort low|medium|high|xhigh|max`,
+  `--claude-extra-arg <arg>`, `--claude-timeout <сек>`.
+- На уровне Bionic: проекты — это папки (`--claude-cwd` — проект по
+  умолчанию), чаты переносятся между проектами, шторка режима shell
+  отображается на `--permission-mode` (`off` → plan, `manualReview` → default,
+  `autoReview` → acceptEdits, `allowAll` → bypassPermissions), `/` показывает
+  собственные headless-команды Claude (список обновляется из события `init`:
+  `/compact`, `/clear`, `/context`, `/usage`, `/init`, `/review`,
+  `/security-review`, `/mcp`, `/doctor`), `/compact` выполняется нативно,
+  `/rename` работает локально, картинки из результатов инструментов
+  открываются в просмотрщике. Карточки подтверждений приходят через хук
+  `PermissionRequest`.
 - CLI должен быть установлен и залогинен на ПК; чаты — в
   `~/.pocketharness/adapters/claude.json`.
 </details>
@@ -609,7 +639,18 @@ node bridge/bridge.mjs --harness codex --codex-model gpt-5-codex
 ```
 
 - Ключи: `--codex-command <cmd>` (по умолчанию `codex`), `--codex-cwd <dir>`,
-  `--codex-model <name>`, `--codex-timeout <сек>`.
+  `--codex-model <name>`, `--codex-models a,b,c` (список в выборе модели),
+  `--codex-reasoning-effort low|medium|high|xhigh|max`,
+  `--codex-extra-arg <arg>`, `--codex-timeout <сек>`.
+- На уровне Bionic: проекты — папки, чаты переносятся между проектами, шторка
+  режима shell отображается на `--sandbox` / `-a` (`off` → `--sandbox
+  read-only`, `manualReview` → `--sandbox workspace-write -a on-request`,
+  `autoReview` → режим CLI по умолчанию, `allowAll` → `--sandbox
+  danger-full-access -a never`), `/` показывает `/compact` и `/rename`;
+  `/compact` суммаризирует шлюз (дайджест уходит в следующий промпт и стартует
+  новая сессия CLI), `/rename` работает локально, картинки из результатов
+  инструментов открываются в просмотрщике. Карточки подтверждений приходят
+  через хук `PermissionRequest`.
 - CLI должен быть установлен и залогинен на ПК; чаты — в
   `~/.pocketharness/adapters/codex.json`.
 </details>
@@ -630,224 +671,133 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   600, env `POCKETHARNESS_CLI_TIMEOUT`).
 - Stop прерывает всё дерево процессов; ненулевой код выхода показывается
   блоком ошибки в транскрипте.
+- Умеет: очередь, вложения, проекты (папки), перенос чатов, `/compact`
+  (суммаризация шлюзом) и `/rename`. Шторки режима shell нет.
 - Чаты хранятся в `~/.pocketharness/adapters/cli.json`. Команда запускается
   заново на каждую задачу — историю храните внутри команды, если она нужна.
 </details>
 
 <details>
-
 <summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
 
-
-
 Запускает `dsh --profile headless --json` на каждую задачу (задача — в stdin)
-
 и разбирает NDJSON-события: размышления, текст, вызовы инструментов с
-
 результатами, сессию (`--session-id` — диалог продолжается), статусы шагов и
-
 итог (`final`). Модель и права доступа задаются в настройках самого `dsh`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
-
 node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
-
 ```
-
-
 
 - Ключи: `--dsh-command <cmd>` (по умолчанию `dsh`), `--dsh-cwd <dir>`,
-
   `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
-
   `--dsh-add-dir <dir>` (можно повторять), `--dsh-extra-arg <arg>`
-
   (повторяемый), `--dsh-timeout <сек>`.
-
-- Умеет: очередь сообщений, вложения (телефон и хранилище хоста), Stop.
-
+- Умеет: очередь сообщений, вложения (телефон и хранилище хоста), проекты
+  (папки), перенос чатов, `/compact` и `/rename`, картинки из результатов
+  инструментов и Stop. Шторки режима shell нет — права по-прежнему задаются в
+  `dsh`.
 - Чаты — в `~/.pocketharness/adapters/deepseek.json`.
-
 </details>
 
-
-
 <details>
-
 <summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
 
-
-
 Запускает `agy --input-format stream-json --output-format stream-json`, шлёт
-
 задачу JSON-событием в stdin и разбирает поток `init` / `step_update` /
-
 `result`: текст (дельты склеиваются), шаги инструментов с результатами,
-
 длительность хода, usage. Список моделей берётся из `agy models` (и
-
 обновляется при открытии списка моделей в приложении), диалог продолжается по
-
 id беседы (`--conversation`).
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
-
 node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
-
 ```
-
-
 
 - Ключи: `--agy-command <cmd>` (по умолчанию `agy`), `--agy-cwd <dir>`,
-
   `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
-
   `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
-
   `--agy-arg-prompt` (передавать задачу аргументом `-p` вместо stream-json),
-
   `--agy-extra-arg <arg>`, `--agy-timeout <сек>`.
-
-- Умеет: выбор модели и reasoning, очередь, вложения, Stop.
-
+- Умеет: выбор модели и reasoning, очередь, вложения, проекты (папки), перенос
+  чатов, `/compact` и `/rename`, картинки из результатов инструментов и Stop.
+  Шторка режима shell отображается на `--mode` (`off` → plan, `manualReview` →
+  accept-edits, `autoReview` → auto, `allowAll` → `--dangerously-skip-permissions`).
 </details>
 
-
-
 <details>
-
 <summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
 
-
-
 Запускает `gemini --output-format stream-json` (задача — в stdin, это
-
 headless-режим CLI) и разбирает события `init` / `message` / `tool_use` /
-
 `tool_result` / `error` / `result`: дельты ответа склеиваются, tool calls
-
 показываются с результатами, usage и длительность — в сводке хода. Диалог
-
 продолжается через `--resume <session_id>`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
-
 node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
-
 ```
-
-
 
 - Ключи: `--gemini-command <cmd>` (по умолчанию `gemini`), `--gemini-cwd <dir>`,
-
   `--gemini-model <name>`, `--gemini-models a,b,c` (список для выбора в
-
   приложении), `--gemini-approval-mode default|auto_edit|yolo|plan` (по
-
   умолчанию `yolo`), `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
-
   `--gemini-timeout <сек>`.
-
-- Умеет: выбор модели (если заданы `--gemini-model`/`--gemini-models`), очередь,
-
-  вложения, Stop.
-
+- Умеет: выбор модели (если заданы `--gemini-model`/`--gemini-models`),
+  очередь, вложения, проекты (папки), перенос чатов, `/compact` и `/rename`,
+  картинки из результатов инструментов и Stop. Шторка режима shell
+  отображается на `--approval-mode` (`off` → plan, `manualReview` → default,
+  `autoReview` → auto_edit, `allowAll` → yolo). Собственный `/compress` Gemini
+  CLI в headless-режиме не работает, поэтому `/compact` суммаризирует шлюз.
 </details>
 
-
-
 <details>
-
 <summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
 
-
-
 Запускает `qwen --output-format stream-json` (задача — в stdin) и понимает
-
 два формата событий: Claude-подобный (`system` / `assistant` / `user` /
-
 `result` — размышления, текст, tool_use/tool_result, usage) и
-
 Gemini-подобный (`init` / `message` / `tool_use` / `tool_result` / `error`).
-
 Диалог продолжается через `--resume <session_id>`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
-
 node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
-
 ```
-
-
 
 - Ключи: `--qwen-command <cmd>` (по умолчанию `qwen`), `--qwen-cwd <dir>`,
-
   `--qwen-model <name>`, `--qwen-models a,b,c`,
-
   `--qwen-approval-mode yolo|auto-edit|...` (по умолчанию `yolo` →
-
   `--yolo`), `--qwen-extra-arg <arg>`, `--qwen-timeout <сек>`.
-
-- Умеет: выбор модели (если задана), очередь, вложения, Stop.
-
+- Умеет: выбор модели (если задана), очередь, вложения, проекты (папки),
+  перенос чатов, `/compact` и `/rename`, картинки из результатов инструментов
+  и Stop. Шторка режима shell отображается на `--approval-mode`, как у Gemini.
 </details>
 
-
-
 <details>
-
 <summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
 
-
-
 Запускает `opencode run --format json` (задача — в stdin) и разбирает
-
 JSONL-события `step_start` / `text` / `reasoning` / `tool_use` /
-
 `step_finish` / `error`. Список моделей берётся из `opencode models`
-
 (`provider/model`), диалог продолжается через `-s <sessionID>`, вложения
-
 передаются флагами `-f <файл>`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
-
 node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
-
 ```
 
-
-
 - Ключи: `--opencode-command <cmd>` (по умолчанию `opencode`), `--opencode-cwd
-
   <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
-
   `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
-
   <сек>`.
-
-- Умеет: выбор модели, очередь, вложения, Stop.
-
+- Умеет: выбор модели, очередь, вложения, проекты (папки), перенос чатов,
+  `/compact` и `/rename`, картинки из результатов инструментов и Stop. Шторки
+  режима shell нет.
 </details>
 
 
@@ -1209,19 +1159,34 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   редактирование, перестановка, удаление и **Send now** работают везде, где
   есть очередь; **Steer** как отдельный режим — только у Bionic (у CLI-адаптеров
   пометка сохраняется, но сообщение всё равно выполняется после текущего хода).
-  **Shell mode** есть только у адаптера Bionic: остальные отвечают
-  `not_supported`, и приложение скрывает эту кнопку. У Bionic редактирование,
+  **Shell mode** работает с Bionic (его собственное меню), Claude Code
+  (`--permission-mode`: off → plan, manualReview → default, autoReview →
+  acceptEdits, allowAll → bypassPermissions), Codex (`--sandbox` / `-a`: off →
+  read-only, manualReview → workspace-write + on-request, autoReview → режим
+  CLI по умолчанию, allowAll → danger-full-access + never), Antigravity
+  (`--mode` / `--dangerously-skip-permissions`) и Gemini/Qwen
+  (`--approval-mode`: off → plan, manualReview → default, autoReview →
+  auto_edit, allowAll → yolo). DeepSeek Harness, OpenCode, универсальный CLI и
+  OpenAI-совместимый API отвечают `not_supported`, и приложение скрывает эту
+  кнопку. У Bionic редактирование,
   Send now и Steer работают через UI на ПК, поэтому сообщения очереди с
   вложениями с телефона можно только удалить (Bionic вставляет чипы вложений
   только в текст композера). Смена shell mode требует права `admin`; устройству
   только с `send` придёт понятное сообщение.
-- **Слэш-команды** повторяют меню харнесса, поэтому есть только у адаптера
-  Bionic. Compact, Archive и Fork выполняются сразу; Rename Session
-  заполняется из `/rename <новое имя>`; Code Review и Create/Install Skill
-  открывают карточку-мастер или чип-шаблон в Bionic на ПК, и приложение
-  подсказывает завершить их там. Bionic запускает команду только при выборе
-  пункта меню, поэтому шлюз набирает `/` + имя команды и кликает пункт;
-  `/слово`, не являющееся встроенной командой, уходит как обычный текст.
+- **Слэш-команды** есть у всех адаптеров, кроме OpenAI-совместимого API. В
+  Bionic они повторяют его меню: Compact, Archive и Fork выполняются сразу;
+  Rename Session заполняется из `/rename <новое имя>`; Code Review и
+  Create/Install Skill открывают карточку-мастер или чип-шаблон в Bionic на
+  ПК, и приложение подсказывает завершить их там. Bionic запускает команду
+  только при выборе пункта меню, поэтому шлюз набирает `/` + имя команды и
+  кликает пункт. У CLI-адаптеров `/` показывает `/compact` и `/rename`; Claude
+  Code добавляет свои headless-команды (список обновляется из события `init`:
+  `/clear`, `/context`, `/usage`, `/init`, `/review`, `/security-review`,
+  `/mcp`, `/doctor`). `/compact` у Claude Code выполняется его собственной
+  headless-командой, а у остальных CLI — суммаризацией шлюза (дайджест чата
+  подставляется в следующий промпт и начинается новая сессия CLI),
+  `/rename <новое имя>` работает локально везде. `/слово`, не являющееся
+  встроенной командой, уходит как обычный текст.
 - **Живые обновления:** поток SSE (`/api/events`) есть в шлюзе 1.9.0+. Старые
   шлюзы отвечают 404, и приложение молча переходит на опрос раз в 2.5 с;
   тот же запасной режим работает, пока поток переподключается. У адаптера
@@ -1239,8 +1204,8 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   останавливает сервис и закрывает соединение до следующего открытия
   приложения. На Android 13+ нужно разрешение на уведомления — без него всё
   остальное работает, просто без оповещений.
-- **Auto-compact** требует харнесс с возможностью `slashCommands` (Bionic) и
-  устройство с правом `send`; иначе кнопка скрыта. Срабатывает только когда
+- **Auto-compact** требует харнесс с возможностью `slashCommands` (Bionic и
+  все CLI-адаптеры) и устройство с правом `send`; иначе кнопка скрыта. Срабатывает только когда
   сессия свободна и контекст достиг порога, один раз на пересечение порога, а
   после ошибки ждёт 60 секунд.
 - **Оверлей:** только с адаптером Bionic (CDP) и только пока удалённое
@@ -1278,8 +1243,9 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   выбранный уровень уходит как `reasoning_effort`. Например, DeepSeek API:
   `--harness openai --openai-base https://api.deepseek.com/v1 --openai-key sk-...`.
 - **Адаптер CLI:** один процесс на задачу (задача в stdin и в
-  `POCKETHARNESS_PROMPT`); память диалога зависит от команды. Есть очередь и
-  вложения; нет подтверждений и списка моделей.
+  `POCKETHARNESS_PROMPT`); память диалога зависит от команды. Есть очередь,
+  вложения, проекты (папки), перенос чатов, `/compact` (суммаризация шлюзом)
+  и `/rename`; нет подтверждений, списка моделей и шторки режима shell.
 - **Адаптеры Claude / Codex:** один процесс CLI на задачу (пока ход идёт,
   задачи встают в очередь шлюза; Stop убивает дерево процессов). Диалог
   продолжается через id сессии CLI (`--resume` / `codex exec resume`). У Claude
@@ -1291,8 +1257,11 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   `-c model_reasoning_effort`). Есть очередь и вложения; карточки подтверждений
   работают через хук `PermissionRequest` каждого CLI (см. *Approvals на телефоне
   для CLI-харнессов* ниже) — интерактивные инструменты вроде `AskUserQuestion`
-  сразу отклоняются; проектов нет; чаты лежат в
-  `~/.pocketharness/adapters/<id>.json`.
+  сразу отклоняются. Проекты — это папки на ПК (при переносе чата id сессии
+  сохраняется; перенос в другую папку начинает новую сессию CLI с дайджестом
+  прошлого диалога), режимы shell и слэш-команды работают как описано выше,
+  картинки из результатов инструментов открываются в просмотрщике. Чаты лежат
+  в `~/.pocketharness/adapters/<id>.json`.
   Оба CLI работают с правами пользователя ПК — `--claude-permission-mode
   acceptEdits` (по умолчанию) разрешает Claude править файлы в рабочей папке.
 - **Адаптеры DeepSeek Harness / Antigravity / Gemini / Qwen / OpenCode:** один
@@ -1302,12 +1271,17 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   `agy --input-format stream-json`, `gemini --output-format stream-json`,
   `qwen --output-format stream-json`, `opencode run --format json`; у
   Antigravity есть `--agy-arg-prompt` для режима `-p`). Есть очередь и
-  вложения; нет проектов и карточек подтверждений. Список моделей есть у
-  Antigravity (`agy models`) и OpenCode (`opencode models`), у Gemini/Qwen —
-  если заданы `--gemini-model`/`--gemini-models` или
-  `--qwen-model`/`--qwen-models`; reasoning — у Antigravity
-  (`--agy-effort`). Выбор модели для `dsh` остаётся в настройках самого `dsh`.
-  Чаты — в `~/.pocketharness/adapters/<id>.json`.
+  вложения; проекты — это папки на ПК (с переносом чатов), слэш-команды
+  (`/compact`, `/rename`) работают через шлюз, картинки из результатов
+  инструментов открываются в просмотрщике; карточек подтверждений нет. Режимы
+  shell есть у Antigravity, Gemini и Qwen; у DeepSeek Harness и OpenCode нет
+  надёжного флага прав, на который их можно отобразить. Собственный
+  `/compress` Gemini CLI в headless-режиме не работает, поэтому `/compact`
+  там суммаризирует шлюз. Список моделей есть у Antigravity (`agy models`) и
+  OpenCode (`opencode models`), у Gemini/Qwen — если заданы
+  `--gemini-model`/`--gemini-models` или `--qwen-model`/`--qwen-models`;
+  reasoning — у Antigravity (`--agy-effort`). Выбор модели для `dsh` остаётся в
+  настройках самого `dsh`. Чаты — в `~/.pocketharness/adapters/<id>.json`.
 - **Поиск в локальной сети** требует UDP на том же номере порта, что и HTTP, и
   работает в одном broadcast-домене; роутеры и телефоны, режущие broadcast,
   могут скрыть ПК — введите адрес вручную. Одноразовые коды привязки
@@ -1347,7 +1321,7 @@ bridge/
     opencode.mjs          OpenCode CLI (run --format json, модели из opencode models, -f вложения)
     openai.mjs            OpenAI-совместимый /v1/chat/completions (extra body, reasoning)
     cli.mjs               универсальная консольная команда
-    agentcli.mjs          общий раннер CLI-харнессов: процесс на задачу, JSONL, очередь, вложения, reasoning, interrupt
+    agentcli.mjs          общий раннер CLI-харнессов: процесс на задачу, JSONL, очередь, вложения, reasoning, interrupt, проекты (папки), перенос чатов с дайджестом, слэш-команды (/compact, /rename), картинки из инструментов
     store.mjs, errors.mjs общие помощники (JSON-хранилище чатов, ошибки)
   auth.mjs                пароль (scrypt), запросы доступа, устройства, ключи устройств из мастер-ключа, scopes, rate limit
   control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode, меню команд «/»)
@@ -1366,7 +1340,7 @@ bridge/
   audit.mjs               JSONL-журнал аудита безопасности (~/.pocketharness/audit.jsonl, кольцо в памяти, форматирование)
   admin.html              локальная админ-страница http://127.0.0.1:8787/admin (устройства, запросы, журнал безопасности)
   start-bridge.cmd        запуск в Windows
-  test/                   тесты node --test + mock OpenAI / CLI / Claude / Codex (net.test.mjs: слушатели, правила netsh, условия)
+  test/                   тесты node --test + mock OpenAI / CLI / Claude / Codex (parity.test.mjs: CLI-харнессы на уровне Bionic; net.test.mjs: слушатели, правила netsh, условия)
 scripts/
   start-bionic-debug.cmd  запуск Bionic с --remote-debugging-port=9222
   bionic-debug.ps1        проверка CDP, освобождение порта от adb, перезапуск Bionic, -Json для приложения
@@ -1436,10 +1410,12 @@ close()
 ```
 
 Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
-open, files, eval, queue, attachments, shellMode, slashCommands, billing`. Шлюз отклоняет неподдерживаемые действия с
-`not_supported`, приложение скрывает недоступные элементы. `openai.mjs` и
-`cli.mjs` — короткие шаблоны; в `store.mjs` общее JSON-хранилище чатов и
-постраничная нарезка.
+open, files, eval, queue, attachments, shellMode, slashCommands, billing,
+moveSession, createProject`. Шлюз отклоняет неподдерживаемые действия с
+`not_supported`, приложение скрывает недоступные элементы. `openai.mjs` —
+короткий шаблон обычного чата; CLI-харнессы используют общий `agentcli.mjs`,
+который добавляет очередь, проекты, перенос чатов, слэш-команды и картинки.
+В `store.mjs` — общее JSON-хранилище чатов и постраничная нарезка.
 
 ## Разработка
 

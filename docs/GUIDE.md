@@ -28,18 +28,25 @@ node bridge/bridge.mjs --harness <id>
 | Auto-detect | `auto` | Finds what is installed on the PC (CLI or Bionic, otherwise a local OpenAI server); the gateway log shows the pick: `[auto] harness: <id>` |
 | LM Studio Bionic | `bionic` | Start Bionic with `--remote-debugging-port=9222` (or `scripts\start-bionic-debug.cmd`) for control; without it the app is view-only. |
 | OpenAI-compatible API (LM Studio Server, Ollama, vLLM…) | `openai` | `--openai-base http://127.0.0.1:1234/v1` (`--openai-key` if needed) |
-| Claude Code CLI | `claude` | `claude` installed and logged in; optional `--claude-cwd`, `--claude-model`, `--claude-permission-mode` |
-| OpenAI Codex CLI | `codex` | `codex` installed and logged in; optional `--codex-cwd`, `--codex-model`, `--codex-models` |
+| Claude Code CLI | `claude` | `claude` installed and logged in; optional `--claude-cwd`, `--claude-model`, `--claude-models`, `--claude-effort` |
+| OpenAI Codex CLI | `codex` | `codex` installed and logged in; optional `--codex-cwd`, `--codex-model`, `--codex-models`, `--codex-reasoning-effort` |
 | DeepSeek Harness CLI | `deepseek` | `dsh` installed and configured; optional `--dsh-cwd`, `--dsh-permission-mode`, `--dsh-approval-policy` |
-| Google Antigravity CLI | `antigravity` | `agy` installed and logged in; optional `--agy-cwd`, `--agy-model`, `--agy-effort` |
-| Gemini CLI | `gemini` | `gemini` installed and logged in; optional `--gemini-cwd`, `--gemini-model`, `--gemini-approval-mode` |
-| Qwen Code CLI | `qwen` | `qwen` installed and logged in; optional `--qwen-cwd`, `--qwen-model`, `--qwen-approval-mode` |
+| Google Antigravity CLI | `antigravity` | `agy` installed and logged in; optional `--agy-cwd`, `--agy-model`, `--agy-effort`, `--agy-mode`, `--agy-skip-permissions` |
+| Gemini CLI | `gemini` | `gemini` installed and logged in; optional `--gemini-cwd`, `--gemini-model`, `--gemini-models`, `--gemini-approval-mode` |
+| Qwen Code CLI | `qwen` | `qwen` installed and logged in; optional `--qwen-cwd`, `--qwen-model`, `--qwen-models`, `--qwen-approval-mode` |
 | OpenCode CLI | `opencode` | `opencode` installed and configured; optional `--opencode-cwd`, `--opencode-model`, `--opencode-thinking` |
 | Any command-line agent | `cli` | `--cli-command "my-agent --flag"`, optional `--cli-cwd` |
 
 `node bridge/bridge.mjs --list-harnesses` prints the list. Adapters other than
 `bionic` store their chats in `~/.pocketharness/adapters/<id>.json` — pick
 *Chats* in the app and press **New Chat**.
+
+Every CLI harness gives the phone the same actions as Bionic: projects are
+folders on the PC, chats move between them, `/` opens the command list
+(`/compact`, `/rename`), the shell-mode sheet maps onto each CLI's permission
+flags (Claude, Codex, Antigravity, Gemini, Qwen) and images from tool results
+open in the viewer. `/compact` runs natively in Claude Code and as gateway
+summarisation in the other CLIs. Details: [README](../README.md#2-choose-a-harness).
 
 ## 2. PC — password and pairing code
 

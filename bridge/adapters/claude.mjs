@@ -11,21 +11,61 @@
  * The CLI keeps the conversation; the adapter stores the Claude session id
  * (from init/result) and passes --resume <id> on the next prompt.
  * Optional: --effort <low|medium|high|max> (reasoning levels), extra args.
- * Capabilities: view, send, interrupt, models, reasoning, newChat,
- * attachments, queue.
+ *
+ * Shell mode (off | manualReview | autoReview | allowAll) maps onto Claude's
+ * --permission-mode: plan | default | acceptEdits | bypassPermissions.
+ * Headless slash commands: the init event lists the commands Claude accepts
+ * in -p mode (`slash_commands`); those the adapter knows are offered on the
+ * phone and run by sending "/command" as the prompt (this is how /compact
+ * keeps working).
+ * Capabilities: view, send, interrupt, approvals, models, reasoning, newChat,
+ * open, files, queue, attachments, shellMode, slashCommands, moveSession,
+ * createProject.
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, truncate, collapseWs } from './agentcli.mjs';
+import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, truncate, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
 export const CLAUDE_MODELS = ['sonnet', 'opus', 'haiku'];
 export const CLAUDE_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 export const CLAUDE_DEFAULT_PERMISSION_MODE = 'acceptEdits';
 export const CLAUDE_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// Bionic shell-approval policy -> Claude Code --permission-mode.
+export const CLAUDE_SHELL_MODES = Object.freeze({
+  off: 'plan',
+  manualReview: 'default',
+  autoReview: 'acceptEdits',
+  allowAll: 'bypassPermissions',
+});
+
+/** The Bionic shell mode that matches a configured --claude-permission-mode. */
+export function claudeShellModeDefault(permissionMode) {
+  for (const [mode, pm] of Object.entries(CLAUDE_SHELL_MODES)) {
+    if (pm === permissionMode) return mode;
+  }
+  return 'autoReview';
+}
+
+// Claude Code commands that work in -p (headless) mode. The live list comes
+// from the init event; this catalogue adds labels and descriptions.
+export const CLAUDE_SLASH_CATALOG = Object.freeze({
+  clear: { label: 'Clear', description: 'Start a new conversation with empty context' },
+  context: { label: 'Context', description: "Show what's filling the context window" },
+  usage: { label: 'Usage', description: 'Show session cost, plan limits and stats', aliases: ['/cost', '/stats'] },
+  init: { label: 'Init', description: 'Write a starter CLAUDE.md for this repository' },
+  'code-review': { label: 'Code Review', description: 'Review the current diff or a PR for bugs', aliases: ['/review'] },
+  'security-review': { label: 'Security Review', description: 'Review the branch changes for security problems' },
+  mcp: { label: 'MCP', description: 'List MCP servers and their status' },
+  doctor: { label: 'Doctor', description: 'Check the Claude Code setup and health' },
+});
+
+// Used before the first run reports the live slash_commands list.
+export const CLAUDE_SLASH_FALLBACK = ['clear', 'context', 'usage', 'init', 'code-review', 'security-review', 'mcp'];
 
 export function buildClaudeArgs({ model = '', permissionMode = CLAUDE_DEFAULT_PERMISSION_MODE, resumeId = '', effort = '', extraArgs = [], settingsPath = '' } = {}) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
@@ -53,6 +93,7 @@ export function claudeOnEvent(ev, api) {
   const type = ev && ev.type;
   if (type === 'system') {
     if (typeof ev.session_id === 'string' && ev.session_id) api.setResumeId(ev.session_id);
+    if (Array.isArray(ev.slash_commands)) api.setSlashCommands(ev.slash_commands);
     return;
   }
   if (type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
@@ -89,7 +130,8 @@ export function claudeOnEvent(ev, api) {
       const callId = c.tool_use_id || '';
       const text = toolResultText(c.content);
       const isError = !!c.is_error;
-      const result = makeToolResult({ id: callId, text, isError });
+      const images = api.storeImages(imagesFromContent(c.content));
+      const result = makeToolResult({ id: callId, text, isError, images });
       if (!api.attachResult(callId, result)) {
         const call = makeToolCall({ id: callId, name: 'tool', title: 'tool result' });
         call.result = result;
@@ -161,7 +203,7 @@ export function createClaudeAdapter({
   return createAgentCliAdapter({
     id: 'claude',
     name: 'Claude Code',
-    description: 'Claude Code CLI (claude -p --output-format stream-json): tools, model choice, reasoning effort, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'Claude Code CLI (claude -p --output-format stream-json): tools, model choice, reasoning effort, shell approval modes, headless slash commands (/compact, /init, /review…), conversation resume, projects, queue, attachments and remote approvals.',
     command: command || 'claude',
     cwd,
     timeoutMs,
@@ -174,9 +216,18 @@ export function createClaudeAdapter({
     defaultReasoning: effort || '',
     enableAttachments: true,
     enableQueue: true,
+    shellModeDefault: claudeShellModeDefault(mode),
+    slash: {
+      compact: { style: 'native', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation to free up context' },
+      rename: true,
+      liveCatalog: CLAUDE_SLASH_CATALOG,
+      liveFallback: CLAUDE_SLASH_FALLBACK,
+    },
     offlineHint: 'is the Claude Code CLI installed and logged in? (--claude-command)',
     dataInfo: `Claude Code CLI: ${command || 'claude'}${cwd ? ` · cwd ${cwd}` : ''} · permission mode: ${mode}${approvalsOn ? ' · approvals: phone' : ''}`,
-    buildArgs: ({ model: m, reasoning, resumeId }) => buildClaudeArgs({ model: m, permissionMode: mode, resumeId, effort: reasoning || '', extraArgs, settingsPath }),
+    buildArgs: ({ model: m, reasoning, resumeId, shellMode }) => buildClaudeArgs({
+      model: m, permissionMode: CLAUDE_SHELL_MODES[shellMode] || mode, resumeId, effort: reasoning || '', extraArgs, settingsPath,
+    }),
     enableApprovals: approvalsOn, approvalUrl, approvalToken,
     onEvent: claudeOnEvent,
     log,

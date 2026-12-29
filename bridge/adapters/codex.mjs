@@ -18,8 +18,15 @@
  * Reasoning effort: newer Codex builds accept `codex exec --effort <level>`
  * (detected once via `codex exec --help`); older ones get
  * `-c model_reasoning_effort=<level>`.
- * Capabilities: view, send, interrupt, (models), reasoning, newChat,
- * attachments, queue.
+ *
+ * Shell mode (off | manualReview | autoReview | allowAll) maps onto Codex
+ * exec flags: --sandbox read-only | workspace-write, --sandbox
+ * danger-full-access and -a on-request | never. autoReview keeps the CLI's
+ * own default (no sandbox/approval flags unless the phone approval hook is
+ * active). /compact is done by the gateway (summarise + fresh session).
+ * Capabilities: view, send, interrupt, approvals, models, reasoning, newChat,
+ * open, files, queue, attachments, shellMode, slashCommands, moveSession,
+ * createProject.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -30,7 +37,16 @@ import { newId } from './store.mjs';
 
 export const CODEX_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-export function buildCodexArgs({ model = '', resumeId = '', effort = '', effortFlag = false, extraArgs = [], hooksOverride = '' } = {}) {
+// Bionic shell-approval policy -> Codex exec sandbox / approval flags.
+export const CODEX_SHELL_MODES = Object.freeze({
+  off: { sandbox: 'read-only' },
+  manualReview: { sandbox: 'workspace-write', approval: 'on-request' },
+  autoReview: {},
+  allowAll: { sandbox: 'danger-full-access', approval: 'never' },
+});
+export const CODEX_DEFAULT_SHELL_MODE = 'autoReview';
+
+export function buildCodexArgs({ model = '', resumeId = '', effort = '', effortFlag = false, extraArgs = [], hooksOverride = '', sandbox = '', approval = '' } = {}) {
   const args = ['exec'];
   if (resumeId) args.push('resume', resumeId);
   args.push('--json', '--skip-git-repo-check');
@@ -40,8 +56,11 @@ export function buildCodexArgs({ model = '', resumeId = '', effort = '', effortF
     // survives cmd.exe / sh argument splitting unchanged.
     args.push('-c', `hooks.PermissionRequest=${hooksOverride}`);
     args.push('--dangerously-bypass-hook-trust');
-    args.push('-a', 'on-request');
   }
+  // With the phone approval hook active Codex must be allowed to ask first.
+  const approvalMode = approval || (hooksOverride ? 'on-request' : '');
+  if (approvalMode) args.push('-a', approvalMode);
+  if (sandbox) args.push('--sandbox', sandbox);
   if (effort) {
     if (effortFlag) args.push('--effort', effort);
     else args.push('-c', `model_reasoning_effort="${effort}"`);
@@ -272,7 +291,7 @@ export function createCodexAdapter({
   return createAgentCliAdapter({
     id: 'codex',
     name: 'OpenAI Codex CLI',
-    description: 'OpenAI Codex CLI (codex exec --json): shell commands, file edits, reasoning, effort, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'OpenAI Codex CLI (codex exec --json): shell commands, file edits, reasoning, effort, shell approval modes, slash commands (/compact, /rename), conversation resume, projects, queue, attachments and remote approvals. Chats are stored locally by the gateway.',
     command: cmd,
     cwd,
     timeoutMs,
@@ -285,9 +304,20 @@ export function createCodexAdapter({
     defaultReasoning: effort || '',
     enableAttachments: true,
     enableQueue: true,
+    shellModeDefault: CODEX_DEFAULT_SHELL_MODE,
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     offlineHint: 'is the Codex CLI installed and logged in? (--codex-command)',
     dataInfo: `Codex CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${useEffortFlag ? ' · --effort' : ' · -c model_reasoning_effort'}${approvalsOn ? ' · approvals: phone' : ''}`,
-    buildArgs: ({ model: m, reasoning, resumeId }) => buildCodexArgs({ model: m, resumeId, effort: reasoning || '', effortFlag: useEffortFlag, extraArgs, hooksOverride }),
+    buildArgs: ({ model: m, reasoning, resumeId, shellMode }) => {
+      const sm = CODEX_SHELL_MODES[shellMode] || {};
+      return buildCodexArgs({
+        model: m, resumeId, effort: reasoning || '', effortFlag: useEffortFlag, extraArgs, hooksOverride,
+        sandbox: sm.sandbox || '', approval: sm.approval || (hooksOverride ? 'on-request' : ''),
+      });
+    },
     enableApprovals: approvalsOn && !!hooksOverride, approvalUrl, approvalToken,
     onEvent: codexOnEvent,
     log,

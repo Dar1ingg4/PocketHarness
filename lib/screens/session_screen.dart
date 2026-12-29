@@ -862,7 +862,7 @@ class _SessionScreenState extends State<SessionScreen> {
       } else if (cmd.id == 'rename') {
         _toast(r.verified ? 'Renamed this chat to “$args”' : 'Rename requested');
       } else {
-        _toast('${cmd.label}: command sent to Bionic');
+        _toast('${cmd.label}: command sent');
       }
       await Future<void>.delayed(const Duration(milliseconds: 500));
       _poll();

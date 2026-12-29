@@ -20,11 +20,14 @@
  * `-s <id>` so the next prompt continues the conversation. Attachments are
  * passed with `-f <path>` (and also listed in the prompt text).
  * Models come from `opencode models` (probed once, refreshed lazily).
- * Capabilities: view, send, interrupt, models, newChat, attachments, queue.
+ * /compact (gateway summarisation) and /rename are offered as slash commands;
+ * projects are folders on the PC where opencode runs.
+ * Capabilities: view, send, interrupt, models, newChat, open, files, queue,
+ * attachments, slashCommands, moveSession, createProject.
  */
 
 import { spawnSync } from 'node:child_process';
-import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs } from './agentcli.mjs';
+import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
 export function buildOpenCodeArgs({
@@ -111,7 +114,8 @@ export function opencodeOnEvent(ev, api) {
     let errText = '';
     if (st.error != null) errText = typeof st.error === 'string' ? st.error : (st.error.message || (st.error.data && (st.error.data.message || st.error.data.error)) || valueToText(st.error));
     const call = makeToolCall({ id: callId, name, title: `${name}${hint ? ` ${collapseWs(hint)}` : ''}`, paramsText: JSON.stringify(input) });
-    call.result = makeToolResult({ id: callId, text: [out, errText].filter((x) => x && String(x).trim()).join('\n'), isError: st.status === 'error' || st.error != null });
+    const images = api.storeImages(imagesFromContent(st.attachments ? [st.output, st.attachments] : st.output));
+    call.result = makeToolResult({ id: callId, text: [out, errText].filter((x) => x && String(x).trim()).join('\n'), isError: st.status === 'error' || st.error != null, images });
     api.append({ kind: 'assistant', id: newId(), segments: [{ type: 'toolCall', call }], model: null, at: Date.now() });
     return;
   }
@@ -155,7 +159,7 @@ export function createOpenCodeAdapter({
   return createAgentCliAdapter({
     id: 'opencode',
     name: 'OpenCode CLI',
-    description: 'OpenCode CLI (opencode run --format json): answers, reasoning, tool calls, model choice, session resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'OpenCode CLI (opencode run --format json): answers, reasoning, tool calls, model choice, slash commands (/compact, /rename), session resume, projects, queue and attachments. Chats are stored locally by the gateway.',
     command: cmd,
     cwd,
     timeoutMs,
@@ -166,6 +170,10 @@ export function createOpenCodeAdapter({
     defaultModel: model || '',
     enableAttachments: true,
     enableQueue: true,
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     promptVia: 'stdin',
     modelsProvider: refresh,
     offlineHint: 'is the OpenCode CLI installed and logged in? (opencode; --opencode-command)',

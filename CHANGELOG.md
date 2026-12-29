@@ -6,6 +6,54 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 
 ## Unreleased
 
+### CLI harnesses at Bionic parity
+
+- **Projects, chat moves and project creation for every CLI harness.** Claude,
+  Codex, DeepSeek Harness, Antigravity, Gemini, Qwen, OpenCode and the generic
+  CLI now treat projects as folders on the PC: **New project** takes a name and
+  an optional working folder (an empty field means the gateway's folder) and
+  **Move** moves a chat between projects with the same sheet as with Bionic —
+  the chat keeps its id. A move to another folder starts a fresh CLI session
+  and puts a short digest of the previous conversation in front of the next
+  prompt, so the agent does not lose the thread when the working directory
+  changes; another project with the same folder keeps resuming as before.
+- **Shell approval modes where the CLI has them.** The shell-mode sheet works
+  with Claude Code (`--permission-mode`: off → plan, manualReview → default,
+  autoReview → acceptEdits, allowAll → bypassPermissions), Codex
+  (`--sandbox` / `-a`: off → read-only, manualReview → workspace-write +
+  on-request, autoReview → the CLI default, allowAll → danger-full-access +
+  never), Antigravity (`--mode` / `--dangerously-skip-permissions`), Gemini
+  and Qwen (`--approval-mode`: off → plan, manualReview → default, autoReview
+  → auto_edit, allowAll → yolo). DeepSeek Harness, OpenCode and the generic
+  CLI do not claim `shellMode` — there is no reliable flag to map it onto.
+- **Slash commands everywhere except the OpenAI-compatible API.** `/` opens
+  the command list with `/compact` and `/rename`; Claude Code also reports its
+  own headless commands (`/clear`, `/context`, `/usage`, `/init`, `/review`,
+  `/security-review`, `/mcp`, `/doctor`), read live from the CLI's `init`
+  event. `/compact` runs as Claude's own headless command and as gateway
+  summarisation for the other CLIs (a digest goes into the next prompt and a
+  new CLI session starts; the summary itself is not added to the transcript).
+  `/rename <new name>` works locally for every harness. **Auto-compact** now
+  works with the CLI harnesses too, and the command toast says "command sent"
+  instead of naming one harness.
+- **Images from tool results** in CLI transcripts are stored in the session's
+  media folder and served through `/api/projects/:pid/files/:key`, so they open
+  in the image viewer like in Bionic and keep working after a chat is moved.
+- **Open from the phone** (`POST /api/control/open`) is available for all CLI
+  harnesses; the session metadata now carries the working folder.
+- **What stays harness-specific:** usage limits (`billing`) and `eval` remain
+  Bionic-only; approval cards stay with Claude Code and Codex CLI
+  (`PermissionRequest` hooks); the OpenAI-compatible adapter is unchanged
+  (plain chat, no queue, projects or slash commands).
+- **Desktop app:** the harness catalogue on the Harnesses page shows the new
+  capabilities, descriptions and flags.
+- **Docs:** README and the setup guide (EN/RU) have the new adapter table,
+  options and honest limits; the Gemini/Qwen/DeepSeek/Antigravity sections
+  lost their broken double-spaced formatting.
+- **Tests:** `bridge/test/parity.test.mjs` covers Claude, Codex and the generic
+  CLI paths — projects, moves with the handoff digest, shell modes, slash
+  commands, `/compact`, images and `open`.
+
 ### Startup
 
 - **No automatic connection at app start.** Launching the app no longer signs

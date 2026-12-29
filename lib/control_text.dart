@@ -86,6 +86,8 @@ String controlErrorText(String? code, {String fallback = 'Something went wrong'}
       return 'Could not move the chat. Try again.';
     case 'destination_not_found':
       return 'The destination project was not found on the PC.';
+    case 'project_not_found':
+      return 'The project was not found on the PC.';
     case 'session_not_found':
       return 'The chat was not found on the PC. Refresh the list.';
     case 'create_project_failed':

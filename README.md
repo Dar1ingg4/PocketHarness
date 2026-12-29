@@ -388,21 +388,39 @@ Ten adapters ship in the box, plus `auto`, which picks one for your PC:
 
 | Adapter | What it talks to | Capabilities |
 | --- | --- | --- |
-| `auto` | Auto-detect: the first harness installed on the PC (an explicit CLI command → Bionic data → CLI on PATH → local OpenAI-compatible server) | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
+| `auto` | Auto-detect: the first harness installed on the PC (an explicit CLI command → Bionic data → CLI on PATH → local OpenAI-compatible server) | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
 | `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands, billing, moveSession, createProject` |
-| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): reasoning, text, tool calls, model choice, conversation resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
-| `codex` | OpenAI Codex CLI (`codex exec --json`): reasoning, messages, shell commands, file changes, conversation resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, attachments, queue` |
-| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): reasoning, text, tool calls with results, session resume | `view, send, interrupt, newChat, attachments, queue` |
-| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): text, tool steps, models from `agy models`, effort, conversations | `view, send, interrupt, models, reasoning, newChat, attachments, queue` |
-| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): answers, tool calls, resume | `view, send, interrupt, models, newChat, attachments, queue` |
-| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): answers, reasoning, tool calls, resume | `view, send, interrupt, models, newChat, attachments, queue` |
-| `opencode` | OpenCode CLI (`opencode run --format json`): text, reasoning, tool calls, models from `opencode models`, session resume, `-f` attachments | `view, send, interrupt, models, newChat, attachments, queue` |
+| `claude` | Claude Code CLI (`claude -p --output-format stream-json`): reasoning, text, tool calls, model choice, effort, shell approval modes, headless slash commands, projects (folders), tool images, resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `codex` | OpenAI Codex CLI (`codex exec --json`): reasoning, messages, shell commands, file edits, shell approval modes, `/compact` and `/rename`, projects (folders), resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): reasoning, text, tool calls with results, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
+| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): text, tool steps, models from `agy models`, effort, shell approval modes, `/compact` and `/rename`, projects (folders) | `view, send, interrupt, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): answers, tool calls, shell approval modes, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): answers, reasoning, tool calls, shell approval modes, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `opencode` | OpenCode CLI (`opencode run --format json`): text, reasoning, tool calls, models from `opencode models`, `/compact` and `/rename`, projects (folders), resume, `-f` attachments | `view, send, interrupt, models, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
 | `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
-| `cli` | A generic command-line harness: prompt on stdin, stdout is the answer | `view, send, interrupt, newChat, attachments, queue` |
+| `cli` | A generic command-line harness: prompt on stdin, stdout is the answer; `/compact` and `/rename`, projects (folders), queue and attachments | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
 
 `/api/health` and `/api/harness` report the active harness and its
 capabilities; the app uses them to hide controls the harness does not support
 (for example, the model chip disappears for the `cli` adapter).
+
+**CLI harnesses at Bionic parity.** Every CLI adapter — Claude, Codex,
+DeepSeek Harness, Antigravity, Gemini, Qwen, OpenCode and the generic command —
+gets the same actions as the Bionic adapter, so the phone UI is the same
+whichever one runs: projects are folders on the PC (**New project** takes a
+name and a folder, the default project uses the gateway's working folder),
+chats move between projects with the same **Move** sheet, `/` opens the command
+list (with `/compact`), **Auto-compact** works, the shell-approval sheet maps
+the four policies onto each CLI's own permission flags, tool-result images from
+the transcript open in the viewer, and the attachment picker works the same.
+What genuinely differs: `billing` and `eval` exist only for Bionic; approval
+cards only for Claude Code and Codex CLI; shell modes are not offered for
+DeepSeek Harness, OpenCode and the generic CLI (those CLIs have no reliable
+permission flag to map onto); `/compact` runs as Claude Code's own headless
+command there and as gateway summarisation (a short digest of the chat is fed
+into the next prompt and a fresh CLI session starts) for the other CLIs;
+moving a chat to a project with another folder also starts a fresh CLI session
+with a handoff digest of the previous conversation.
 
 ## Screenshots
 
@@ -584,8 +602,19 @@ node bridge/bridge.mjs --harness claude --claude-model sonnet --claude-permissio
 ```
 
 - Options: `--claude-command <cmd>` (default `claude`), `--claude-cwd <dir>`,
-  `--claude-model <name>`, `--claude-permission-mode default|acceptEdits|plan|bypassPermissions`
-  (default `acceptEdits`), `--claude-timeout <sec>`.
+  `--claude-model <name>`, `--claude-models a,b,c` (list shown in the app
+  picker, default `sonnet,opus,haiku`), `--claude-permission-mode default|acceptEdits|plan|bypassPermissions`
+  (default `acceptEdits`), `--claude-effort low|medium|high|xhigh|max`,
+  `--claude-extra-arg <arg>`, `--claude-timeout <sec>`.
+- Parity with Bionic: projects are folders (`--claude-cwd` is the default
+  project), chats move between projects, the shell-mode sheet maps onto
+  `--permission-mode` (`off` → plan, `manualReview` → default, `autoReview` →
+  acceptEdits, `allowAll` → bypassPermissions), `/` lists Claude's own headless
+  commands (the list is refreshed from the CLI's `init` event: `/compact`,
+  `/clear`, `/context`, `/usage`, `/init`, `/review`, `/security-review`,
+  `/mcp`, `/doctor`) and `/compact` runs natively, `/rename` works locally,
+  images from tool results open in the viewer. Approval cards come from the
+  `PermissionRequest` hook.
 - The CLI must be installed and logged in on the PC; chats are stored in
   `~/.pocketharness/adapters/claude.json`.
 </details>
@@ -603,7 +632,17 @@ node bridge/bridge.mjs --harness codex --codex-model gpt-5-codex
 ```
 
 - Options: `--codex-command <cmd>` (default `codex`), `--codex-cwd <dir>`,
-  `--codex-model <name>`, `--codex-timeout <sec>`.
+  `--codex-model <name>`, `--codex-models a,b,c` (list shown in the app
+  picker), `--codex-reasoning-effort low|medium|high|xhigh|max`,
+  `--codex-extra-arg <arg>`, `--codex-timeout <sec>`.
+- Parity with Bionic: projects are folders, chats move between projects, the
+  shell-mode sheet maps onto `--sandbox` / `-a` (`off` → `--sandbox read-only`,
+  `manualReview` → `--sandbox workspace-write -a on-request`, `autoReview` →
+  the CLI default, `allowAll` → `--sandbox danger-full-access -a never`), `/`
+  lists `/compact` and `/rename`; `/compact` is summarised by the gateway (a
+  digest goes into the next prompt and a fresh CLI session starts), `/rename`
+  works locally, images from tool results open in the viewer. Approval cards
+  come from the `PermissionRequest` hook.
 - The CLI must be installed and logged in on the PC; chats are stored in
   `~/.pocketharness/adapters/codex.json`.
 </details>
@@ -624,229 +663,132 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
   env `POCKETHARNESS_CLI_TIMEOUT`).
 - Stop/interrupt kills the whole process tree. A non-zero exit code is shown as
   an error block in the transcript.
+- Supports the queue, attachments, projects (folders), chat moves, `/compact`
+  (gateway summarisation) and `/rename`. No shell-mode sheet.
 - Chats are stored in `~/.pocketharness/adapters/cli.json`. The command is
   started fresh for every prompt, so keep conversation state inside the command
   if you need it.
 </details>
 
 <details>
-
 <summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
 
-
-
 Runs `dsh --profile headless --json` for every prompt (the prompt goes to
-
 stdin) and parses its NDJSON events: reasoning, text, tool calls with results,
-
 the session (`--session-id` continues the conversation), step statuses and the
-
 final result. Model and permissions are configured in `dsh` itself.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
-
 node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write --dsh-approval-policy never
-
 ```
-
-
 
 - Options: `--dsh-command <cmd>` (default `dsh`), `--dsh-cwd <dir>`,
-
   `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
-
   `--dsh-add-dir <dir>` (repeatable), `--dsh-extra-arg <arg>` (repeatable),
-
   `--dsh-timeout <sec>`.
-
-- Supports the send queue, attachments (phone uploads and host storage) and
-
-  Stop.
-
+- Supports the send queue, attachments (phone uploads and host storage),
+  projects (folders), chat moves, `/compact` and `/rename`, tool images and
+  Stop. No shell-mode sheet — permissions stay configured in `dsh`.
 - Chats live in `~/.pocketharness/adapters/deepseek.json`.
-
 </details>
 
-
-
 <details>
-
 <summary><b>Google Antigravity CLI</b> (<code>--harness antigravity</code>)</summary>
 
-
-
 Runs `agy --input-format stream-json --output-format stream-json`, sends the
-
 prompt as a JSON user event on stdin and parses the `init` / `step_update` /
-
 `result` stream: text (deltas are joined), tool steps with results, turn
-
 duration and usage. Models come from `agy models` (refreshed when the app opens
-
 the model picker); the conversation continues by its id (`--conversation`).
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness antigravity --agy-cwd D:\repo
-
 node bridge/bridge.mjs --harness antigravity --agy-model gemini-4-neon-high --agy-effort high --agy-mode accept-edits
-
 ```
-
-
 
 - Options: `--agy-command <cmd>` (default `agy`), `--agy-cwd <dir>`,
-
   `--agy-model <slug>`, `--agy-effort low|medium|high|xhigh|max`,
-
   `--agy-mode <mode>`, `--agy-add-dir <dir>`, `--agy-skip-permissions`,
-
   `--agy-arg-prompt` (pass the prompt as a `-p` argument instead of
-
   stream-json), `--agy-extra-arg <arg>`, `--agy-timeout <sec>`.
-
-- Supports the model and reasoning pickers, the send queue, attachments and
-
-  Stop.
-
+- Supports the model and reasoning pickers, the send queue, attachments,
+  projects (folders), chat moves, `/compact` and `/rename`, tool images and
+  Stop. The shell-mode sheet maps onto `--mode` (`off` → plan, `manualReview` →
+  accept-edits, `autoReview` → auto, `allowAll` → `--dangerously-skip-permissions`).
 </details>
 
-
-
 <details>
-
 <summary><b>Gemini CLI</b> (<code>--harness gemini</code>)</summary>
 
-
-
 Runs `gemini --output-format stream-json` (the prompt goes to stdin, which is
-
 the CLI's headless mode) and parses `init` / `message` / `tool_use` /
-
 `tool_result` / `error` / `result` events: answer deltas are joined, tool calls
-
 are shown with results, usage and duration go into the turn summary. The
-
 conversation continues with `--resume <session_id>`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness gemini --gemini-cwd D:\repo
-
 node bridge/bridge.mjs --harness gemini --gemini-model gemini-2.5-pro --gemini-approval-mode auto_edit
-
 ```
-
-
 
 - Options: `--gemini-command <cmd>` (default `gemini`), `--gemini-cwd <dir>`,
-
   `--gemini-model <name>`, `--gemini-models a,b,c` (list offered in the app),
-
   `--gemini-approval-mode default|auto_edit|yolo|plan` (default `yolo`),
-
   `--gemini-include-dir <dir>`, `--gemini-extra-arg <arg>`,
-
   `--gemini-timeout <sec>`.
-
 - Supports the model picker (when `--gemini-model`/`--gemini-models` are set),
-
-  the send queue, attachments and Stop.
-
+  the send queue, attachments, projects (folders), chat moves, `/compact` and
+  `/rename`, tool images and Stop. The shell-mode sheet maps onto
+  `--approval-mode` (`off` → plan, `manualReview` → default, `autoReview` →
+  auto_edit, `allowAll` → yolo). Gemini CLI's own `/compress` does not run in
+  headless mode, so `/compact` is summarised by the gateway instead.
 </details>
 
-
-
 <details>
-
 <summary><b>Qwen Code CLI</b> (<code>--harness qwen</code>)</summary>
 
-
-
 Runs `qwen --output-format stream-json` (the prompt goes to stdin) and
-
 understands two event shapes: Claude-like (`system` / `assistant` / `user` /
-
 `result` — reasoning, text, tool_use/tool_result, usage) and Gemini-like
-
 (`init` / `message` / `tool_use` / `tool_result` / `error`). The conversation
-
 continues with `--resume <session_id>`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness qwen --qwen-cwd D:\repo
-
 node bridge/bridge.mjs --harness qwen --qwen-model qwen3-coder-plus --qwen-approval-mode auto-edit
-
 ```
-
-
 
 - Options: `--qwen-command <cmd>` (default `qwen`), `--qwen-cwd <dir>`,
-
   `--qwen-model <name>`, `--qwen-models a,b,c`,
-
   `--qwen-approval-mode yolo|auto-edit|...` (default `yolo` → `--yolo`),
-
   `--qwen-extra-arg <arg>`, `--qwen-timeout <sec>`.
-
-- Supports the model picker (when a model is set), the send queue, attachments
-
-  and Stop.
-
+- Supports the model picker (when a model is set), the send queue, attachments,
+  projects (folders), chat moves, `/compact` and `/rename`, tool images and
+  Stop. The shell-mode sheet maps onto `--approval-mode` like Gemini.
 </details>
 
-
-
 <details>
-
 <summary><b>OpenCode CLI</b> (<code>--harness opencode</code>)</summary>
 
-
-
 Runs `opencode run --format json` (the prompt goes to stdin) and parses JSONL
-
 events `step_start` / `text` / `reasoning` / `tool_use` / `step_finish` /
-
 `error`. Models come from `opencode models` (`provider/model`), the
-
 conversation continues with `-s <sessionID>`, attachments are passed with
-
 `-f <file>`.
 
-
-
 ```sh
-
 node bridge/bridge.mjs --harness opencode --opencode-cwd D:\repo
-
 node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder --opencode-thinking
-
 ```
 
-
-
 - Options: `--opencode-command <cmd>` (default `opencode`), `--opencode-cwd
-
   <dir>`, `--opencode-model <provider/model>`, `--opencode-agent <name>`,
-
   `--opencode-thinking`, `--opencode-extra-arg <arg>`, `--opencode-timeout
-
   <sec>`.
-
-- Supports the model picker, the send queue, attachments and Stop.
-
+- Supports the model picker, the send queue, attachments, projects (folders),
+  chat moves, `/compact` and `/rename`, tool images and Stop. No shell-mode
+  sheet.
 </details>
 
 
@@ -1210,19 +1152,33 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   Listing, editing, reordering, removing and **Send now** work wherever the
   queue exists; **Steer** as a separate mode exists only for Bionic (CLI
   adapters keep the flag, but the message still runs after the current turn).
-  **Shell mode** exists for the Bionic adapter only; other adapters report
-  `not_supported` and the app hides that button. With Bionic, editing, Send now
-  and Steer go through the desktop UI, so queued messages that carry
+  **Shell mode** works with Bionic (its own menu), Claude Code
+  (`--permission-mode`: off → plan, manualReview → default, autoReview →
+  acceptEdits, allowAll → bypassPermissions), Codex (`--sandbox` / `-a`: off →
+  read-only, manualReview → workspace-write + on-request, autoReview → the CLI
+  default, allowAll → danger-full-access + never), Antigravity (`--mode` /
+  `--dangerously-skip-permissions`) and Gemini/Qwen (`--approval-mode`: off →
+  plan, manualReview → default, autoReview → auto_edit, allowAll → yolo).
+  DeepSeek Harness, OpenCode, the generic CLI and the OpenAI-compatible API
+  report `not_supported` and the app hides that button. With Bionic, editing,
+  Send now and Steer go through the desktop UI, so queued messages that carry
   attachments can only be removed from the phone (Bionic re-inserts attachment
   chips only for composer text). Changing the shell mode needs the `admin`
   permission; a `send`-only device gets a clear message.
-- **Slash commands** follow the harness menu, so they exist for the Bionic
-  adapter only. Compact, Archive and Fork run right away; Rename Session is
-  filled from `/rename <new name>`; Code Review and Create/Install Skill open
-  a wizard card or a template chip in Bionic on the PC and the app tells you
-  to finish them there. Bionic only runs a command when its menu option is
-  picked, so the gateway types `/` + the command name and clicks the option;
-  a `/word` that is not a built-in command is sent as ordinary text.
+- **Slash commands** exist for every adapter except the OpenAI-compatible
+  API. With Bionic they follow its menu: Compact, Archive and Fork run right
+  away; Rename Session is filled from `/rename <new name>`; Code Review and
+  Create/Install Skill open a wizard card or a template chip in Bionic on the
+  PC and the app tells you to finish them there. Bionic only runs a command
+  when its menu option is picked, so the gateway types `/` + the command name
+  and clicks the option. With the CLI adapters `/` lists `/compact` and
+  `/rename`; Claude Code adds its own headless commands (the list is refreshed
+  from the CLI's `init` event: `/clear`, `/context`, `/usage`, `/init`,
+  `/review`, `/security-review`, `/mcp`, `/doctor`). `/compact` runs as Claude
+  Code's own headless command there and as gateway summarisation for the other
+  CLIs (a digest of the chat is fed into the next prompt and a fresh CLI
+  session starts), `/rename <new name>` works locally everywhere. A `/word`
+  that is not a built-in command is sent as ordinary text.
 - **Live updates:** the SSE stream (`/api/events`) exists in gateway 1.9.0+.
   Older gateways answer 404 and the app silently falls back to polling every
   2.5 s; the same fallback runs while the stream is reconnecting. On the
@@ -1240,8 +1196,9 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   closes the connection until the app is opened again. Android 13+ needs the
   notification permission — without it everything else works, just without
   alerts.
-- **Auto-compact** needs a harness with the `slashCommands` capability
-  (Bionic) and a device with the `send` scope; the button is hidden otherwise.
+- **Auto-compact** needs a harness with the `slashCommands` capability (Bionic
+  and every CLI adapter) and a device with the `send` scope; the button is
+  hidden otherwise.
   It fires only while the session is idle and the reported context is at or
   above the threshold, once per crossing, and waits 60 seconds after an error.
 - **Overlay:** shown only with the Bionic adapter (CDP) and only while a remote
@@ -1284,7 +1241,9 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   `--harness openai --openai-base https://api.deepseek.com/v1 --openai-key sk-...`.
 - **CLI adapter:** one process per prompt (the prompt goes to stdin and to
   `POCKETHARNESS_PROMPT`); conversation memory depends on the command you run.
-  Queue and attachments are supported; no approvals or model list.
+  Queue, attachments, projects (folders), chat moves, `/compact` (gateway
+  summarisation) and `/rename` are supported; no approvals, model list or
+  shell-mode sheet.
 - **Claude / Codex adapters:** one CLI process per prompt (queued one after
   another while a turn is running; Stop kills the process tree). Conversation
   state is resumed through the CLI's session id (`--resume` / `codex exec
@@ -1296,19 +1255,28 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   `-c model_reasoning_effort`). Queue and attachments are supported; approval
   cards work through each CLI's `PermissionRequest` hook (see *Approvals on the
   phone for CLI harnesses* below) — interactive tools such as
-  `AskUserQuestion` are denied right away; no projects; chats live in
-  `~/.pocketharness/adapters/<id>.json`. Both CLIs run with the permissions of
-  the PC user — `--claude-permission-mode acceptEdits` (default) lets Claude
-  edit files in the working directory.
+  `AskUserQuestion` are denied right away. Projects are folders on the PC
+  (chat moves keep the same session id; a move to another folder starts a
+  fresh CLI session with a handoff digest of the previous conversation),
+  shell modes and slash commands work as described above, tool-result images
+  open in the viewer. Chats live in `~/.pocketharness/adapters/<id>.json`.
+  Both CLIs run with the permissions of the PC user —
+  `--claude-permission-mode acceptEdits` (default) lets Claude edit files in
+  the working directory.
 - **DeepSeek Harness / Antigravity / Gemini / Qwen / OpenCode adapters:** one
   CLI process per prompt; the prompt goes to **stdin** (multi-line arguments
   are cut by `cmd.exe` on Windows, so the CLI must read the task from stdin:
   `dsh --profile headless --json`, `agy --input-format stream-json`,
   `gemini --output-format stream-json`, `qwen --output-format stream-json`,
   `opencode run --format json`; Antigravity has `--agy-arg-prompt` for the
-  `-p` style). Queue and attachments are supported; no projects or approvals
-  cards. Model lists come from `agy models` and `opencode models`, for
-  Gemini/Qwen only when `--gemini-model`/`--gemini-models` or
+  `-p` style). Queue and attachments are supported; projects are folders on
+  the PC (chat moves included), slash commands (`/compact`, `/rename`) work
+  through the gateway, tool-result images open in the viewer; no approval
+  cards. Shell modes exist for Antigravity, Gemini and Qwen; DeepSeek Harness
+  and OpenCode have no reliable permission flag to map onto. Gemini CLI's own
+  `/compress` does not run in headless mode, so `/compact` is summarised by
+  the gateway there. Model lists come from `agy models` and `opencode models`,
+  for Gemini/Qwen only when `--gemini-model`/`--gemini-models` or
   `--qwen-model`/`--qwen-models` are given; reasoning is supported by
   Antigravity (`--agy-effort`). The model for `dsh` stays configured in `dsh`
   itself. Chats live in `~/.pocketharness/adapters/<id>.json`.
@@ -1351,7 +1319,7 @@ bridge/
     opencode.mjs          OpenCode CLI (run --format json, models from opencode models, -f attachments)
     openai.mjs            OpenAI-compatible /v1/chat/completions adapter (extra body, reasoning)
     cli.mjs               generic command-line adapter
-    agentcli.mjs          shared runner for CLI harnesses: process per prompt, JSONL, queue, attachments, reasoning, interrupt
+    agentcli.mjs          shared runner for CLI harnesses: process per prompt, JSONL, queue, attachments, reasoning, interrupt, projects (folders), chat moves with handoff digest, slash commands (/compact, /rename), tool images
     store.mjs, errors.mjs shared helpers (JSON chat store, errors)
   auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
@@ -1370,7 +1338,7 @@ bridge/
   audit.mjs               JSONL security audit log (~/.pocketharness/audit.jsonl, ring buffer, formatting)
   admin.html              local admin page http://127.0.0.1:8787/admin (devices, requests, security log)
   start-bridge.cmd        Windows launcher
-  test/                   node --test suites + mock OpenAI / CLI / Claude / Codex harnesses (net.test.mjs: listeners, netsh rules, conditions)
+  test/                   node --test suites + mock OpenAI / CLI / Claude / Codex harnesses (parity.test.mjs: CLI harnesses at Bionic parity; net.test.mjs: listeners, netsh rules, conditions)
 scripts/
   start-bionic-debug.cmd  starts Bionic with --remote-debugging-port=9222
   bionic-debug.ps1        CDP check, frees the port from adb, restarts Bionic without CDP, -Json for the desktop app
@@ -1440,10 +1408,13 @@ close()
 ```
 
 Capabilities: `view, send, interrupt, approvals, models, reasoning, newChat,
-open, files, eval, queue, attachments, shellMode, slashCommands, billing`. The gateway rejects unsupported actions with
+open, files, eval, queue, attachments, shellMode, slashCommands, billing,
+moveSession, createProject`. The gateway rejects unsupported actions with
 `not_supported`, and the app hides controls the active harness lacks. The
-`openai.mjs` and `cli.mjs` adapters are short, good templates; `store.mjs`
-has the shared JSON chat store and paging helpers.
+`openai.mjs` adapter is a short template for a plain chat harness; the CLI
+harnesses share `agentcli.mjs`, which adds queue, projects, chat moves, slash
+commands and images. `store.mjs` has the shared JSON chat store and paging
+helpers.
 
 ## Development
 

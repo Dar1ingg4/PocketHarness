@@ -18,7 +18,12 @@
  *
  * Capabilities: view, send, interrupt, approvals, models, reasoning,
  * newChat, open, files, eval, queue, attachments, shellMode, slashCommands,
- * billing. The app hides actions the adapter lacks.
+ * billing, moveSession, createProject. The app hides actions the adapter
+ * lacks. CLI harnesses cover everything except eval and billing: projects are
+ * folders on the PC, chats move between them, /compact and /rename work
+ * everywhere (Claude Code also runs its own headless commands), shell policy
+ * maps onto each CLI's permission flags, and tool-result images are served
+ * through files.
  */
 
 import fs from 'node:fs';
@@ -43,7 +48,7 @@ export const ADAPTERS = [
     id: 'auto',
     name: 'Auto-detect',
     description: 'Picks the first harness available on this PC: an explicitly configured CLI command (--claude-command, --dsh-command, --agy-command …), then LM Studio Bionic (when its data folder exists), then the first CLI on PATH (claude, codex, dsh, agy, gemini, qwen, opencode), then an OpenAI-compatible server on 127.0.0.1:1234 or :11434.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue'],
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'pass --harness auto (no adapter options needed; --claude-command, --dsh-command, --agy-command … still work for the detected CLI)',
   },
   {
@@ -56,50 +61,50 @@ export const ADAPTERS = [
   {
     id: 'claude',
     name: 'Claude Code',
-    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice (sonnet/opus/haiku + custom), effort levels, conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook). Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals'],
+    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice (sonnet/opus/haiku + custom), effort levels, shell approval modes (--permission-mode), headless slash commands (/compact, /init, /review, /context…), projects (folders), tool images, conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook).',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'install and log in to Claude Code (claude CLI), then pass --claude-command if it is not on PATH; options: --claude-cwd, --claude-model, --claude-permission-mode, --claude-effort, --claude-models, --claude-extra-arg',
   },
   {
     id: 'codex',
     name: 'OpenAI Codex CLI',
-    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook). Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals'],
+    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, shell approval modes (--sandbox / -a), slash commands (/compact, /rename), projects (folders), conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook).',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'install and log in to the Codex CLI (codex), then pass --codex-command if it is not on PATH; options: --codex-cwd, --codex-model, --codex-models, --codex-reasoning-effort, --codex-extra-arg',
   },
   {
     id: 'deepseek',
     name: 'DeepSeek Harness',
-    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, session resume, queue and attachments. Models are set up inside dsh. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'newChat', 'attachments', 'queue'],
+    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, slash commands (/compact, /rename), projects (folders), session resume, queue and attachments. Models are set up inside dsh.',
+    capabilities: ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     install: 'npm i -g @deepseek-ai/dsh and sign in to dsh; options: --dsh-command, --dsh-cwd, --dsh-profile, --dsh-permission-mode, --dsh-approval-policy, --dsh-add-dir, --dsh-extra-arg',
   },
   {
     id: 'antigravity',
     name: 'Google Antigravity CLI',
-    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model picker (agy models) and effort levels, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue'],
+    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model picker (agy models) and effort levels, shell approval modes (--mode / --dangerously-skip-permissions), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'install and sign in to the Antigravity CLI (agy); options: --agy-command, --agy-cwd, --agy-model, --agy-effort, --agy-mode, --agy-skip-permissions, --agy-arg-prompt, --agy-extra-arg',
   },
   {
     id: 'gemini',
     name: 'Google Gemini CLI',
-    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue'],
+    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, shell approval modes (--approval-mode), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'npm i -g @google/gemini-cli and log in; options: --gemini-command, --gemini-cwd, --gemini-model, --gemini-models, --gemini-approval-mode, --gemini-extra-arg',
   },
   {
     id: 'qwen',
     name: 'Qwen Code CLI',
-    description: 'Qwen Code CLI (qwen --output-format stream-json): reasoning, answers, tool calls with results, model choice, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue'],
+    description: 'Qwen Code CLI (qwen --output-format stream-json): reasoning, answers, tool calls with results, model choice, shell approval modes (--approval-mode), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'npm i -g @qwen-code/qwen-code and log in; options: --qwen-command, --qwen-cwd, --qwen-model, --qwen-models, --qwen-approval-mode, --qwen-extra-arg',
   },
   {
     id: 'opencode',
     name: 'OpenCode CLI',
-    description: 'OpenCode CLI (opencode run --format json): answers, reasoning (--thinking), tool calls, model picker (opencode models), session resume, queue and attachments. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue'],
+    description: 'OpenCode CLI (opencode run --format json): answers, reasoning (--thinking), tool calls, model picker (opencode models), slash commands (/compact, /rename), projects (folders), session resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     install: 'install and log in to OpenCode (opencode); options: --opencode-command, --opencode-cwd, --opencode-model, --opencode-agent, --opencode-thinking, --opencode-extra-arg',
   },
   {
@@ -112,8 +117,8 @@ export const ADAPTERS = [
   {
     id: 'cli',
     name: 'Generic CLI command',
-    description: 'Runs a command-line harness for every prompt (prompt on stdin, stdout is the answer). Works with ollama run, aider, crush, custom scripts… Queue and attachments included.',
-    capabilities: ['view', 'send', 'interrupt', 'newChat', 'attachments', 'queue'],
+    description: 'Runs a command-line harness for every prompt (prompt on stdin, stdout is the answer). Works with ollama run, aider, crush, custom scripts… Slash commands (/compact, /rename), projects (folders), queue and attachments included.',
+    capabilities: ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     install: 'pass --cli-command "<command>" (and optionally --cli-cwd, --cli-timeout)',
   },
 ];

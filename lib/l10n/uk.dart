@@ -184,7 +184,7 @@ const Map<String, String> l10nUk = {
       '{0} готово в редакторі Bionic на ПК — завершіть і надішліть там',
   'Renamed this chat to “{0}”': 'Чат перейменовано на «{0}»',
   'Rename requested': 'Перейменування запитано',
-  '{0}: command sent to Bionic': '{0}: команду надіслано в Bionic',
+  '{0}: command sent': '{0}: команду надіслано',
   'Could not run the command': 'Не вдалося виконати команду',
   'Add a {0} after {1} — e.g. {2} Project notes':
       'Додайте {0} після {1} — напр. {2} Нотатки проєкту',
@@ -852,6 +852,7 @@ const Map<String, String> l10nUk = {
   'The chat is already in this project.': 'The chat is already in this project.',
   'Could not move the chat. Try again.': 'Could not move the chat. Try again.',
   'The destination project was not found on the PC.': 'The destination project was not found on the PC.',
+  'The project was not found on the PC.': 'Проєкт не знайдено на ПК.',
   'The chat was not found on the PC. Refresh the list.': 'The chat was not found on the PC. Refresh the list.',
   'Could not create the project.': 'Could not create the project.',
   'Enter a project name.': 'Enter a project name.',

@@ -184,7 +184,7 @@ const Map<String, String> l10nDe = {
       '{0} ist im Bionic-Eingabefeld am PC vorbereitet — schließe es dort ab und sende es',
   'Renamed this chat to “{0}”': 'Chat umbenannt in „{0}“',
   'Rename requested': 'Umbenennung angefordert',
-  '{0}: command sent to Bionic': '{0}: Befehl an Bionic gesendet',
+  '{0}: command sent': '{0}: Befehl gesendet',
   'Could not run the command': 'Der Befehl konnte nicht ausgeführt werden',
   'Add a {0} after {1} — e.g. {2} Project notes':
       'Füge {0} nach {1} hinzu — z. B. {2} Projektnotizen',
@@ -835,6 +835,7 @@ const Map<String, String> l10nDe = {
   'The chat is already in this project.': 'The chat is already in this project.',
   'Could not move the chat. Try again.': 'Could not move the chat. Try again.',
   'The destination project was not found on the PC.': 'The destination project was not found on the PC.',
+  'The project was not found on the PC.': 'Das Projekt wurde auf dem PC nicht gefunden.',
   'The chat was not found on the PC. Refresh the list.': 'The chat was not found on the PC. Refresh the list.',
   'Could not create the project.': 'Could not create the project.',
   'Enter a project name.': 'Enter a project name.',

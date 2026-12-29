@@ -184,7 +184,7 @@ const Map<String, String> l10nTr = {
       '{0} bilgisayarda Bionic düzenleyicisinde hazır — orada tamamlayıp gönderin',
   'Renamed this chat to “{0}”': 'Bu sohbet “{0}” olarak yeniden adlandırıldı',
   'Rename requested': 'Yeniden adlandırma istendi',
-  '{0}: command sent to Bionic': '{0}: komut Bionic’e gönderildi',
+  '{0}: command sent': '{0}: komut gönderildi',
   'Could not run the command': 'Komut çalıştırılamadı',
   'Add a {0} after {1} — e.g. {2} Project notes':
       '{1} sonrasına {0} ekleyin — ör. {2} Proje notları',
@@ -848,6 +848,7 @@ const Map<String, String> l10nTr = {
   'The chat is already in this project.': 'The chat is already in this project.',
   'Could not move the chat. Try again.': 'Could not move the chat. Try again.',
   'The destination project was not found on the PC.': 'The destination project was not found on the PC.',
+  'The project was not found on the PC.': 'Proje PC’de bulunamadı.',
   'The chat was not found on the PC. Refresh the list.': 'The chat was not found on the PC. Refresh the list.',
   'Could not create the project.': 'Could not create the project.',
   'Enter a project name.': 'Enter a project name.',

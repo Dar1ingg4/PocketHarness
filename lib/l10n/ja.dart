@@ -184,7 +184,7 @@ const Map<String, String> l10nJa = {
       '{0} は PC の Bionic 入力欄に準備されています — そちらで仕上げて送信してください',
   'Renamed this chat to “{0}”': 'チャット名を「{0}」に変更しました',
   'Rename requested': '名前変更をリクエストしました',
-  '{0}: command sent to Bionic': '{0}: Bionic にコマンドを送信しました',
+  '{0}: command sent': '{0}: コマンドを送信しました',
   'Could not run the command': 'コマンドを実行できませんでした',
   'Add a {0} after {1} — e.g. {2} Project notes':
       '{1} の後に {0} を追加してください — 例: {2} プロジェクトメモ',
@@ -835,6 +835,7 @@ const Map<String, String> l10nJa = {
   'The chat is already in this project.': 'The chat is already in this project.',
   'Could not move the chat. Try again.': 'Could not move the chat. Try again.',
   'The destination project was not found on the PC.': 'The destination project was not found on the PC.',
+  'The project was not found on the PC.': 'PC でプロジェクトが見つかりませんでした。',
   'The chat was not found on the PC. Refresh the list.': 'The chat was not found on the PC. Refresh the list.',
   'Could not create the project.': 'Could not create the project.',
   'Enter a project name.': 'Enter a project name.',

@@ -207,7 +207,7 @@ test('DeepSeek Harness adapter: NDJSON events, resume, queue, attachments, failu
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'deepseek');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject']);
     assert.equal(h.data.deepseek.configured, true);
 
     const sid = await newChat(g.base, g.token);
@@ -330,7 +330,7 @@ test('Antigravity CLI adapter: stream-json events, models probe, effort, convers
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'antigravity');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
 
     // Models come from `agy models`.
     const models = await api(g.base, 'GET', '/api/control/models?projectId=no-project', t);
@@ -410,7 +410,7 @@ test('Gemini CLI and Qwen Code adapters: stream-json events, delta accumulation,
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'gemini');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
     const models = await api(g.base, 'GET', '/api/control/models?projectId=no-project', t);
     assert.deepEqual(models.data.models.map((m) => m.name), ['gemini-test-model', 'gemini-other']);
 
@@ -458,7 +458,7 @@ test('Gemini CLI and Qwen Code adapters: stream-json events, delta accumulation,
   try {
     const h = await api(gq.base, 'GET', '/api/health', tq);
     assert.equal(h.data.harness.id, 'qwen');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
     const sid = await newChat(gq.base, gq.token);
     await api(gq.base, 'POST', '/api/control/prompt', { ...tq, body: { sessionId: sid, text: 'Hello Qwen' } });
     const blocks = await waitForBlocks(gq.base, gq.token, sid, (bs) => bs.some((b) => b.kind === 'turnSummary'));
@@ -502,7 +502,7 @@ test('OpenCode adapter: JSONL events, models probe, session resume, attachments 
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'opencode');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject']);
     const models = await api(g.base, 'GET', '/api/control/models?projectId=no-project', t);
     assert.deepEqual(models.data.models.map((m) => m.name), ['mock/model-a', 'mock/model-b']);
 

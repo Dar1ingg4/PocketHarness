@@ -16,6 +16,12 @@ const argv = process.argv.slice(2);
 if (process.env.MOCK_ARGS_FILE) {
   try { fs.appendFileSync(process.env.MOCK_ARGS_FILE, JSON.stringify(argv) + '\n'); } catch {}
 }
+if (process.env.MOCK_CWD_FILE) {
+  try { fs.appendFileSync(process.env.MOCK_CWD_FILE, JSON.stringify(process.cwd()) + '\n'); } catch {}
+}
+
+// 1x1 transparent PNG for the "show image" tool result.
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 let prompt = '';
 process.stdin.setEncoding('utf8');
@@ -24,10 +30,35 @@ process.stdin.on('end', () => {
   const sid = 'claude-session-0001';
   const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 
-  emit({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-sonnet-4-5', tools: ['Bash'], permissionMode: 'acceptEdits' });
+  emit({
+    type: 'system', subtype: 'init', session_id: sid, model: 'claude-sonnet-4-5', tools: ['Bash'], permissionMode: 'acceptEdits',
+    // Headless slash commands reported by Claude Code (a couple are unknown to the adapter on purpose).
+    slash_commands: ['compact', 'clear', 'context', 'usage', 'init', 'code-review', 'security-review', 'mcp', 'doctor', 'resume'],
+  });
 
   if (prompt.includes('slow')) {
     setTimeout(() => {}, 60000);
+    return;
+  }
+  if (prompt.includes('show image')) {
+    emit({ type: 'assistant', message: { role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'tool_use', id: 'toolu_img', name: 'Read', input: { file_path: 'shot.png' } }] }, session_id: sid });
+    emit({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [{
+          type: 'tool_result',
+          tool_use_id: 'toolu_img',
+          content: [
+            { type: 'text', text: 'screenshot taken' },
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_1X1 } },
+          ],
+        }],
+      },
+      session_id: sid,
+    });
+    emit({ type: 'assistant', message: { role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'text', text: 'Image shown' }] }, session_id: sid });
+    emit({ type: 'result', subtype: 'success', is_error: false, result: 'Image shown', session_id: sid, duration_ms: 30, usage: { input_tokens: 10, output_tokens: 5 } });
     return;
   }
   if (prompt.includes('needs approval')) {

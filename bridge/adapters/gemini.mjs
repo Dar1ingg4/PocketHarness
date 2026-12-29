@@ -27,15 +27,32 @@
  *   {type:'result', subtype, is_error?, duration_ms?, usage?:{input_tokens, output_tokens}, session_id}
  * The Qwen parser also accepts Gemini-shaped events in case a fork emits them.
  *
- * Capabilities: view, send, interrupt, (models when a model list is given),
- * newChat, attachments, queue.
+ * Shell mode (off | manualReview | autoReview | allowAll) maps onto
+ * --approval-mode: plan | default | auto_edit (Qwen: auto-edit) | yolo.
+ * /compact and /rename are gateway-level (the CLIs' own /compress does not
+ * run in their non-interactive mode).
+ * Capabilities: view, send, interrupt, (models), newChat, open, files, queue,
+ * attachments, shellMode, slashCommands, moveSession, createProject.
  */
 
-import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, toolHint, collapseWs, truncate } from './agentcli.mjs';
+import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, toolHint, collapseWs, truncate, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
 export const GEMINI_APPROVAL_MODES = ['default', 'auto_edit', 'yolo', 'plan'];
 export const GEMINI_DEFAULT_APPROVAL_MODE = 'yolo';
+
+// Bionic shell-approval policy -> Gemini/Qwen CLI --approval-mode.
+export const GEMINI_SHELL_MODES = Object.freeze({ off: 'plan', manualReview: 'default', autoReview: 'auto_edit', allowAll: 'yolo' });
+export const QWEN_SHELL_MODES = GEMINI_SHELL_MODES;
+
+/** The Bionic shell mode matching a configured --approval-mode ('' = CLI default). */
+export function geminiShellModeDefault(approvalMode) {
+  if (!approvalMode) return 'manualReview'; // the CLI's own default is "default"
+  for (const [mode, am] of Object.entries(GEMINI_SHELL_MODES)) {
+    if (am === approvalMode) return mode;
+  }
+  return 'autoReview';
+}
 
 export function buildGeminiArgs({
   model = '', approvalMode = GEMINI_DEFAULT_APPROVAL_MODE, resumeId = '', includeDirs = [], extraArgs = [],
@@ -93,7 +110,8 @@ export function geminiOnEvent(ev, api) {
       const em = typeof ev.error === 'string' ? ev.error : (ev.error.message || JSON.stringify(ev.error));
       if (em) text = text ? `${text}\n${em}` : em;
     }
-    const result = makeToolResult({ id: callId, text, isError });
+    const images = api.storeImages(imagesFromContent(ev.output));
+    const result = makeToolResult({ id: callId, text, isError, images });
     if (!api.attachResult(callId, result)) {
       const call = makeToolCall({ id: callId, name: 'tool', title: 'tool result' });
       call.result = result;
@@ -194,7 +212,8 @@ export function qwenOnEvent(ev, api) {
     }
     for (const c of results) {
       const callId = c.tool_use_id || c.tool_id || c.id || '';
-      const result = makeToolResult({ id: callId, text: toolResultText(c.content), isError: !!c.is_error || c.status === 'error' });
+      const images = api.storeImages(imagesFromContent(c.content));
+      const result = makeToolResult({ id: callId, text: toolResultText(c.content), isError: !!c.is_error || c.status === 'error', images });
       if (!api.attachResult(callId, result)) {
         const call = makeToolCall({ id: callId, name: 'tool', title: 'tool result' });
         call.result = result;
@@ -208,7 +227,8 @@ export function qwenOnEvent(ev, api) {
     for (const c of content) {
       if (!c || c.type !== 'tool_result') continue;
       const callId = c.tool_use_id || c.tool_id || '';
-      const result = makeToolResult({ id: callId, text: qwenBlockText(c.content), isError: !!c.is_error || c.status === 'error' });
+      const images = api.storeImages(imagesFromContent(c.content));
+      const result = makeToolResult({ id: callId, text: qwenBlockText(c.content), isError: !!c.is_error || c.status === 'error', images });
       if (!api.attachResult(callId, result)) {
         const call = makeToolCall({ id: callId, name: 'tool', title: 'tool result' });
         call.result = result;
@@ -258,7 +278,7 @@ export function createGeminiAdapter({
   return createAgentCliAdapter({
     id: 'gemini',
     name: 'Google Gemini CLI',
-    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, shell approval modes, slash commands (/compact, /rename), conversation resume, projects, queue and attachments. Chats are stored locally by the gateway.',
     command: cmd,
     cwd,
     timeoutMs,
@@ -269,10 +289,17 @@ export function createGeminiAdapter({
     defaultModel: model || '',
     enableAttachments: true,
     enableQueue: true,
+    shellModeDefault: geminiShellModeDefault(approval),
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     promptVia: 'stdin',
     offlineHint: 'is the Gemini CLI installed and logged in? (npm i -g @google/gemini-cli; --gemini-command)',
     dataInfo: `Gemini CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''} · approval mode: ${approval || 'default'}`,
-    buildArgs: ({ model: m, resumeId }) => buildGeminiArgs({ model: m, approvalMode: approval, resumeId, includeDirs, extraArgs }),
+    buildArgs: ({ model: m, resumeId, shellMode }) => buildGeminiArgs({
+      model: m, approvalMode: GEMINI_SHELL_MODES[shellMode] || approval, resumeId, includeDirs, extraArgs,
+    }),
     onEvent: geminiOnEvent,
     log,
   });
@@ -284,6 +311,7 @@ export function buildQwenArgs({
   const args = ['--output-format', 'stream-json'];
   if (model) args.push('--model', model);
   if (approvalMode === 'yolo') args.push('--yolo');
+  else if (approvalMode === 'auto_edit') args.push('--approval-mode', 'auto-edit'); // Qwen Code spells it with a hyphen
   else if (approvalMode) args.push('--approval-mode', approvalMode);
   if (resumeId) args.push('--resume', resumeId);
   for (const a of extraArgs) args.push(a);
@@ -299,7 +327,7 @@ export function createQwenAdapter({
   return createAgentCliAdapter({
     id: 'qwen',
     name: 'Qwen Code CLI',
-    description: 'Qwen Code CLI (qwen --output-format stream-json): answers, reasoning, tool calls with results, model choice, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'Qwen Code CLI (qwen --output-format stream-json): answers, reasoning, tool calls with results, model choice, shell approval modes, slash commands (/compact, /rename), conversation resume, projects, queue and attachments. Chats are stored locally by the gateway.',
     command: cmd,
     cwd,
     timeoutMs,
@@ -310,10 +338,17 @@ export function createQwenAdapter({
     defaultModel: model || '',
     enableAttachments: true,
     enableQueue: true,
+    shellModeDefault: geminiShellModeDefault(approval),
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     promptVia: 'stdin',
     offlineHint: 'is the Qwen Code CLI installed and logged in? (npm i -g @qwen-code/qwen-code; --qwen-command)',
     dataInfo: `Qwen Code CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''} · approval mode: ${approval || 'default'}`,
-    buildArgs: ({ model: m, resumeId }) => buildQwenArgs({ model: m, approvalMode: approval, resumeId, extraArgs }),
+    buildArgs: ({ model: m, resumeId, shellMode }) => buildQwenArgs({
+      model: m, approvalMode: QWEN_SHELL_MODES[shellMode] || approval, resumeId, extraArgs,
+    }),
     onEvent: qwenOnEvent,
     log,
   });

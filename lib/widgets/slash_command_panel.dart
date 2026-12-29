@@ -14,12 +14,28 @@ IconData slashCommandIcon(SlashCommand c) {
       return Icons.call_split_rounded;
     case 'code-review':
       return Icons.rate_review_outlined;
+    case 'security-review':
+      return Icons.security_rounded;
     case 'rename':
       return Icons.drive_file_rename_outline_rounded;
     case 'create-skill':
       return Icons.auto_awesome_outlined;
     case 'install-skill':
       return Icons.download_for_offline_outlined;
+    case 'clear':
+      return Icons.delete_sweep_outlined;
+    case 'context':
+      return Icons.data_usage_rounded;
+    case 'usage':
+      return Icons.insights_outlined;
+    case 'init':
+      return Icons.note_add_outlined;
+    case 'mcp':
+      return Icons.hub_outlined;
+    case 'doctor':
+      return Icons.health_and_safety_outlined;
+    case 'resume':
+      return Icons.play_circle_outline_rounded;
   }
   return Icons.terminal_rounded;
 }

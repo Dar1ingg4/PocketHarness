@@ -23,10 +23,13 @@
  *
  * Models are configured in dsh itself (Settings → Models, $DSH_HOME); the
  * headless profile has no model flag.
- * Capabilities: view, send, interrupt, newChat, attachments, queue.
+ * /compact (gateway summarisation) and /rename are offered as slash commands;
+ * projects are folders on the PC where dsh runs.
+ * Capabilities: view, send, interrupt, newChat, open, files, queue,
+ * attachments, slashCommands, moveSession, createProject.
  */
 
-import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs } from './agentcli.mjs';
+import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
 export const DEEPSEEK_APPROVAL_POLICIES = ['ask', 'never'];
@@ -92,7 +95,8 @@ export function deepseekOnEvent(ev, api) {
       if (em) text = text ? `${text}\n${em}` : em;
     }
     const isError = ev.status === 'error' || !!ev.error;
-    const result = makeToolResult({ id: callId, text, isError });
+    const images = api.storeImages(imagesFromContent(ev.result));
+    const result = makeToolResult({ id: callId, text, isError, images });
     if (!api.attachResult(callId, result)) {
       const call = makeToolCall({ id: callId, name: 'tool', title: 'tool result' });
       call.result = result;
@@ -157,7 +161,7 @@ export function createDeepSeekAdapter({
   return createAgentCliAdapter({
     id: 'deepseek',
     name: 'DeepSeek Harness',
-    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, session resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, slash commands (/compact, /rename), session resume, projects, queue and attachments. Chats are stored locally by the gateway.',
     command: cmd,
     cwd,
     timeoutMs,
@@ -167,6 +171,10 @@ export function createDeepSeekAdapter({
     models: [],
     enableAttachments: true,
     enableQueue: true,
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     offlineHint: 'is the DeepSeek Harness CLI installed and signed in? (npm i -g @deepseek-ai/dsh; --dsh-command)',
     dataInfo: `DeepSeek Harness: ${cmd} · profile ${prof}${cwd ? ` · cwd ${cwd}` : ''}${permissionMode ? ` · permission mode ${permissionMode}` : ''}${approvalPolicy ? ` · approval ${approvalPolicy}` : ''}`,
     buildArgs: ({ resumeId }) => buildDeepSeekArgs({ profile: prof, resumeId, permissionMode, approvalPolicy, addDirs, extraArgs }),

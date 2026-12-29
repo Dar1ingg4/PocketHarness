@@ -25,16 +25,35 @@
  * with `--conversation <id>` so the next prompt continues the conversation.
  * Models come from `agy models` (probed once, refreshed lazily) and effort
  * levels from `--effort` (low|medium|high|xhigh|max, model-dependent).
- * Capabilities: view, send, interrupt, models, reasoning, newChat,
- * attachments, queue.
+ * Shell mode (off | manualReview | autoReview | allowAll) maps onto
+ * --mode plan | accept-edits | auto, and allowAll adds
+ * --dangerously-skip-permissions. /compact is done by the gateway.
+ * Capabilities: view, send, interrupt, models, reasoning, newChat, open, files,
+ * queue, attachments, shellMode, slashCommands, moveSession, createProject.
  */
 
 import { spawnSync } from 'node:child_process';
-import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs } from './agentcli.mjs';
+import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
 
 export const AGY_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGY_MODES = ['accept-edits', 'auto', 'plan'];
+
+// Bionic shell-approval policy -> Antigravity CLI --mode / --dangerously-skip-permissions.
+export const AGY_SHELL_MODES = Object.freeze({
+  off: { mode: 'plan' },
+  manualReview: { mode: 'accept-edits' },
+  autoReview: { mode: 'auto' },
+  allowAll: { mode: 'auto', skipPermissions: true },
+});
+
+/** The Bionic shell mode that matches the configured --agy-mode / skip flag. */
+export function antigravityShellModeDefault(mode, skipPermissions) {
+  if (skipPermissions) return 'allowAll';
+  if (mode === 'plan') return 'off';
+  if (mode === 'accept-edits') return 'manualReview';
+  return 'autoReview';
+}
 
 export function buildAntigravityArgs({
   model = '', effort = '', mode = '', resumeId = '', skipPermissions = false,
@@ -160,7 +179,8 @@ export function antigravityOnEvent(ev, api) {
         const out = info.output == null ? '' : valueToText(info.output);
         const text = [out, errText].filter((x) => x && String(x).trim()).join('\n');
         const isError = !!info.error || !!s.error;
-        const result = makeToolResult({ id: callId, text, isError });
+        const images = api.storeImages(imagesFromContent(info.output));
+        const result = makeToolResult({ id: callId, text, isError, images });
         if (!api.attachResult(callId, result)) {
           const call = makeToolCall({ id: callId, name, title, paramsText: JSON.stringify(params) });
           call.result = result;
@@ -218,7 +238,7 @@ export function createAntigravityAdapter({
   return createAgentCliAdapter({
     id: 'antigravity',
     name: 'Google Antigravity CLI',
-    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model and effort choice, conversation resume, queue and attachments. Chats are stored locally by the gateway.',
+    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model and effort choice, shell approval modes, slash commands (/compact, /rename), conversation resume, projects, queue and attachments. Chats are stored locally by the gateway.',
     command: cmd,
     cwd,
     timeoutMs,
@@ -231,13 +251,26 @@ export function createAntigravityAdapter({
     defaultReasoning: effort || '',
     enableAttachments: true,
     enableQueue: true,
+    shellModeDefault: antigravityShellModeDefault(mode, skipPermissions),
+    slash: {
+      compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
+      rename: true,
+    },
     promptVia: streamInput ? 'stdin-json' : 'arg',
     modelsProvider: refresh,
     offlineHint: 'is the Antigravity CLI installed and signed in? (agy; --agy-command)',
     dataInfo: `Antigravity CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${mode ? ` · mode ${mode}` : ''}${skipPermissions ? ' · skip permissions' : ''}`,
-    buildArgs: ({ model: m, reasoning, resumeId, prompt }) => buildAntigravityArgs({
-      model: m, effort: reasoning || '', mode, resumeId, skipPermissions, addDirs, extraArgs, streamInput, prompt,
-    }),
+    buildArgs: ({ model: m, reasoning, resumeId, prompt, shellMode, shellModeExplicit }) => {
+      let md = mode;
+      let skip = skipPermissions;
+      if (shellModeExplicit) {
+        const sm = AGY_SHELL_MODES[shellMode];
+        if (sm) { md = sm.mode || ''; skip = !!sm.skipPermissions; }
+      }
+      return buildAntigravityArgs({
+        model: m, effort: reasoning || '', mode: md, resumeId, skipPermissions: skip, addDirs, extraArgs, streamInput, prompt,
+      });
+    },
     onEvent: antigravityOnEvent,
     log,
   });

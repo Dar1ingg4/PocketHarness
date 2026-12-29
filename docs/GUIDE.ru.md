@@ -30,18 +30,26 @@ node bridge/bridge.mjs --harness <id>
 | Автодетект | `auto` | Сам находит, что установлено на ПК (CLI или Bionic, иначе локальный OpenAI-сервер); что выбрано — видно в логе шлюза: `[auto] harness: <id>` |
 | LM Studio Bionic | `bionic` | Запустите Bionic с `--remote-debugging-port=9222` (или `scripts\start-bionic-debug.cmd`) для управления; без этого приложение работает только на просмотр. |
 | OpenAI-совместимый API (LM Studio Server, Ollama, vLLM…) | `openai` | `--openai-base http://127.0.0.1:1234/v1` (`--openai-key`, если нужен) |
-| Claude Code CLI | `claude` | Установленный и залогиненный `claude`; опционально `--claude-cwd`, `--claude-model`, `--claude-permission-mode` |
-| OpenAI Codex CLI | `codex` | Установленный и залогиненный `codex`; опционально `--codex-cwd`, `--codex-model`, `--codex-models` |
+| Claude Code CLI | `claude` | Установленный и залогиненный `claude`; опционально `--claude-cwd`, `--claude-model`, `--claude-models`, `--claude-effort` |
+| OpenAI Codex CLI | `codex` | Установленный и залогиненный `codex`; опционально `--codex-cwd`, `--codex-model`, `--codex-models`, `--codex-reasoning-effort` |
 | DeepSeek Harness CLI | `deepseek` | Установленный и настроенный `dsh`; опционально `--dsh-cwd`, `--dsh-permission-mode`, `--dsh-approval-policy` |
-| Google Antigravity CLI | `antigravity` | Установленный и залогиненный `agy`; опционально `--agy-cwd`, `--agy-model`, `--agy-effort` |
-| Gemini CLI | `gemini` | Установленный и залогиненный `gemini`; опционально `--gemini-cwd`, `--gemini-model`, `--gemini-approval-mode` |
-| Qwen Code CLI | `qwen` | Установленный и залогиненный `qwen`; опционально `--qwen-cwd`, `--qwen-model`, `--qwen-approval-mode` |
+| Google Antigravity CLI | `antigravity` | Установленный и залогиненный `agy`; опционально `--agy-cwd`, `--agy-model`, `--agy-effort`, `--agy-mode`, `--agy-skip-permissions` |
+| Gemini CLI | `gemini` | Установленный и залогиненный `gemini`; опционально `--gemini-cwd`, `--gemini-model`, `--gemini-models`, `--gemini-approval-mode` |
+| Qwen Code CLI | `qwen` | Установленный и залогиненный `qwen`; опционально `--qwen-cwd`, `--qwen-model`, `--qwen-models`, `--qwen-approval-mode` |
 | OpenCode CLI | `opencode` | Установленный и настроенный `opencode`; опционально `--opencode-cwd`, `--opencode-model`, `--opencode-thinking` |
 | Любой консольный агент | `cli` | `--cli-command "my-agent --flag"`, опционально `--cli-cwd` |
 
 Список адаптеров: `node bridge/bridge.mjs --list-harnesses`. Адаптеры кроме
 `bionic` хранят чаты в `~/.pocketharness/adapters/<id>.json` — в приложении
 откройте *Chats* и нажмите **New Chat**.
+
+Все CLI-харнессы дают телефону те же действия, что и Bionic: проекты — это
+папки на ПК, чаты переносятся между ними, `/` открывает список команд
+(`/compact`, `/rename`), шторка режима shell отображается на флаги прав
+каждого CLI (Claude, Codex, Antigravity, Gemini, Qwen), а картинки из
+результатов инструментов открываются в просмотрщике. `/compact` у Claude Code
+выполняется нативно, у остальных CLI — суммаризацией шлюза. Подробности:
+[README](../README.ru.md#2-выбрать-харнесс).
 
 ## 2. ПК — пароль и код привязки
 

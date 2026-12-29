@@ -37,7 +37,7 @@ class DesktopHarness {
 }
 
 const String kAutoHarnessDescription =
-    'Picks the first harness available on this PC: LM Studio Bionic when its data folder exists, then the first CLI on PATH (claude, codex, dsh, agy, gemini, qwen, opencode), then an OpenAI-compatible server on 127.0.0.1:1234.';
+    'Picks the first harness available on this PC: LM Studio Bionic when its data folder exists, then the first CLI on PATH (claude, codex, dsh, agy, gemini, qwen, opencode), then an OpenAI-compatible server on 127.0.0.1:1234. CLI harnesses get projects, chat moves, shell policy and slash commands, so the phone looks the same whichever one is picked.';
 
 const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
@@ -53,9 +53,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'claude',
     name: 'Claude Code',
-    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice, effort levels, conversation resume, queue and attachments.',
-    install: 'Install and log in to Claude Code (claude CLI). Extra options: --claude-cwd, --claude-model, --claude-permission-mode, --claude-effort.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals'],
+    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice, effort levels, shell approval modes (--permission-mode), headless slash commands (/compact, /init, /review, /context…), projects (folders), tool images, conversation resume, queue, attachments and remote approvals of tool permissions.',
+    install: 'Install and log in to Claude Code (claude CLI). Extra options: --claude-cwd, --claude-model, --claude-permission-mode, --claude-effort, --claude-models.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'claude',
     debugCommand: 'claude --debug',
@@ -64,9 +64,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'codex',
     name: 'OpenAI Codex CLI',
-    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, conversation resume, queue and attachments.',
-    install: 'Install and log in to the Codex CLI (codex). Extra options: --codex-cwd, --codex-model, --codex-reasoning-effort.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue', 'approvals'],
+    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, shell approval modes (--sandbox / -a), slash commands (/compact, /rename), projects (folders), conversation resume, queue, attachments and remote approvals of tool permissions.',
+    install: 'Install and log in to the Codex CLI (codex). Extra options: --codex-cwd, --codex-model, --codex-models, --codex-reasoning-effort.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'codex',
     debugCommand: 'RUST_LOG=debug codex',
@@ -76,9 +76,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'deepseek',
     name: 'DeepSeek Harness',
-    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, session resume, queue and attachments.',
-    install: 'npm i -g @deepseek-ai/dsh and sign in to dsh. Extra options: --dsh-cwd, --dsh-profile, --dsh-permission-mode.',
-    capabilities: ['view', 'send', 'interrupt', 'newChat', 'attachments', 'queue'],
+    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, slash commands (/compact, /rename), projects (folders), session resume, queue and attachments. Models are set up inside dsh.',
+    install: 'npm i -g @deepseek-ai/dsh and sign in to dsh. Extra options: --dsh-cwd, --dsh-profile, --dsh-permission-mode, --dsh-approval-policy.',
+    capabilities: ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'dsh',
     debugCommand: 'dsh',
@@ -87,9 +87,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'antigravity',
     name: 'Google Antigravity CLI',
-    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model picker and effort levels, conversation resume, queue and attachments.',
-    install: 'Install and sign in to the Antigravity CLI (agy). Extra options: --agy-cwd, --agy-model, --agy-effort, --agy-mode.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue'],
+    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model picker (agy models) and effort levels, shell approval modes (--mode / --dangerously-skip-permissions), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    install: 'Install and sign in to the Antigravity CLI (agy). Extra options: --agy-cwd, --agy-model, --agy-effort, --agy-mode, --agy-skip-permissions.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'agy',
     debugCommand: 'agy',
@@ -98,9 +98,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'gemini',
     name: 'Google Gemini CLI',
-    description: 'Google Gemini CLI (gemini --output-format stream-json): answers, tool calls with results, model choice, conversation resume, queue and attachments.',
-    install: 'npm i -g @google/gemini-cli and log in. Extra options: --gemini-cwd, --gemini-model, --gemini-approval-mode.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue'],
+    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, shell approval modes (--approval-mode), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    install: 'npm i -g @google/gemini-cli and log in. Extra options: --gemini-cwd, --gemini-model, --gemini-models, --gemini-approval-mode.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'gemini',
     debugCommand: 'gemini --debug',
@@ -109,9 +109,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'qwen',
     name: 'Qwen Code CLI',
-    description: 'Qwen Code CLI (qwen --output-format stream-json): reasoning, answers, tool calls with results, model choice, conversation resume, queue and attachments.',
-    install: 'npm i -g @qwen-code/qwen-code. Extra options: --qwen-cwd, --qwen-model, --qwen-approval-mode.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'attachments', 'queue'],
+    description: 'Qwen Code CLI (qwen --output-format stream-json): reasoning, answers, tool calls with results, model choice, shell approval modes (--approval-mode), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    install: 'npm i -g @qwen-code/qwen-code and log in. Extra options: --qwen-cwd, --qwen-model, --qwen-models, --qwen-approval-mode.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'qwen',
     debugCommand: 'qwen --debug',
@@ -120,9 +120,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'opencode',
     name: 'OpenCode CLI',
-    description: 'OpenCode CLI (opencode run --format json): answers, reasoning, tool calls, model picker, session resume, queue and attachments.',
-    install: 'Install and log in to OpenCode (opencode). Extra options: --opencode-cwd, --opencode-model, --opencode-thinking.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'attachments', 'queue'],
+    description: 'OpenCode CLI (opencode run --format json): answers, reasoning (--thinking), tool calls, model picker (opencode models), slash commands (/compact, /rename), projects (folders), session resume, queue and attachments.',
+    install: 'Install and log in to OpenCode (opencode). Extra options: --opencode-cwd, --opencode-model, --opencode-agent, --opencode-thinking.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.cli,
     bin: 'opencode',
     debugCommand: 'opencode --print-logs --log-level DEBUG',
@@ -141,9 +141,9 @@ const List<DesktopHarness> kDesktopHarnesses = [
   DesktopHarness(
     id: 'cli',
     name: 'Generic CLI command',
-    description: 'Runs a command-line harness for every prompt (prompt on stdin, stdout is the answer). Works with ollama run, aider, crush, custom scripts.',
+    description: 'Runs a command-line harness for every prompt (prompt on stdin, stdout is the answer). Works with ollama run, aider, crush, custom scripts. Slash commands (/compact, /rename), projects (folders), queue and attachments included.',
     install: 'Add --cli-command "<command>" (and optionally --cli-cwd, --cli-timeout) to the gateway extra args.',
-    capabilities: ['view', 'send', 'interrupt', 'newChat', 'attachments', 'queue'],
+    capabilities: ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     kind: HarnessKind.genericCli,
   ),
 ];

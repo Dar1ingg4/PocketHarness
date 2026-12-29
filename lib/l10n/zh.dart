@@ -184,7 +184,7 @@ const Map<String, String> l10nZh = {
       '{0} 已在 PC 的 Bionic 输入框中准备好——请在那里完成并发送',
   'Renamed this chat to “{0}”': '已将聊天重命名为“{0}”',
   'Rename requested': '已请求重命名',
-  '{0}: command sent to Bionic': '{0}：命令已发送到 Bionic',
+  '{0}: command sent': '{0}: 命令已发送',
   'Could not run the command': '无法执行该命令',
   'Add a {0} after {1} — e.g. {2} Project notes':
       '在 {1} 后添加 {0}——例如 {2} 项目笔记',
@@ -835,6 +835,7 @@ const Map<String, String> l10nZh = {
   'The chat is already in this project.': 'The chat is already in this project.',
   'Could not move the chat. Try again.': 'Could not move the chat. Try again.',
   'The destination project was not found on the PC.': 'The destination project was not found on the PC.',
+  'The project was not found on the PC.': '在 PC 上未找到该项目。',
   'The chat was not found on the PC. Refresh the list.': 'The chat was not found on the PC. Refresh the list.',
   'Could not create the project.': 'Could not create the project.',
   'Enter a project name.': 'Enter a project name.',
