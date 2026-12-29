@@ -44,6 +44,15 @@ app `versionName` in `pubspec.yaml`; the gateway reports the same version from
   of git). `docs/play/GOOGLE_PLAY.md` now covers the FGS forms and the video
   links.
 
+### Docs
+
+- **README badges** — CI status, latest release, MIT licence, platforms and
+  the gateway requirements now sit at the top of `README.md` and
+  `README.ru.md`.
+- **Demo GIF** — `docs/screenshots/demo.gif` (360×800, 11 s): chat list → a
+  session answer with a code block → typing a task on the phone → the agent's
+  reply. Shown at the top of the Screenshots section in both READMEs.
+
 ## 2.5.0
 
 ### Approvals on the phone for Claude Code & Codex CLI

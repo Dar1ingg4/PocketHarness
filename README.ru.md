@@ -2,6 +2,14 @@
   <img src="assets/branding/logo_wide.png" alt="PocketHarness" width="620">
 </p>
 
+<p align="center">
+  <a href="https://github.com/Dar1ingg4/PocketHarness/actions/workflows/ci.yml"><img src="https://github.com/Dar1ingg4/PocketHarness/actions/workflows/ci.yml/badge.svg?branch=main" alt="Статус CI"></a>
+  <a href="https://github.com/Dar1ingg4/PocketHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Dar1ingg4/PocketHarness?label=release" alt="Последний релиз"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Dar1ingg4/PocketHarness?label=license" alt="Лицензия MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Android%20%7C%20Windows-1f6feb" alt="Платформы: Android и Windows">
+  <img src="https://img.shields.io/badge/gateway-Node.js%2022%2B%2C%20no%20dependencies-3c873a" alt="Шлюз: Node.js 22+, без зависимостей">
+</p>
+
 # PocketHarness
 
 **Ваш AI-агентный харнесс в кармане.** Android-приложение (Flutter), нативное
@@ -401,6 +409,10 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 чип модели).
 
 ## Скриншоты
+
+<p align="center">
+  <img src="docs/screenshots/demo.gif" width="300" alt="Демо: список чатов, сессия с ответом и кодом, отправка задачи с телефона и ответ агента">
+</p>
 
 <table>
   <tr>
