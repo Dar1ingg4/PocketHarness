@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n.dart';
 import '../../theme_controller.dart';
+import '../desktop_updater.dart';
 import '../gateway_controller.dart';
 import 'desktop_shell.dart';
 import 'desktop_theme.dart';
@@ -30,6 +33,9 @@ class _PocketHarnessDesktopAppState extends State<PocketHarnessDesktopApp> with 
     );
     _controller = GatewayController(widget.prefs);
     _controller.init();
+    // Desktop builds check GitHub Releases on every launch (silent, never
+    // blocks the UI): a newer version shows up in Overview and Settings.
+    unawaited(DesktopUpdater.instance.check());
   }
 
   @override

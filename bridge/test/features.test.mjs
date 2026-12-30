@@ -185,23 +185,23 @@ test('upload store: save, read, sanitize, remove, cleanup', () => {
 
 test('Gateway: uploads, queue and new control actions are capability- and scope-gated', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-feat-'));
-  // The OpenAI-compatible adapter is a plain chat harness: no queue, attachments or shell mode.
+  // The OpenAI-compatible adapter has queue, attachments and files, but no shell mode or projects.
   const g = await startGateway({ harness: 'openai', extraArgs: ['--openai-base', 'http://127.0.0.1:9/v1'], env: { POCKETHARNESS_HOME: home } });
   try {
-    // capabilities of a harness without queue/attachments/shellMode
     const h = await api(g.base, 'GET', '/api/health');
-    for (const cap of ['queue', 'attachments', 'shellMode', 'moveSession', 'createProject']) assert.ok(!h.data.harness.capabilities.includes(cap));
+    for (const cap of ['queue', 'attachments', 'files']) assert.ok(h.data.harness.capabilities.includes(cap), cap);
+    for (const cap of ['shellMode', 'moveSession', 'createProject', 'approvals', 'slashCommands']) assert.ok(!h.data.harness.capabilities.includes(cap), cap);
 
-    // queue endpoint degrades gracefully
+    // the queue endpoint needs a real chat
     const q = await api(g.base, 'GET', '/api/projects/no-project/sessions/s1/queue');
-    assert.equal(q.status, 200);
-    assert.deepEqual(q.data, { ok: true, supported: false, items: [] });
+    assert.equal(q.status, 404);
+    assert.equal(q.data.error.code, 'not_found');
 
-    // new control actions answer not_supported instead of failing hard
+    // queue actions reach the adapter and fail with not_found for an unknown chat
     for (const action of ['queue_remove', 'queue_edit', 'queue_steer', 'queue_send_now']) {
       const r = await api(g.base, 'POST', `/api/control/${action}`, { body: { projectId: 'no-project', sessionId: 's1', queuedUserTurnId: 'x' } });
-      assert.equal(r.data.ok, false, action);
-      assert.equal(r.data.error, 'not_supported', action);
+      assert.equal(r.status, 404, action);
+      assert.equal(r.data.error.code, 'not_found', action);
     }
     const sm = await api(g.base, 'POST', '/api/control/shell_mode', { body: { projectId: 'no-project', sessionId: 's1', mode: 'allowAll' } });
     assert.equal(sm.data.ok, false);
@@ -228,16 +228,17 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     const scPost = await api(g.base, 'POST', '/api/control/slash-commands', { body: {} });
     assert.equal(scPost.status, 405);
 
-    // uploads on a harness without attachments
+    // the OpenAI-compatible adapter accepts uploads (attachments capability)
     const up = await fetch(`${g.base}/api/uploads`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${g.token}`, 'Content-Type': 'text/plain', 'X-File-Name': 'a.txt' },
       body: 'hello',
     });
-    assert.equal(up.status, 400);
+    assert.equal(up.status, 200);
     const upJson = await up.json();
-    assert.equal(upJson.error.code, 'not_supported');
-    assert.deepEqual(fs.readdirSync(path.join(home, 'uploads')), []);
+    assert.equal(upJson.ok, true);
+    assert.equal(upJson.upload.name, 'a.txt');
+    assert.equal(fs.readdirSync(path.join(home, 'uploads')).length, 2); // data + meta
 
     // device token with view-only scope
     spawnSync(process.execPath, [BRIDGE, '--set-password', 'secret-1214'], {
@@ -254,7 +255,7 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     assert.ok(viewToken);
 
     // view scope: can read the queue, cannot upload, cannot change shell mode
-    assert.equal((await api(g.base, 'GET', '/api/projects/no-project/sessions/s1/queue', { token: viewToken })).status, 200);
+    assert.equal((await api(g.base, 'GET', '/api/projects/no-project/sessions/s1/queue', { token: viewToken })).status, 404);
     const upDenied = await fetch(`${g.base}/api/uploads`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${viewToken}`, 'Content-Type': 'text/plain', 'X-File-Name': 'a.txt' },
@@ -304,10 +305,10 @@ test('Gateway: uploads, queue and new control actions are capability- and scope-
     assert.equal(denied.status, 403);
     assert.equal(denied.data.error.code, 'insufficient_scope');
 
-    // queue actions with send scope reach the capability gate (not 403)
+    // queue actions with send scope reach the adapter (not 403, not insufficient_scope)
     const qr = await api(g.base, 'POST', '/api/control/queue_remove', { token: sendToken, body: { projectId: 'no-project', sessionId: 's1', queuedUserTurnId: 'x' } });
-    assert.equal(qr.status, 200);
-    assert.equal(qr.data.error, 'not_supported');
+    assert.equal(qr.status, 404);
+    assert.equal(qr.data.error.code, 'not_found');
     // send scope may manage chats/projects: reaches the capability gate, not 403
     const mvSend = await api(g.base, 'POST', '/api/control/move_session', { token: sendToken, body: { projectId: 'no-project', sessionId: 's1', targetProjectId: 'p2' } });
     assert.equal(mvSend.status, 200);
@@ -452,7 +453,12 @@ test('Gateway: user storage, host storage and attachment permissions', async () 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-store-'));
   const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-hostdir-'));
   fs.mkdirSync(path.join(hostDir, 'Pictures'));
+  fs.mkdirSync(path.join(hostDir, 'sub'));
   fs.writeFileSync(path.join(hostDir, 'readme.txt'), 'from host');
+  fs.writeFileSync(path.join(hostDir, 'notes.md'), '# Notes');
+  fs.writeFileSync(path.join(hostDir, 'big.txt'), 'x'.repeat(140 * 1024));
+  fs.writeFileSync(path.join(hostDir, 'blob.bin'), Buffer.from([0, 1, 2, 3, 255, 254, 0, 7]));
+  fs.writeFileSync(path.join(hostDir, 'sub', 'inner.txt'), 'inner text');
   fs.writeFileSync(path.join(hostDir, 'Pictures', 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   const g = await startGateway({ harness: 'cli', env: { POCKETHARNESS_HOME: home, POCKETHARNESS_HOST_ROOTS: hostDir } });
   const adminHdr = { 'X-PocketHarness-Admin': '1' };
@@ -520,9 +526,10 @@ test('Gateway: user storage, host storage and attachment permissions', async () 
     assert.equal(r.data.ok, true);
     assert.equal(r.data.path, fs.realpathSync(hostDir));
     assert.equal(r.data.parent, null);
-    assert.deepEqual(r.data.entries.map((e) => e.name), ['Pictures', 'readme.txt']);
+    assert.deepEqual(r.data.entries.map((e) => e.name), ['Pictures', 'sub', 'big.txt', 'blob.bin', 'notes.md', 'readme.txt']);
     assert.equal(r.data.entries[0].kind, 'dir');
-    assert.equal(r.data.entries[1].mime, 'text/plain');
+    assert.equal(r.data.entries[4].mime, 'text/markdown');
+    assert.equal(r.data.entries[5].mime, 'text/plain');
     r = await api(g.base, 'GET', `/api/host-files?path=${encodeURIComponent(path.join(r.data.path, 'Pictures'))}`, { token: hostToken });
     assert.equal(r.status, 200);
     assert.deepEqual(r.data.entries.map((e) => e.name), ['pic.png']);
@@ -533,6 +540,67 @@ test('Gateway: user storage, host storage and attachment permissions', async () 
     assert.equal(r.data.error.code, 'outside_roots');
     r = await api(g.base, 'POST', '/api/host-files', { token: hostToken, body: {} });
     assert.equal(r.status, 405);
+
+    // ---- host file preview: text, truncation, binary, kinds ------------------
+    const hostReadUrl = (p, base) => `/api/host-files/read?path=${encodeURIComponent(p)}${base ? `&base=${encodeURIComponent(base)}` : ''}`;
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'readme.txt')), { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.kind, 'text');
+    assert.equal(r.data.text, 'from host');
+    assert.equal(r.data.name, 'readme.txt');
+    assert.equal(r.data.mime, 'text/plain');
+    assert.equal(r.data.truncated, false);
+    assert.equal(r.data.path, fs.realpathSync(path.join(hostDir, 'readme.txt')));
+    // a relative path resolves against `base` (the chat's working folder)
+    r = await api(g.base, 'GET', hostReadUrl('sub/inner.txt', hostDir), { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.text, 'inner text');
+    // a large text file is cut at 128 KB and flagged
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'big.txt')), { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.kind, 'text');
+    assert.equal(r.data.truncated, true);
+    assert.equal(r.data.size, 140 * 1024);
+    assert.equal(r.data.text.length, 128 * 1024);
+    // binary: kind/size/type only, no text
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'blob.bin')), { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.kind, 'binary');
+    assert.equal(r.data.text, undefined);
+    // an image is flagged as such; perms, folders, missing files and outside roots stay errors
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'Pictures', 'pic.png')), { token: hostToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.kind, 'image');
+    assert.equal(r.data.text, undefined);
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'readme.txt')), { token: userToken });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.error.code, 'insufficient_scope');
+    r = await api(g.base, 'GET', hostReadUrl(path.join(path.dirname(hostDir), 'secret.txt')), { token: hostToken });
+    assert.equal(r.status, 403);
+    assert.equal(r.data.error.code, 'outside_roots');
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'Pictures')), { token: hostToken });
+    assert.equal(r.status, 400);
+    assert.equal(r.data.error.code, 'host_file_not_a_file');
+    r = await api(g.base, 'GET', hostReadUrl(path.join(hostDir, 'nope.txt')), { token: hostToken });
+    assert.equal(r.status, 404);
+    assert.equal(r.data.error.code, 'host_path_not_found');
+    r = await api(g.base, 'POST', '/api/host-files/read', { token: hostToken, body: {} });
+    assert.equal(r.status, 405);
+
+    // ---- host file raw bytes (images in the file tab) -----------------------
+    const rawUrl = (p, base) => `${g.base}/api/host-files/raw?path=${encodeURIComponent(p)}${base ? `&base=${encodeURIComponent(base)}` : ''}`;
+    let rawRes = await fetch(rawUrl(path.join(hostDir, 'Pictures', 'pic.png')), { headers: { Authorization: `Bearer ${hostToken}` } });
+    assert.equal(rawRes.status, 200);
+    assert.equal(rawRes.headers.get('content-type'), 'image/png');
+    assert.equal(rawRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await rawRes.arrayBuffer()), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    rawRes = await fetch(rawUrl('sub/inner.txt', hostDir), { headers: { Authorization: `Bearer ${hostToken}` } });
+    assert.equal(rawRes.status, 200);
+    assert.equal(await rawRes.text(), 'inner text');
+    rawRes = await fetch(rawUrl(path.join(hostDir, 'Pictures', 'pic.png')), { headers: { Authorization: `Bearer ${userToken}` } });
+    assert.equal(rawRes.status, 403);
+    rawRes = await fetch(rawUrl(path.join(path.dirname(hostDir), 'secret.txt')), { headers: { Authorization: `Bearer ${hostToken}` } });
+    assert.equal(rawRes.status, 403);
 
     // ---- prompt attachments need the matching storage permission -------------
     const hostFile = path.join(hostDir, 'readme.txt');

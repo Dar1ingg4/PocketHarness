@@ -8,6 +8,7 @@
  * a final non-delta message, tool_use, tool_result and a success result.
  */
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 const argv = process.argv.slice(2);
 if (process.env.MOCK_ARGS_FILE) {
@@ -25,6 +26,22 @@ process.stdin.on('end', () => {
   const sid = 'gemini-session-0001';
   emit({ type: 'init', timestamp: '2026-01-01T00:00:00.000Z', session_id: sid, model: 'gemini-test-model' });
 
+  if (prompt.includes('needs approval')) {
+    // Simulate the BeforeTool gate hook: read the per-run settings the
+    // gateway passed through GEMINI_CLI_SYSTEM_SETTINGS_PATH and run it.
+    let hookOut = '';
+    try {
+      const settings = JSON.parse(fs.readFileSync(process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH || '', 'utf8'));
+      const hook = settings.hooks.BeforeTool[0].hooks[0];
+      const r = spawnSync(hook.command, { shell: true, input: JSON.stringify({ tool_name: 'run_shell_command', tool_input: { command: 'rm -rf build' }, cwd: process.cwd() }), encoding: 'utf8', env: process.env });
+      hookOut = String(r.stdout || '').trim() || JSON.stringify({ decision: 'deny', reason: 'mock: hook printed nothing' });
+    } catch (e) {
+      hookOut = JSON.stringify({ decision: 'deny', reason: 'mock: ' + e.message });
+    }
+    emit({ type: 'message', timestamp: '2026-01-01T00:00:00.000Z', role: 'assistant', content: 'Gemini hook: ' + hookOut });
+    emit({ type: 'result', timestamp: '2026-01-01T00:00:00.000Z', status: 'success', stats: { total_tokens: 12, input_tokens: 8, output_tokens: 4, duration_ms: 40 } });
+    return;
+  }
   if (prompt.includes('slow')) {
     setTimeout(() => {}, 60000);
   } else if (prompt.includes('please fail')) {

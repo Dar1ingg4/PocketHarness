@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'events.dart';
 import 'models.dart';
+import 'tls_pins.dart';
 
 class ApiException implements Exception {
   ApiException(this.message, [this.statusCode, this.code]);
@@ -17,6 +19,15 @@ class ApiException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Result of a chat export: the document text and the suggested file name.
+class ExportedChat {
+  const ExportedChat({required this.text, required this.fileName, required this.format});
+
+  final String text;
+  final String fileName;
+  final String format;
 }
 
 class _RawResponse {
@@ -75,7 +86,7 @@ class ApiClient {
   })  : baseUrl = normalizeBridgeAddress(baseUrl),
         token = token.trim(),
         _scopes = {...(scopes ?? kAllScopes)},
-        _http = httpClient ?? http.Client();
+        _http = httpClient ?? createTrustedHttpClient();
 
   final String baseUrl;
 
@@ -215,6 +226,46 @@ class ApiClient {
     return j;
   }
 
+  /// GET that expects raw bytes (file downloads). Errors come back as JSON
+  /// and are mapped exactly like in [_get].
+  Future<http.Response> _getBytes(
+    String path, {
+    Map<String, String>? query,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (_closed) throw _closedError();
+    http.Response res;
+    try {
+      res = await _http.get(_uri(path, query), headers: authHeaders).timeout(timeout);
+    } on TimeoutException {
+      throw ApiException('Server did not respond');
+    } on SocketException catch (e) {
+      throw ApiException('Cannot reach bridge (${e.message})');
+    } on HandshakeException {
+      throw ApiException('TLS handshake failed');
+    } on HttpException catch (e) {
+      throw ApiException('HTTP error: ${e.message}');
+    } on http.ClientException catch (e) {
+      if (_closed) throw _closedError();
+      throw ApiException('HTTP request failed: ${e.message}');
+    }
+    if (res.statusCode == 200) return res;
+    Map<String, dynamic>? j;
+    try {
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is Map<String, dynamic>) j = decoded;
+    } catch (_) {}
+    if (res.statusCode == 401) {
+      throw ApiException('Access denied: remote control was stopped on the PC or the token is invalid', 401, _errorCode(j));
+    }
+    if (res.statusCode == 403) {
+      final msg = _errorMessage(j);
+      throw ApiException(msg.isNotEmpty ? msg : 'Not enough permissions for this action', 403, _errorCode(j));
+    }
+    final msg = _errorMessage(j);
+    throw ApiException(msg.isNotEmpty ? msg : 'Bridge error ${res.statusCode}', res.statusCode, _errorCode(j));
+  }
+
   Future<Map<String, dynamic>> _post(
     String path, {
     Map<String, dynamic>? body,
@@ -265,7 +316,7 @@ class ApiClient {
   }
 
   static Future<_RawResponse> _publicPost(String url, Map<String, dynamic> body, {http.Client? client}) async {
-    final transport = client ?? http.Client();
+    final transport = client ?? createTrustedHttpClient();
     try {
       final res = await transport
           .post(Uri.parse(url), headers: {'Content-Type': 'application/json'}, body: jsonEncode(body))
@@ -297,7 +348,7 @@ class ApiClient {
     http.Client? httpClient,
     Duration timeout = const Duration(seconds: 6),
   }) async {
-    final transport = httpClient ?? http.Client();
+    final transport = httpClient ?? createTrustedHttpClient();
     try {
       final res = await transport
           .get(Uri.parse('${normalizeBaseUrl(baseUrl)}/api/auth/info'))
@@ -467,7 +518,10 @@ class ApiClient {
       final j = await _post('/api/control/$action', body: body);
       return ControlResult.fromJson(j);
     } on ApiException catch (e) {
-      return ControlResult(ok: false, error: e.message);
+      // statusCode == null (or 0 for a closed client): the request never got
+      // an HTTP answer from the PC — the offline outbox keeps such messages.
+      final offline = e.statusCode == null || e.statusCode == 0;
+      return ControlResult(ok: false, error: e.message, network: offline);
     }
   }
 
@@ -637,6 +691,60 @@ class ApiClient {
       timeout: const Duration(seconds: 20),
     );
     return HostListing.fromJson(j);
+  }
+
+  /// `GET /api/host-files/read?path=&base=` — preview of one file on the PC
+  /// for the in-app file tab: the first 128 KB of a text file, or just its
+  /// kind/size/mime for images and binary files. Needs the `hostFiles` scope.
+  Future<HostFilePreview> readHostFile(String path, {String? base}) async {
+    final j = await _get(
+      '/api/host-files/read',
+      query: {
+        'path': path,
+        if (base != null && base.isNotEmpty) 'base': base,
+      },
+      timeout: const Duration(seconds: 20),
+    );
+    return HostFilePreview.fromJson(j);
+  }
+
+  /// Bytes of one file on the PC (`GET /api/host-files/raw`), used for images
+  /// in the file tab. Needs the `hostFiles` scope.
+  Future<Uint8List> hostFileBytes(String path, {String? base}) async {
+    final res = await _getBytes('/api/host-files/raw', query: {
+      'path': path,
+      if (base != null && base.isNotEmpty) 'base': base,
+    });
+    return res.bodyBytes;
+  }
+
+  /// Bytes and content type of a file the gateway itself serves
+  /// (`/api/projects/:pid/files/:key`).
+  Future<({Uint8List bytes, String mime})> gatewayFile(String path) async {
+    final res = await _getBytes(path, timeout: const Duration(seconds: 45));
+    final ct = (res.headers['content-type'] ?? '').split(';').first.trim().toLowerCase();
+    return (bytes: res.bodyBytes, mime: ct);
+  }
+
+  /// `GET /api/projects/:pid/sessions/:sid/export?format=md|json` — the whole
+  /// chat rendered by the gateway (Markdown for reading, JSON for backup).
+  /// Needs the `view` scope.
+  Future<ExportedChat> exportSession(String projectId, String sessionId, {String format = 'md'}) async {
+    final fmt = format == 'json' ? 'json' : 'md';
+    final res = await _getBytes(
+      '/api/projects/$projectId/sessions/$sessionId/export',
+      query: {'format': fmt},
+      timeout: const Duration(seconds: 90),
+    );
+    final cd = res.headers['content-disposition'] ?? '';
+    final m = RegExp(r'filename="?([^";]+)"?').firstMatch(cd);
+    final name = (m?.group(1) ?? '').trim();
+    final short = sessionId.length > 8 ? sessionId.substring(0, 8) : sessionId;
+    return ExportedChat(
+      text: utf8.decode(res.bodyBytes, allowMalformed: true),
+      fileName: name.isNotEmpty ? name : 'chat-$short.$fmt',
+      format: fmt,
+    );
   }
 
   /// `POST /api/uploads` — sends a picked file to the user's storage on the

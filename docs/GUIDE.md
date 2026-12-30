@@ -13,7 +13,10 @@ press **Start gateway** on the Overview page. The desktop app is the control
 room for the PC side: it starts and stops the gateway, shows the connections
 and the pairing code, asks you to approve phones, lists the harnesses installed
 on this PC and keeps the logs. Pick the harness on **Harnesses** (or
-**Settings → Harness for the gateway**); `auto` finds what is installed.
+**Settings → Harness for the gateway**); `auto` finds what is installed. The
+desktop app checks GitHub Releases on launch and updates itself; Releases also
+carries a portable Linux bundle, a macOS archive and a Docker image of the
+gateway (`docker compose up -d`).
 
 <p align="center"><img src="screenshots/desktop/en/overview.jpg" width="720" alt="PocketHarness Desktop: the Overview page with the gateway running"></p>
 
@@ -93,6 +96,29 @@ Everything is free and local: no cloud, no accounts, no telemetry. Outside home
 Wi-Fi install Tailscale on both devices and use the `100.x.y.z:8787` address
 shown on the **Connections** / **Pairing** pages or in the gateway output.
 
+**Several PCs at once.** **Change host / add host** in the menu signs in to
+another PC while the first one stays connected — its live stream, notifications
+and background service keep running. Tap a PC in the **Quick connect** list to
+switch the chat list to it; **Disconnect** drops only the PC you are on.
+
+## Everyday use
+
+- **Offline outbox** — a message written while the PC is unreachable stays on
+  the phone in a *Waiting for connection* panel (attachments included) and is
+  sent the moment the chat reaches the PC again.
+- **Approvals on every CLI harness** — Claude Code, Codex CLI, DeepSeek
+  Harness, Antigravity, Gemini, Qwen and OpenCode ask the phone before a tool
+  call, just like Bionic.
+- **Usage limits** — the Bionic billing tab on Bionic; the 5-hour and weekly
+  account windows of the Claude Code and Codex CLI logins.
+- **Export a chat** — the share button in the session header saves the whole
+  chat as Markdown or JSON through the Android share sheet.
+- **HTTPS with a self-signed certificate** — the first sign-in shows the
+  certificate's SHA-256 fingerprint; compare it with the `TLS certificate
+  SHA-256: …` line the gateway prints at startup and press **Trust and
+  connect**. The fingerprint is pinned per address and a changed certificate
+  is refused.
+
 ## If it doesn't connect
 
 - **The desktop app says the gateway is stopped** — press **Start gateway** on
@@ -127,7 +153,9 @@ shown on the **Connections** / **Pairing** pages or in the gateway output.
 - **Security** — a remembered device signs in with its own key derived from the
   PC's master key (the master key itself is never accepted as a login). Rotate
   it with `node bridge/bridge.mjs --rotate-master-key` (every device must be
-  approved again). Review logins and revocations with
+  approved again). The **Access** page lists each device's approval date, IP
+  and last seen time; **Security** shows the master key's age and a rotation
+  reminder after 180 days. Review logins and revocations with
   `node bridge/bridge.mjs --list-audit` or the **Logs** page of the desktop
   app.
 

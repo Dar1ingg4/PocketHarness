@@ -187,10 +187,15 @@ class _DeviceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final lastSeen = device.lastSeenAt != null ? formatDateTime(device.lastSeenAt!) : '—';
+    final lastIp = device.lastSeenIp.isNotEmpty ? ' (${device.lastSeenIp})' : '';
+    final approved = device.createdAt != null
+        ? '${formatDateTime(device.createdAt!)}${device.createdIp.isNotEmpty ? ' (${device.createdIp})' : ''}'
+        : '';
     final meta = [
       if (device.platform.isNotEmpty) device.platform,
-      '${tr(context, 'Last seen')}: ${device.lastSeenAt != null ? formatDateTime(device.lastSeenAt!) : '—'}',
-      if (device.createdAt != null) '${tr(context, 'Approved')}: ${formatDateTime(device.createdAt!)}',
+      '${tr(context, 'Last seen')}: $lastSeen$lastIp',
+      if (approved.isNotEmpty) '${tr(context, 'Approved')}: $approved',
       if (!device.remembered && device.expiresAt != null) '${tr(context, 'Expires at')}: ${formatDateTime(device.expiresAt!)}',
     ].join(' · ');
     final canSave = ui.dirty && ui.scopes.isNotEmpty && !busy;

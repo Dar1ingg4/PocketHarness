@@ -69,7 +69,7 @@ async function provisionDevice(base) {
   if (r.status !== 200) throw new Error('could not request access: ' + JSON.stringify(r));
   const req = r.data;
   r = await api(base, 'POST', '/api/admin/approve', {
-    token: null, headers: hdr, body: { id: req.requestId, scopes: ['view', 'send', 'models', 'admin'], remember: true },
+    token: null, headers: hdr, body: { id: req.requestId, scopes: ['view', 'send', 'models', 'admin', 'userFiles', 'hostFiles'], remember: true },
   });
   if (r.status !== 200) throw new Error('could not approve: ' + JSON.stringify(r));
   r = await api(base, 'POST', '/api/auth/poll', { token: null, body: req });
@@ -185,13 +185,58 @@ test('OpenAI-compatible adapter: chat round-trip, models, model switch, interrup
     const st = await api(g.base, 'GET', '/api/control/status');
     assert.equal(st.data.ui.composer.primaryLabel, 'Interrupt');
     assert.equal(st.data.ui.composer.sessionId, sid);
+    // a prompt sent while working waits in the queue
+    assert.ok(h.data.harness.capabilities.includes('queue'));
+    assert.ok(h.data.harness.capabilities.includes('attachments'));
     const busy = await api(g.base, 'POST', '/api/control/prompt', { body: { sessionId: sid, text: 'one more' } });
-    assert.equal(busy.data.ok, false);
-    assert.equal(busy.data.error, 'session_busy');
+    assert.equal(busy.data.ok, true);
+    assert.equal(busy.data.queued, true);
+    const qid = busy.data.queuedUserTurnId;
+    let q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`);
+    assert.equal(q.data.items.length, 1);
+    assert.equal(q.data.items[0].text, 'one more');
+    assert.equal(q.data.items[0].id, qid);
+    // queue_edit changes the queued text
+    let qe = await api(g.base, 'POST', '/api/control/queue_edit', { body: { sessionId: sid, queuedUserTurnId: qid, text: 'one more edited' } });
+    assert.equal(qe.data.ok, true);
+    q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`);
+    assert.equal(q.data.items[0].text, 'one more edited');
+    // queue_steer flag round-trip
+    qe = await api(g.base, 'POST', '/api/control/queue_steer', { body: { sessionId: sid, queuedUserTurnId: qid, steering: true } });
+    assert.equal(qe.data.steering, true);
     const intr = await api(g.base, 'POST', '/api/control/interrupt', { body: { sessionId: sid } });
     assert.equal(intr.data.ok, true);
     const after = await waitForBlocks(g.base, sid, (bs) => bs.some((b) => b.kind === 'interrupted'));
     assert.ok(after.some((b) => b.kind === 'interrupted'));
+    // a Stop leaves the queue waiting for the user
+    await sleep(150);
+    q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`);
+    assert.equal(q.data.items.length, 1);
+    // remove drops the queued item
+    const qr = await api(g.base, 'POST', '/api/control/queue_remove', { body: { sessionId: sid, queuedUserTurnId: qid } });
+    assert.equal(qr.data.ok, true);
+    q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`);
+    assert.equal(q.data.items.length, 0);
+
+    // the queue runs automatically after the current turn finishes
+    await api(g.base, 'POST', '/api/control/prompt', { body: { sessionId: sid, text: 'slow 400' } });
+    await sleep(80);
+    const qp = await api(g.base, 'POST', '/api/control/prompt', { body: { sessionId: sid, text: 'after slow' } });
+    assert.equal(qp.data.queued, true);
+    const pumped = await waitForBlocks(g.base, sid, (bs) => bs.some((b) => b.kind === 'assistant' && (b.segments || []).some((x) => String(x.text || '').includes('Mock reply to: after slow'))), 8000);
+    assert.ok(pumped);
+    q = await api(g.base, 'GET', `/api/projects/no-project/sessions/${sid}/queue`);
+    assert.equal(q.data.items.length, 0);
+
+    // queue_send_now aborts the running turn and sends the picked item right away
+    await api(g.base, 'POST', '/api/control/prompt', { body: { sessionId: sid, text: 'slow 5000' } });
+    await sleep(100);
+    const sn = await api(g.base, 'POST', '/api/control/prompt', { body: { sessionId: sid, text: 'send me now' } });
+    assert.equal(sn.data.queued, true);
+    const ssp = await api(g.base, 'POST', '/api/control/queue_send_now', { body: { sessionId: sid, queuedUserTurnId: sn.data.queuedUserTurnId } });
+    assert.equal(ssp.data.ok, true);
+    const nowBlocks = await waitForBlocks(g.base, sid, (bs) => bs.some((b) => b.kind === 'assistant' && (b.segments || []).some((x) => String(x.text || '').includes('Mock reply to: send me now'))), 4000);
+    assert.ok(nowBlocks);
 
     // capabilities gate unsupported actions
     const ans = await api(g.base, 'POST', '/api/control/answer', { body: { sessionId: sid, label: 'Yes' } });
@@ -340,5 +385,77 @@ test('Gateway access: password, pending request, scopes, admin header, remember,
     assert.equal((await api(g.base, 'GET', '/api/projects', { token: tabToken })).status, 401);
   } finally {
     await stopGateway(g);
+  }
+});
+
+test('OpenAI-compatible adapter: image attachments become vision parts, text is inlined, previews are served', async () => {
+  const mock = await startMockOpenAi();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-openai-att-'));
+  const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ph-openai-host-'));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  fs.writeFileSync(path.join(hostDir, 'pic.png'), png);
+  fs.writeFileSync(path.join(hostDir, 'notes.txt'), 'hello host notes');
+  const g = await startGateway({
+    harness: 'openai',
+    extraArgs: ['--openai-base', `http://127.0.0.1:${mock.port}/v1`],
+    env: { POCKETHARNESS_HOME: home, POCKETHARNESS_HOST_ROOTS: hostDir },
+  });
+  try {
+    const nc = await api(g.base, 'POST', '/api/control/new_chat', { body: {} });
+    const sid = nc.data.sessionId;
+
+    // upload from the phone: pointer upload + host file attachments
+    const upRes = await fetch(`${g.base}/api/uploads`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${g.token}`, 'Content-Type': 'text/plain', 'X-File-Name': 'phone.txt' },
+      body: 'text from the phone',
+    });
+    assert.equal(upRes.status, 200);
+    const up = (await upRes.json()).upload;
+
+    const pr = await api(g.base, 'POST', '/api/control/prompt', {
+      body: {
+        sessionId: sid,
+        text: 'Look at these',
+        attachments: [{ id: up.id }, { hostPath: path.join(hostDir, 'pic.png') }, { hostPath: path.join(hostDir, 'notes.txt') }],
+      },
+    });
+    assert.equal(pr.data.ok, true, JSON.stringify(pr.data));
+
+    const blocks = await waitForBlocks(g.base, sid, (bs) => bs.some((b) => b.kind === 'assistant'));
+    const user = blocks.find((b) => b.kind === 'user');
+    assert.equal(user.text, 'Look at these');
+    assert.equal(user.chips.length, 3);
+    assert.deepEqual(user.chips.map((c) => c.name), ['phone.txt', 'pic.png', 'notes.txt']);
+    assert.equal(user.images.length, 1);
+    assert.equal(user.images[0].mime, 'image/png');
+    assert.ok(user.images[0].url.startsWith('/api/projects/no-project/files/'), user.images[0].url);
+
+    // the image preview is served by the gateway with the right mime
+    const imgRes = await fetch(`${g.base}${user.images[0].url}`, { headers: { Authorization: `Bearer ${g.token}` } });
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await imgRes.arrayBuffer()), png);
+
+    // the model got vision content parts and the inlined text files
+    assert.equal(mock.requests.length, 1);
+    const msgs = mock.requests[0].messages;
+    const lastUser = msgs[msgs.length - 1];
+    assert.ok(Array.isArray(lastUser.content));
+    const imageParts = lastUser.content.filter((p) => p.type === 'image_url');
+    assert.equal(imageParts.length, 1);
+    assert.ok(imageParts[0].image_url.url.startsWith('data:image/png;base64,'));
+    assert.equal(Buffer.from(imageParts[0].image_url.url.split(',')[1], 'base64').length, png.length);
+    const allText = lastUser.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+    assert.ok(allText.includes('text from the phone'), allText);
+    assert.ok(allText.includes('hello host notes'), allText);
+    assert.ok(allText.includes('Look at these'), allText);
+
+    // the upload was consumed: the user storage is empty again
+    const uf = await api(g.base, 'GET', '/api/user-files');
+    assert.deepEqual(uf.data.files, []);
+  } finally {
+    await stopGateway(g);
+    mock.server.close();
   }
 });

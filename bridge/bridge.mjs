@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * PocketHarness gateway v2.6.0
+ * PocketHarness gateway v2.7.0
  *
  * A tiny zero-dependency HTTP(S) gateway between the PocketHarness Android app
  * and an AI agent harness running on this PC.
@@ -65,7 +65,7 @@ import { createRemoteIndicator, REMOTE_ACTIVE_MS } from './indicator.mjs';
 import { createKickController } from './kick.mjs';
 import { createAdapter, listAdapters } from './adapters/index.mjs';
 import { createUploadStore, MAX_UPLOAD_BYTES } from './uploads.mjs';
-import { listHostDir } from './hostfiles.mjs';
+import { listHostDir, previewHostFile, hostFileForStream } from './hostfiles.mjs';
 import { createEventHub, EVENTS_PROTOCOL, HEARTBEAT_MS } from './events.mjs';
 import { createNetManager, buildNetStatus, probeSystem, detectInterfaces, invalidateProbe, isTailscaleAddress } from './net.mjs';
 import { createAuditLog, formatAuditEvent } from './audit.mjs';
@@ -74,8 +74,9 @@ import { pairUri, qrSvg, formatPairCode } from './qr.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { acceptUpgrade, rejectUpgrade } from './ws.mjs';
 import { createHostRegistry, HOST_METHODS } from './host.mjs';
+import { collectSessionBlocks, renderExportMarkdown, buildExportJson, exportFileName } from './export.mjs';
 
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -100,10 +101,12 @@ function parseArgs(argv) {
     cliCommand: null, cliCwd: null, cliTimeout: null,
     claudeCommand: null, claudeCwd: null, claudeModel: null, claudePermissionMode: null, claudeTimeout: null,
     noClaudeApprovals: false, noCodexApprovals: false, demo: false,
+    noGeminiApprovals: false, noQwenApprovals: false, noAgyApprovals: false, noOpencodeApprovals: false, noDshApprovals: false,
     claudeEffort: null, claudeModels: null, claudeExtraArgs: [],
     codexCommand: null, codexCwd: null, codexModel: null, codexTimeout: null,
     codexModels: null, codexReasoningEffort: null, codexExtraArgs: [],
     dshCommand: null, dshCwd: null, dshProfile: null, dshPermissionMode: null, dshApprovalPolicy: null, dshTimeout: null, dshAddDirs: [], dshExtraArgs: [],
+    dshModel: null, dshModels: null, dshProvider: null, dshEffort: null, dshEffortLevels: null,
     agyCommand: null, agyCwd: null, agyModel: null, agyModels: null, agyEffort: null, agyMode: null, agyTimeout: null, agyAddDirs: [], agyExtraArgs: [],
     agySkipPermissions: false, agyArgPrompt: false,
     geminiCommand: null, geminiCwd: null, geminiModel: null, geminiModels: null, geminiApprovalMode: null, geminiTimeout: null, geminiExtraArgs: [],
@@ -143,8 +146,18 @@ function parseArgs(argv) {
     else if (a === '--claude-extra-arg') out.claudeExtraArgs.push(argv[++i]);
     else if (a === '--no-claude-approvals') out.noClaudeApprovals = true;
     else if (a === '--no-codex-approvals') out.noCodexApprovals = true;
+    else if (a === '--no-gemini-approvals') out.noGeminiApprovals = true;
+    else if (a === '--no-qwen-approvals') out.noQwenApprovals = true;
+    else if (a === '--no-agy-approvals') out.noAgyApprovals = true;
+    else if (a === '--no-opencode-approvals') out.noOpencodeApprovals = true;
+    else if (a === '--no-dsh-approvals') out.noDshApprovals = true;
     else if (a === '--demo') out.demo = true;
     else if (a === '--dsh-command') out.dshCommand = argv[++i];
+    else if (a === '--dsh-model') out.dshModel = argv[++i];
+    else if (a === '--dsh-models') out.dshModels = argv[++i];
+    else if (a === '--dsh-provider') out.dshProvider = argv[++i];
+    else if (a === '--dsh-effort') out.dshEffort = argv[++i];
+    else if (a === '--dsh-effort-levels') out.dshEffortLevels = argv[++i];
     else if (a === '--dsh-cwd') out.dshCwd = argv[++i];
     else if (a === '--dsh-profile') out.dshProfile = argv[++i];
     else if (a === '--dsh-permission-mode') out.dshPermissionMode = argv[++i];
@@ -240,6 +253,7 @@ Options:
   --no-discovery       Do not answer LAN host-discovery probes (UDP <port>)
   --tls-cert <file>    Serve HTTPS with this certificate (PEM; use with --tls-key)
   --tls-key <file>     Private key (PEM) for --tls-cert
+                       Self-signed certs: the app asks once to trust the fingerprint shown at startup (TOFU)
   -h, --help           Show this help
 
 Bionic adapter options:
@@ -280,9 +294,15 @@ DeepSeek Harness adapter options (--harness deepseek):
   --dsh-profile <name>           dsh profile (default: headless)
   --dsh-permission-mode <preset> Passed as --permission-mode (configured dsh preset)
   --dsh-approval-policy <p>      ask | never
+  --dsh-model <name>             Default model: provider/model (e.g. deepseek-official/deepseek-chat) or a bare model id
+  --dsh-models <list>            Comma-separated models shown in the app picker (provider/model)
+  --dsh-provider <name>          Provider route for bare model ids (default: deepseek-official)
+  --dsh-effort <level>           Default reasoning effort passed to the model (e.g. low | medium | high)
+  --dsh-effort-levels <list>     Comma-separated effort levels shown in the app picker
   --dsh-add-dir <path>           Extra writable directory (repeatable, absolute path)
   --dsh-extra-arg <arg>          Extra argument passed to dsh (repeatable)
   --dsh-timeout <sec>            Timeout per prompt in seconds (default 600)
+  --no-dsh-approvals             Do not route DeepSeek Harness approval requests to the phone
 
 Antigravity CLI adapter options (--harness antigravity):
   --agy-command <cmd>            agy command (default: agy)
@@ -296,6 +316,7 @@ Antigravity CLI adapter options (--harness antigravity):
   --agy-arg-prompt               Use 'agy -p <prompt>' instead of stream-json stdin prompts
   --agy-extra-arg <arg>          Extra argument passed to agy (repeatable)
   --agy-timeout <sec>            Timeout per prompt in seconds (default 600)
+  --no-agy-approvals             Do not register the PreToolUse approval hook for Antigravity
 
 Gemini CLI adapter options (--harness gemini):
   --gemini-command <cmd>         gemini command (default: gemini)
@@ -305,13 +326,19 @@ Gemini CLI adapter options (--harness gemini):
   --gemini-approval-mode <m>     default | auto_edit | yolo | plan (default: yolo)
   --gemini-extra-arg <arg>       Extra argument passed to gemini (repeatable)
   --gemini-timeout <sec>         Timeout per prompt in seconds (default 600)
+  --no-gemini-approvals          Do not route Gemini tool permissions to the phone
+
+  With approvals on (the default) Gemini runs in yolo and a BeforeTool gate
+  hook asks the phone per shell mode: off -> plan, the rest ask (autoReview
+  allows file edits, allowAll skips asking).
 
 Qwen Code adapter options (--harness qwen):
   --qwen-command <cmd>           qwen command (default: qwen)
   --qwen-cwd <dir>               Working directory
   --qwen-model <name>            Default model
   --qwen-models <list>           Comma-separated models shown in the app picker
-  --qwen-approval-mode <m>       yolo | default | auto_edit | plan (default: yolo)
+  --qwen-approval-mode <m>       yolo | default | auto_edit | plan (default: default with approvals, else yolo)
+  --no-qwen-approvals            Do not route Qwen Code PermissionRequest hooks to the phone
   --qwen-extra-arg <arg>         Extra argument passed to qwen (repeatable)
   --qwen-timeout <sec>           Timeout per prompt in seconds (default 600)
 
@@ -369,9 +396,20 @@ function loadOrCreateConfig() {
   const { dir, file } = configPaths();
   let cfg = null;
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
-  if (cfg && typeof cfg.token === 'string' && cfg.token.length >= 16) return { token: cfg.token, file, data: cfg };
+  if (cfg && typeof cfg.token === 'string' && cfg.token.length >= 16) {
+    // Remember when this master key first appeared, so the app can suggest a rotation.
+    if (!cfg.masterKeyCreatedAt) {
+      cfg.masterKeyCreatedAt = typeof cfg.masterKeyRotatedAt === 'string' && cfg.masterKeyRotatedAt
+        ? cfg.masterKeyRotatedAt : new Date().toISOString();
+      try { fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 }); } catch {}
+    }
+    return { token: cfg.token, file, data: cfg };
+  }
   const token = crypto.randomBytes(24).toString('hex');
-  const data = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? { ...cfg, token } : { token };
+  const nowIso = new Date().toISOString();
+  const data = cfg && typeof cfg === 'object' && !Array.isArray(cfg)
+    ? { ...cfg, token, masterKeyCreatedAt: nowIso }
+    : { token, masterKeyCreatedAt: nowIso };
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
@@ -426,6 +464,7 @@ const state = {
   scheduler: null, // delayed sends (scheduler.mjs)
   host: null, // phone-as-host registry (host.mjs)
   approvalToken: '', // per-run secret for /api/internal/approval (CLI PermissionRequest hooks)
+  masterKey: { createdAt: null, rotatedAt: null },
   demo: false, // --demo: built-in echo agent + instant approval (never admin)
 };
 
@@ -796,6 +835,36 @@ async function handle(req, res) {
       return;
     }
 
+    // GET /api/host-files/read?path=&base= — one host file for the file tab:
+    // a text preview (up to 128 KB), or its kind/size/type for images and
+    // binary files. `base` resolves relative paths (the chat working folder).
+    if (segments.length === 3 && segments[1] === 'host-files' && segments[2] === 'read') {
+      if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      if (!hasScope(principal, 'hostFiles')) { denyScope(req, res, 'hostFiles'); return; }
+      const r = previewHostFile(url.searchParams.get('path') || '', url.searchParams.get('base') || '');
+      if (!r.ok) { sendError(req, res, r.status || 400, r.error, r.message || r.error); return; }
+      sendJson(req, res, 200, r);
+      return;
+    }
+
+    // GET /api/host-files/raw?path=&base= — the bytes of one host file inside
+    // the shared roots (images in the file tab).
+    if (segments.length === 3 && segments[1] === 'host-files' && segments[2] === 'raw') {
+      if (method === 'POST') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
+      if (!hasScope(principal, 'hostFiles')) { denyScope(req, res, 'hostFiles'); return; }
+      const f = hostFileForStream(url.searchParams.get('path') || '', url.searchParams.get('base') || '');
+      if (!f.ok) { sendError(req, res, f.status || 400, f.error, f.message || f.error); return; }
+      res.writeHead(200, {
+        'Content-Type': f.mime,
+        'Content-Length': f.size,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      fs.createReadStream(f.path).on('error', () => { try { res.destroy(); } catch {} }).pipe(res);
+      return;
+    }
+
     // ---- Remote control -----------------------------------------------------
     if (segments.length === 3 && segments[1] === 'control') {
       const action = segments[2];
@@ -1059,6 +1128,43 @@ async function handle(req, res) {
       return;
     }
 
+    // GET /api/projects/:pid/sessions/:sid/export?format=md|json — whole chat
+    if (segments.length === 6 && segments[1] === 'projects' && segments[3] === 'sessions' && segments[5] === 'export') {
+      try {
+        const format = String(url.searchParams.get('format') || 'md').toLowerCase() === 'json' ? 'json' : 'md';
+        const pid = segments[2];
+        const sid = segments[4];
+        const collected = await collectSessionBlocks(adapter, pid, sid);
+        let session = collected.session;
+        if (!session && typeof adapter.session === 'function') {
+          try { session = await adapter.session(pid, sid); } catch {}
+        }
+        let projectName = '';
+        try {
+          const all = await adapter.projects();
+          const list = Array.isArray(all) ? all : (all && Array.isArray(all.projects) ? all.projects : []);
+          const p = list.find((x) => x && x.id === pid);
+          if (p) projectName = String(p.name || '');
+        } catch {}
+        const meta = {
+          title: (session && session.title) || '',
+          hostname: os.hostname(),
+          harness: adapter.name || adapter.id || '',
+          projectId: pid,
+          projectName,
+          sessionId: sid,
+          exportedAt: new Date().toISOString(),
+        };
+        const filename = exportFileName(meta.title, sid, format);
+        if (format === 'json') {
+          sendTextFile(req, res, 200, JSON.stringify(buildExportJson(collected.blocks, meta), null, 2), 'application/json; charset=utf-8', filename);
+        } else {
+          sendTextFile(req, res, 200, renderExportMarkdown(collected.blocks, meta), 'text/markdown; charset=utf-8', filename);
+        }
+      } catch (e) { sendAdapterError(req, res, e); }
+      return;
+    }
+
     // GET /api/projects/:pid/sessions/:sid/blocks
     if (segments.length === 6 && segments[1] === 'projects' && segments[3] === 'sessions' && segments[5] === 'blocks') {
       try {
@@ -1137,6 +1243,28 @@ function sendError(req, res, status, code, message) {
   sendJson(req, res, status, { error: { code, message } });
 }
 
+/// Sends a text document as a download (chat export).
+function sendTextFile(req, res, status, text, contentType, filename) {
+  const body = Buffer.from(String(text), 'utf8');
+  const headers = {
+    'Content-Type': contentType,
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
+  };
+  const ae = String(req.headers['accept-encoding'] || '');
+  if (body.length > 1024 && ae.includes('gzip')) {
+    const gz = zlib.gzipSync(body, { level: 5 });
+    headers['Content-Encoding'] = 'gzip';
+    headers['Vary'] = 'Accept-Encoding';
+    res.writeHead(status, headers);
+    res.end(gz);
+  } else {
+    res.writeHead(status, headers);
+    res.end(body);
+  }
+}
+
 function bearerFromReq(req) {
   const h = req.headers['authorization'];
   if (typeof h !== 'string') return null;
@@ -1182,7 +1310,7 @@ function getActiveRemoteDevices() {
 function authenticateReq(req) {
   const bearer = bearerFromReq(req);
   if (!bearer || !state.auth) return null;
-  const p = state.auth.authenticate(bearer);
+  const p = state.auth.authenticate(bearer, clientIp(req));
   if (p) noteRemoteActivity(p);
   return p;
 }
@@ -1299,7 +1427,7 @@ function handleUpgrade(req, socket, head) {
     return;
   }
   const token = bearerFromReq(req);
-  const principal = token && state.auth ? state.auth.authenticate(token) : null;
+  const principal = token && state.auth ? state.auth.authenticate(token, clientIp(req)) : null;
   if (!principal) {
     rejectUpgrade(socket, 401, 'Missing or invalid bearer token');
     return;
@@ -1426,7 +1554,7 @@ async function handlePublicAuth(req, res, method, action) {
       sendError(req, res, 429, 'too_many_attempts', 'Too many sign-in attempts. Try again later.');
       return;
     }
-    const r = state.auth.login({ clientId: body.clientId, token: body.token });
+    const r = state.auth.login({ clientId: body.clientId, token: body.token }, ip);
     if (r.status === 'approved') {
       state.auth.noteLoginSuccess(ip);
       if (state.audit) state.audit.add('login.approved', { deviceId: r.deviceId, name: r.deviceName, ip });
@@ -1504,7 +1632,7 @@ async function handleAdmin(req, res, method, segments) {
   const action = segments[2];
   if (action === 'overview') {
     if (method !== 'GET' && method !== 'HEAD') { sendError(req, res, 405, 'method_not_allowed', 'Use GET'); return; }
-    sendJson(req, res, 200, { ok: true, version: VERSION, hostname: os.hostname(), ...state.auth.overview() });
+    sendJson(req, res, 200, { ok: true, version: VERSION, hostname: os.hostname(), masterKey: state.masterKey, ...state.auth.overview() });
     return;
   }
   // GET /api/admin/net — live Tailscale / Wi-Fi listeners, addresses and conditions
@@ -1873,6 +2001,10 @@ async function main() {
 
   state.token = cfg.token;
   state.configFile = cfg.file;
+  state.masterKey = {
+    createdAt: typeof cfg.data.masterKeyCreatedAt === 'string' && cfg.data.masterKeyCreatedAt ? (Date.parse(cfg.data.masterKeyCreatedAt) || null) : null,
+    rotatedAt: typeof cfg.data.masterKeyRotatedAt === 'string' && cfg.data.masterKeyRotatedAt ? (Date.parse(cfg.data.masterKeyRotatedAt) || null) : null,
+  };
   state.audit = createAuditLog({ file: path.join(configPaths().dir, 'audit.jsonl'), log: (m) => console.log(m) });
   state.audit.loadRecent();
   state.discoveryEnabled = !args.noDiscovery && cfg.data.discovery !== false;
@@ -1893,7 +2025,8 @@ async function main() {
   }
   if (args.rotateMasterKey) {
     const newToken = crypto.randomBytes(24).toString('hex');
-    const ok = updateConfigData(cfg.file, (d) => { d.token = newToken; d.masterKeyRotatedAt = new Date().toISOString(); });
+    const nowIso = new Date().toISOString();
+    const ok = updateConfigData(cfg.file, (d) => { d.token = newToken; d.masterKeyRotatedAt = nowIso; d.masterKeyCreatedAt = nowIso; });
     if (!ok) { console.error('Could not write config.json'); process.exitCode = 1; return; }
     state.audit.add('master.rotated', { via: 'cli' });
     console.log('Master key rotated. Restart the gateway if it is running: every remembered device must now enter the password and be approved again.');
@@ -1965,6 +2098,11 @@ async function main() {
       approvalToken: state.approvalToken,
       claudeApprovals: !args.noClaudeApprovals && process.env.POCKETHARNESS_CLAUDE_APPROVALS !== '0',
       codexApprovals: !args.noCodexApprovals && process.env.POCKETHARNESS_CODEX_APPROVALS !== '0',
+      geminiApprovals: !args.noGeminiApprovals && process.env.POCKETHARNESS_GEMINI_APPROVALS !== '0',
+      qwenApprovals: !args.noQwenApprovals && process.env.POCKETHARNESS_QWEN_APPROVALS !== '0',
+      agyApprovals: !args.noAgyApprovals && process.env.POCKETHARNESS_AGY_APPROVALS !== '0',
+      opencodeApprovals: !args.noOpencodeApprovals && process.env.POCKETHARNESS_OPENCODE_APPROVALS !== '0',
+      dshApprovals: !args.noDshApprovals && process.env.POCKETHARNESS_DSH_APPROVALS !== '0',
       bionicHome: args.bionicHome || process.env.BIONIC_HOME || path.join(os.homedir(), '.lmstudio'),
       cdpPort: args.cdpPort || Number(process.env.BIONIC_CDP_PORT) || 9222,
       openaiBase: args.openaiBase || process.env.OPENAI_BASE_URL || 'http://127.0.0.1:1234/v1',
@@ -1995,6 +2133,11 @@ async function main() {
       dshProfile: args.dshProfile || process.env.POCKETHARNESS_DSH_PROFILE || '',
       dshPermissionMode: args.dshPermissionMode || process.env.POCKETHARNESS_DSH_PERMISSION_MODE || '',
       dshApprovalPolicy: args.dshApprovalPolicy || process.env.POCKETHARNESS_DSH_APPROVAL_POLICY || '',
+      dshModel: args.dshModel || process.env.POCKETHARNESS_DSH_MODEL || '',
+      dshModels: args.dshModels || process.env.POCKETHARNESS_DSH_MODELS || '',
+      dshProvider: args.dshProvider || process.env.POCKETHARNESS_DSH_PROVIDER || '',
+      dshEffort: args.dshEffort || process.env.POCKETHARNESS_DSH_EFFORT || '',
+      dshEffortLevels: args.dshEffortLevels || process.env.POCKETHARNESS_DSH_EFFORT_LEVELS || '',
       dshAddDirs: args.dshAddDirs,
       dshExtraArgs: args.dshExtraArgs,
       dshTimeoutMs: (args.dshTimeout || Number(process.env.POCKETHARNESS_DSH_TIMEOUT) || 600) * 1000,
@@ -2082,6 +2225,7 @@ async function main() {
 
   // Optional HTTPS: --tls-cert + --tls-key (PEM). Without them the gateway speaks HTTP.
   let tlsOptions = null;
+  let tlsFingerprint = '';
   if (args.tlsCert || args.tlsKey) {
     if (!args.tlsCert || !args.tlsKey) {
       console.error('--tls-cert and --tls-key must be passed together');
@@ -2091,6 +2235,8 @@ async function main() {
     try {
       tlsOptions = { cert: fs.readFileSync(args.tlsCert), key: fs.readFileSync(args.tlsKey), minVersion: 'TLSv1.2' };
       state.tls = true;
+      // Shown on startup so the user can compare it with the phone's TOFU prompt.
+      try { tlsFingerprint = new crypto.X509Certificate(tlsOptions.cert).fingerprint256; } catch {}
     } catch (e) {
       console.error(`Could not read the TLS certificate/key: ${e.message}`);
       process.exitCode = 1;
@@ -2163,6 +2309,7 @@ async function main() {
     if (Number.isFinite(extra.projects)) console.log(`Collections: ${extra.projects}`);
     console.log('');
     console.log(`Remote-control password: ${state.auth.passwordSet() ? 'set' : 'not set (node bridge.mjs --set-password)'}`);
+    if (tlsFingerprint) console.log(`TLS certificate SHA-256: ${tlsFingerprint}  (compare it with the phone's "Trust this certificate?" prompt)`);
     console.log(`Access admin page:  ${scheme}://127.0.0.1:${port}/admin`);
     console.log(`Connections window: ${scheme}://127.0.0.1:${port}/connections  (open bridge\\connections.cmd)`);
     console.log(`Phone pairing QR:   ${scheme}://127.0.0.1:${port}/pair  (one-time code, 5 minutes)`);

@@ -393,4 +393,15 @@ class NativePlatform {
       return false;
     }
   }
+
+  /// Writes [text] to a cache file named [name] and opens the Android share
+  /// sheet (Save to Files, Drive, Telegram, ...). False on other platforms or
+  /// when the channel is missing (tests).
+  static Future<bool> shareDocument({required String name, required String text, String mime = 'text/plain'}) async {
+    try {
+      return await _ch.invokeMethod<bool>('shareDocument', {'name': name, 'text': text, 'mime': mime}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

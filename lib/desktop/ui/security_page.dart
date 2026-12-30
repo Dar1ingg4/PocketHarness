@@ -107,6 +107,12 @@ class _SecurityPageState extends State<SecurityPage> {
       );
     }
     final set = o.passwordSet;
+    final mkCreated = o.masterKeyCreatedAt;
+    final mkRotated = o.masterKeyRotatedAt;
+    final mkAgeDays = mkCreated == null
+        ? null
+        : ((DateTime.now().millisecondsSinceEpoch - mkCreated) / Duration.millisecondsPerDay).floor();
+    final mkOld = mkAgeDays != null && mkAgeDays >= 180;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -174,6 +180,39 @@ class _SecurityPageState extends State<SecurityPage> {
                         ),
                       ),
                     ),
+                ],
+              ),
+            ),
+            DCard(
+              title: tr(context, 'Master key'),
+              leadingIcon: Icons.vpn_key_outlined,
+              trailing: mkOld
+                  ? DStatusPill(label: tr(context, 'Rotation recommended'), color: BColor.amber, icon: Icons.warning_amber_rounded)
+                  : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    mkCreated != null
+                        ? '${tr(context, 'Created')}: ${formatDateTime(mkCreated)}'
+                        : tr(context, 'Master key information is available after the gateway restarts.'),
+                    style: TextStyle(fontSize: 13, height: 1.4, color: BColor.dim),
+                  ),
+                  if (mkRotated != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '${tr(context, 'Last rotated')}: ${formatDateTime(mkRotated)}',
+                        style: TextStyle(fontSize: 13, height: 1.4, color: BColor.dim),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  Text(
+                    mkOld
+                        ? tr(context, 'This master key is older than 180 days. Rotate it on this PC with "node bridge.mjs --rotate-master-key"; every remembered device will then have to enter the password and be approved again.')
+                        : tr(context, 'The master key stays on this PC and derives the key of every remembered device. Rotating it invalidates all of them.'),
+                    style: TextStyle(fontSize: 12.5, height: 1.45, color: mkOld ? BColor.amber : BColor.dim),
+                  ),
                 ],
               ),
             ),

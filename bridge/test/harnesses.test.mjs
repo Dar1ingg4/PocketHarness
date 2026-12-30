@@ -55,7 +55,7 @@ async function startGateway({ harness, extraArgs = [], env = {} }) {
   const home = env.POCKETHARNESS_HOME || fs.mkdtempSync(path.join(os.tmpdir(), 'pocketharness-h-'));
   const args = [BRIDGE, '--port', String(port), '--host', '127.0.0.1', '--no-discovery', '--harness', harness, ...extraArgs];
   const child = spawn(process.execPath, args, {
-    env: mergeEnv({ ...env, POCKETHARNESS_HOME: home }),
+    env: mergeEnv({ ...env, POCKETHARNESS_HOME: home, POCKETHARNESS_HOOKS_HOME: home }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -207,7 +207,7 @@ test('DeepSeek Harness adapter: NDJSON events, resume, queue, attachments, failu
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'deepseek');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'approvals', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
     assert.equal(h.data.deepseek.configured, true);
 
     const sid = await newChat(g.base, g.token);
@@ -235,7 +235,13 @@ test('DeepSeek Harness adapter: NDJSON events, resume, queue, attachments, failu
     // First run: headless profile, --json, stdin task, configured permission flags.
     let runs = readArgs(argsFile);
     assert.equal(runs.length, 1);
-    assert.deepEqual(runs[0], ['--profile', 'headless', '--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never', '-']);
+    // The per-run --patch overlay inserts the approval plugin (approvals are on in tests).
+    assert.deepEqual(runs[0].slice(0, 3), ['--profile', 'headless', '--json']);
+    assert.equal(runs[0][3], '--patch');
+    assert.ok(runs[0][4].endsWith('.yml'));
+    const patchText = fs.readFileSync(runs[0][4], 'utf8');
+    assert.ok(patchText.includes('pocketharness-approval') && patchText.includes('dsh-approval.mjs'));
+    assert.deepEqual(runs[0].slice(5), ['--permission-mode', 'workspace-write', '--approval-policy', 'never', '-']);
 
     // Second prompt resumes the dsh session.
     await api(g.base, 'POST', '/api/control/prompt', { ...t, body: { sessionId: sid, text: 'Second one' } });
@@ -330,7 +336,7 @@ test('Antigravity CLI adapter: stream-json events, models probe, effort, convers
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'antigravity');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
 
     // Models come from `agy models`.
     const models = await api(g.base, 'GET', '/api/control/models?projectId=no-project', t);
@@ -410,7 +416,7 @@ test('Gemini CLI and Qwen Code adapters: stream-json events, delta accumulation,
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'gemini');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'approvals', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
     const models = await api(g.base, 'GET', '/api/control/models?projectId=no-project', t);
     assert.deepEqual(models.data.models.map((m) => m.name), ['gemini-test-model', 'gemini-other']);
 
@@ -458,7 +464,7 @@ test('Gemini CLI and Qwen Code adapters: stream-json events, delta accumulation,
   try {
     const h = await api(gq.base, 'GET', '/api/health', tq);
     assert.equal(h.data.harness.id, 'qwen');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'approvals', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject']);
     const sid = await newChat(gq.base, gq.token);
     await api(gq.base, 'POST', '/api/control/prompt', { ...tq, body: { sessionId: sid, text: 'Hello Qwen' } });
     const blocks = await waitForBlocks(gq.base, gq.token, sid, (bs) => bs.some((b) => b.kind === 'turnSummary'));
@@ -475,7 +481,7 @@ test('Gemini CLI and Qwen Code adapters: stream-json events, delta accumulation,
 
     let runs = readArgs(qwenArgs);
     assert.equal(runs.length, 1);
-    assert.deepEqual(runs[0], ['--output-format', 'stream-json', '--model', 'qwen-test', '--yolo']);
+    assert.deepEqual(runs[0], ['--output-format', 'stream-json', '--model', 'qwen-test', '--approval-mode', 'default']);
 
     await api(gq.base, 'POST', '/api/control/prompt', { ...tq, body: { sessionId: sid, text: 'Second Qwen' } });
     await waitForBlocks(gq.base, gq.token, sid, (bs) => textSegments(bs).includes('Qwen reply to: Second Qwen'));
@@ -502,7 +508,7 @@ test('OpenCode adapter: JSONL events, models probe, session resume, attachments 
   try {
     const h = await api(g.base, 'GET', '/api/health', t);
     assert.equal(h.data.harness.id, 'opencode');
-    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject']);
+    assert.deepEqual(h.data.harness.capabilities, ['view', 'send', 'interrupt', 'approvals', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject']);
     const models = await api(g.base, 'GET', '/api/control/models?projectId=no-project', t);
     assert.deepEqual(models.data.models.map((m) => m.name), ['mock/model-a', 'mock/model-b']);
 

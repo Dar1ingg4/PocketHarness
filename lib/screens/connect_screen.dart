@@ -12,17 +12,19 @@ import '../app_role.dart';
 import '../app_settings.dart';
 import '../device_identity.dart';
 import '../discovery.dart';
+import '../host_hub.dart';
 import '../models.dart';
 import '../platform_native.dart';
 import '../qr_payload.dart';
 import '../saved_hosts.dart';
 import '../theme.dart';
+import '../tls_pins.dart';
 import '../update_center.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/thank_you_sheet.dart';
 import '../widgets/update_dialog.dart';
 import 'access_pending_screen.dart';
-import 'home_screen.dart';
+import 'host_root.dart';
 import 'host_screen.dart';
 import 'qr_scan_screen.dart';
 import 'role_screen.dart';
@@ -228,7 +230,59 @@ class _ConnectScreenState extends State<ConnectScreen> {
         _busy = false;
         _error = e.toString();
       });
+      await _maybeTrustCertificate(url);
     }
+  }
+
+  /// HTTPS with a self-signed certificate: the handshake failed because the
+  /// phone has not seen this PC's certificate yet (or it changed). Offers to
+  /// trust the exact fingerprint (TOFU) and retries the sign-in.
+  Future<void> _maybeTrustCertificate(String url) async {
+    final origin = TlsTrust.originOf(url);
+    if (origin.isEmpty) return;
+    final observed = TlsTrust.instance.observed(origin) ?? '';
+    if (observed.isEmpty) return;
+    if (TlsTrust.instance.pinned(origin) == observed) return;
+    if (!mounted) return;
+    final fp = formatFingerprint(observed);
+    final trust = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: BColor.panel,
+        title: const Text('Trust this certificate?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This PC answers over HTTPS with a certificate the phone has not seen before (usually self-signed). '
+                'Compare the SHA-256 fingerprint with the one on the PC (printed at gateway startup), then trust it. '
+                'The phone remembers this certificate and asks again if it ever changes.',
+                style: TextStyle(fontSize: 13.5, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              Text('SHA-256 fingerprint', style: TextStyle(fontSize: 12, color: BColor.muted)),
+              const SizedBox(height: 4),
+              SelectableText(
+                fp,
+                style: TextStyle(fontSize: 12.5, fontFamily: 'monospace', height: 1.35, color: BColor.text),
+              ),
+              const SizedBox(height: 8),
+              Text(origin, style: TextStyle(fontSize: 12, color: BColor.dim, fontFamily: 'monospace')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Trust and connect')),
+        ],
+      ),
+    );
+    if (trust != true) return;
+    await TlsTrust.instance.trust(origin, observed, widget.prefs);
+    if (!mounted) return;
+    await _connect();
   }
 
   /// Saves the connection + the device key for this host and opens Home.
@@ -266,12 +320,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
         client.close();
         return;
       }
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => widget.role == AppRole.host
-              ? HostScreen(client: client, prefs: widget.prefs, hostname: health.hostname)
-              : HomeScreen(client: client, prefs: widget.prefs, hostname: health.hostname),
-        ),
+      if (widget.role == AppRole.host) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => HostScreen(client: client, prefs: widget.prefs, hostname: health.hostname),
+          ),
+        );
+        return;
+      }
+      // Multi-host: every signed-in PC is kept by the hub (previous ones stay
+      // connected in the background), and HostRoot shows the active one.
+      HostHub.instance.register(
+        client: client,
+        prefs: widget.prefs,
+        hostname: health.hostname,
+        hostId: hostId,
+      );
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => HostRoot(prefs: widget.prefs)),
+        (_) => false,
       );
     } catch (e) {
       client.close();
@@ -339,6 +406,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         if (expired) _pair = null;
         _error = e.toString();
       });
+      await _maybeTrustCertificate(url);
     }
   }
 

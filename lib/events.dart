@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'api.dart';
 import 'models.dart';
+import 'tls_pins.dart';
 
 /// Connection state of the live events stream (GET /api/events, SSE).
 enum EventsState {
@@ -60,7 +61,7 @@ class EventsQueueEvent {
 /// (heartbeats come every 20 s) as dead and reconnects.
 class GatewayEvents {
   GatewayEvents(this.client, {http.Client Function()? sseClientFactory})
-      : _newSseClient = sseClientFactory ?? http.Client.new;
+      : _newSseClient = sseClientFactory ?? createTrustedHttpClient;
 
   final ApiClient client;
   final http.Client Function() _newSseClient;

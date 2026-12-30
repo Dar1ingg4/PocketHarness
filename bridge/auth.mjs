@@ -403,6 +403,8 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       clientId: rec.clientId || null,
       createdAt: t,
       lastSeenAt: null,
+      createdIp: rec.ip || '',
+      lastSeenIp: rec.ip || '',
       expiresAt: remembered ? null : t + SESSION_DEVICE_TTL_MS,
     };
     let token;
@@ -459,7 +461,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
   // Bearer authentication for API requests: device tokens only. The master key
   // itself is NOT accepted here — it never leaves the PC and only derives the
   // keys of remembered devices.
-  function authenticate(tokenStr) {
+  function authenticate(tokenStr, ip = '') {
     if (typeof tokenStr !== 'string' || !tokenStr) return null;
     ensureLoaded();
     sweep();
@@ -479,6 +481,14 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
     if (kickActive(found.id)) return null; // disconnected from the PC: the stream/API stops at once
     if (found.expiresAt && t > found.expiresAt) return null;
     found.lastSeenAt = t;
+    const ipClean = typeof ip === 'string' ? ip.slice(0, 48) : '';
+    if (ipClean && found.lastSeenIp !== ipClean) {
+      found.lastSeenIp = ipClean;
+      if (found.remembered) {
+        lastSeenSavedAt = t;
+        try { persist(); } catch (e) { emit(`[auth] could not save lastSeenIp: ${e.message}`); }
+      }
+    }
     if (found.remembered && t - lastSeenSavedAt > LAST_SEEN_SAVE_INTERVAL_MS) {
       lastSeenSavedAt = t;
       try { persist(); } catch (e) { emit(`[auth] could not save lastSeen: ${e.message}`); }
@@ -500,7 +510,7 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
   // PC remembered it. A remembered device (or a live session device) is let in
   // without a password; anything else gets status "password_required".
   // The answer never reveals whether a device exists.
-  function login({ clientId, token } = {}) {
+  function login({ clientId, token } = {}, ip = '') {
     ensureLoaded();
     sweep();
     const cid = cleanClientId(clientId);
@@ -544,6 +554,11 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       emit(`[auth] device ${match.id} ("${match.name}") switched to a key derived from the master key`);
     }
     match.lastSeenAt = t;
+    const ipClean = typeof ip === 'string' ? ip.slice(0, 48) : '';
+    if (ipClean && match.lastSeenIp !== ipClean) {
+      match.lastSeenIp = ipClean;
+      changed = true;
+    }
     if (match.remembered && (changed || t - lastSeenSavedAt > LAST_SEEN_SAVE_INTERVAL_MS)) {
       lastSeenSavedAt = t;
       try { persist(); } catch (e) { emit(`[auth] could not save: ${e.message}`); }
@@ -568,6 +583,8 @@ export function createAuth({ file, getMasterToken, log = () => {}, now = () => D
       remembered: !!d.remembered,
       createdAt: d.createdAt || null,
       lastSeenAt: d.lastSeenAt || null,
+      createdIp: d.createdIp || '',
+      lastSeenIp: d.lastSeenIp || '',
       expiresAt: d.expiresAt || null,
     };
   }

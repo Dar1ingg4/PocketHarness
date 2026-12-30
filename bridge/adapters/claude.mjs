@@ -19,7 +19,8 @@
  * phone and run by sending "/command" as the prompt (this is how /compact
  * keeps working).
  * Capabilities: view, send, interrupt, approvals, models, reasoning, newChat,
- * open, files, queue, attachments, shellMode, slashCommands, moveSession,
+ * open, files, queue, attachments, shellMode, slashCommands, billing (plan
+ * and 5-hour / weekly usage limits from the Claude account), moveSession,
  * createProject.
  */
 
@@ -29,6 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, truncate, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
+import { claudeUsage } from '../usage.mjs';
 
 export const CLAUDE_MODELS = ['sonnet', 'opus', 'haiku'];
 export const CLAUDE_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
@@ -229,6 +231,7 @@ export function createClaudeAdapter({
       model: m, permissionMode: CLAUDE_SHELL_MODES[shellMode] || mode, resumeId, effort: reasoning || '', extraArgs, settingsPath,
     }),
     enableApprovals: approvalsOn, approvalUrl, approvalToken,
+    billing: (opts = {}) => claudeUsage({ fresh: !!opts.fresh }),
     onEvent: claudeOnEvent,
     log,
   });

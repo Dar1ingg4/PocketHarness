@@ -403,7 +403,8 @@ export function createAgentCliAdapter(opts) {
     enableQueue = false, enableAttachments = false, uploads = null, readHostFile = null,
     modelsProvider = null,
     enableApprovals = false, approvalUrl = '', approvalToken = '',
-    shellModeDefault = '', slash = null,
+    extraEnv = null,
+    shellModeDefault = '', slash = null, billing = null,
   } = opts;
   const approvalsOn = !!enableApprovals && !!approvalUrl && !!approvalToken;
   const approvalEnv = approvalsOn ? { POCKETHARNESS_APPROVAL_URL: approvalUrl, POCKETHARNESS_APPROVAL_TOKEN: approvalToken } : {};
@@ -843,6 +844,11 @@ export function createAgentCliAdapter(opts) {
       ? promptText.replace(/\r?\n/g, ' ')
       : promptText;
     const shellMode = effectiveShellMode(s);
+    // Per-run environment contributed by the adapter (approval hook settings,
+    // gate policy for the current shell mode, …).
+    const dynEnv = typeof extraEnv === 'function'
+      ? (extraEnv({ session: s, shellMode, shellModeExplicit: !!s.shellMode, model: s.model || defaultModel, reasoning: s.reasoning || defaultReasoning }) || {})
+      : (extraEnv && typeof extraEnv === 'object' ? extraEnv : {});
     const args = buildArgs({
       session: s,
       model: s.model || defaultModel,
@@ -860,7 +866,7 @@ export function createAgentCliAdapter(opts) {
       detached: process.platform !== 'win32',
       cwd,
       windowsHide: true,
-      env: { ...process.env, POCKETHARNESS_SESSION_ID: sid, POCKETHARNESS_WORKDIR: cwd, ...approvalEnv },
+      env: { ...process.env, POCKETHARNESS_SESSION_ID: sid, POCKETHARNESS_WORKDIR: cwd, ...approvalEnv, ...dynEnv },
     });
     entry.child = child;
 
@@ -1177,6 +1183,7 @@ export function createAgentCliAdapter(opts) {
   if (enableAttachments) capabilities.push('attachments');
   if (shellModeOn) capabilities.push('shellMode');
   if (slashOn) capabilities.push('slashCommands');
+  if (typeof billing === 'function') capabilities.push('billing');
   capabilities.push('moveSession', 'createProject');
 
   const adapter = {
@@ -1600,6 +1607,9 @@ export function createAgentCliAdapter(opts) {
     });
   }
 
+  if (typeof billing === 'function') {
+    adapter.billing = (opts = {}) => billing(opts);
+  }
   if (enableQueue) {
     adapter.queue = (pid, sid) => {
       const d = store.load();

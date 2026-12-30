@@ -9,6 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Dar1ingg4/PocketHarness?label=license" alt="Лицензия MIT"></a>
   <img src="https://img.shields.io/badge/platform-Android%20%7C%20Windows-1f6feb" alt="Платформы: Android и Windows">
   <img src="https://img.shields.io/badge/PC-Windows%20desktop%20app%20%2B%20Node.js%20gateway-1f6feb" alt="ПК: десктоп-приложение для Windows и шлюз на Node.js">
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pocketharness.app%22%2C%22url%22%3A%22https%3A//github.com/Dar1ingg4/PocketHarness%22%2C%22author%22%3A%22Dar1ingg4%22%2C%22name%22%3A%22PocketHarness%22%7D"><img src="docs/assets/obtainium-badge.png" width="161" height="48" alt="Get it on Obtainium"></a>
 </p>
 
 # PocketHarness
@@ -77,7 +78,32 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
   для огромных сессий, картинки и вложения. Тап по изображению в сессии
   открывает его на весь экран (щипок — зум, перетаскивание — панорама, двойной
   тап — приблизить/сбросить, ✕ или Назад — закрыть).
+- **Кликабельные ссылки в чате.** Веб-ссылки (`http`, `https`, `mailto`, `tel`
+  и другие схемы) не открываются молча: диалог-предупреждение показывает
+  полный адрес, и только кнопка *Open in browser* передаёт ссылку системному
+  браузеру. Ссылки на файлы — `file://`, пути Windows и POSIX, пути
+  относительно рабочей папки чата и собственные ссылки шлюза
+  (`/api/projects/:pid/files/:key`) — открываются в нижней **вкладке файла**:
+  текст и код с подсветкой (первые 128 КБ больших файлов), картинки с
+  щипковым зумом, для бинарников короткая пометка. Вкладку не обязательно
+  закрывать — **Minimize**, тап мимо или свайп вниз сворачивают её в тонкую
+  полоску прямо под полем ввода (тап по полоске возвращает файл, ✕ —
+  закрыть). Чтение файлов на ПК требует права `hostFiles`; шлюз без
+  `/api/host-files/read` показывает пометку *нужен более новый шлюз* вместо
+  молчаливого отказа.
 - Можно открыть любую существующую сессию.
+- **Несколько ПК сразу (мультихост).** Вход в другой ПК из меню (**Change host
+  / add host**) не разрывает предыдущий: у каждого ПК продолжает работать
+  живой поток, уведомления и фоновый сервис. Список **Quick connect** помечает
+  подключённые в фоне ПК (облачко, «Connected») — тап переключает список чатов
+  на этот ПК, а «Назад» с экрана подключения возвращает к текущему. Уведомления
+  подписаны своим ПК и открывают чат именно его; уведомление foreground-сервиса
+  в этом случае выглядит как `PocketHarness · ПК: 2` с отдельной строкой на
+  каждый ПК. **Disconnect** отключает только тот ПК, на котором вы сейчас.
+- **Экспорт чата.** Кнопка «поделиться» в верхней панели сессии выгружает весь
+  чат в **Markdown** (транскрипт с размышлениями, вызовами инструментов,
+  диффами и ошибками) или **JSON** (сырые блоки для бэкапа) через системное
+  меню «Поделиться» Android (`GET /api/projects/:pid/sessions/:sid/export?format=md|json`).
 - **Действия со списком чатов:** свайп вправо закрепляет / открепляет чат,
   свайп влево открывает **Rename · Move · Remove** (переименовать на телефоне,
   закрепить наверху, скрыть из списка на этом телефоне с отменой). **Move to
@@ -102,6 +128,10 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 
 - Отправка задач из композера; если сессия занята, сообщение встаёт в очередь
   Bionic (*Add to send queue*) со счётчиком в статус-баре.
+- **Оффлайн-очередь:** сообщение, написанное без связи с ПК (нет
+  Wi-Fi/Tailscale, шлюз выключен), не теряется — оно ждёт в панели **Waiting
+  for connection** над композером (вместе с вложениями), его можно удалить до
+  отправки, а когда чат снова достучится до ПК, оно отправится автоматически.
 - **Панель очереди** (над композером, сворачивается): сообщения, ждущие
   текущего хода; у каждого — **Send now** (прервать ход и отправить это
   сообщение сразу же; при работающем ходе спрашивает подтверждение),
@@ -139,14 +169,19 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
   **Usage limit**: **Weekly usage limit** с процентом остатка, полосой
   прогресса и временем сброса (плюс 5-часовые и модельные лимиты, если харнесс
   их отдаёт). Данные — `GET /api/control/billing` (capability `billing`, scope
-  `view`), читает локальный кэш облачного аккаунта Bionic (`cloud-account.json`).
+  `view`): у Bionic это локальный кэш облачного аккаунта Bionic
+  (`cloud-account.json`), а у Claude Code и Codex CLI приложение спрашивает
+  провайдера по OAuth-токену уже залогиненного на ПК CLI
+  (`~/.claude/.credentials.json`, `~/.codex/auth.json`) с кэшем на 30 секунд
+  (`?fresh=1` сбрасывает кэш).
 - **Shell mode** (иконка щита / робота / предупреждения, цвет показывает
   режим): *Off*, *Ask every time*, *Auto Review*, *Allow all* — как в Bionic
   Command approval settings. У CLI-харнессов те же четыре режима отображаются
   на родные флаги прав (Claude Code `--permission-mode`, Codex `--sandbox` /
-  `-a`, Antigravity `--mode`, Gemini/Qwen `--approval-mode`); у DeepSeek
-  Harness, OpenCode и универсального CLI надёжного флага нет, поэтому кнопка
-  там скрыта. Смена режима требует права `admin`.
+  `-a`, Antigravity `--mode`, Gemini/Qwen `--approval-mode`, DeepSeek Harness
+  `--permission-mode` / `--approval-policy`); у OpenCode и универсального CLI
+  надёжного флага нет, поэтому кнопка там скрыта. Смена режима требует права
+  `admin`.
 - **Меню действий композера** (кнопка ⋯ слева от Shell mode, акцентная при
   включённом auto-compact): раскрывает три компактные кнопки, которые раньше
   стояли в ряд, — **Вставить изображение из буфера**, **Auto-compact** и
@@ -411,12 +446,12 @@ Antigravity, Gemini CLI, Qwen Code, OpenCode, любой OpenAI-совмести
 | `bionic` | LM Studio Bionic: SQLite сессий (только чтение) + управление UI по CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands, billing, moveSession, createProject` |
 | `claude` | Claude Code CLI (`claude -p --output-format stream-json`): размышления, текст, tool calls, выбор модели, усилие, режимы подтверждения shell-команд, headless-команды, проекты (папки), картинки из инструментов, продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
 | `codex` | OpenAI Codex CLI (`codex exec --json`): размышления, сообщения, shell-команды, правки файлов, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки), продолжение диалога, подтверждения | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): размышления, текст, tool calls с результатами, `/compact` и `/rename`, проекты (папки), продолжение сессии | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
-| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): текст, шаги инструментов, модели из `agy models`, усилие, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки) | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): ответы, tool calls, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки), продолжение | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): ответы, размышления, tool calls, режимы подтверждения shell-команд, `/compact` и `/rename`, проекты (папки), продолжение | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `opencode` | OpenCode CLI (`opencode run --format json`): текст, размышления, tool calls, модели из `opencode models`, `/compact` и `/rename`, проекты (папки), продолжение сессии, вложения через `-f` | `view, send, interrupt, models, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
-| `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
+| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): размышления, текст, tool calls с результатами, выбор модели и усилия, режимы shell, карточки подтверждений, `/compact` и `/rename`, проекты (папки), продолжение сессии | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): текст, шаги инструментов, модели из `agy models`, усилие, режимы подтверждения shell-команд, карточки подтверждений, `/compact` и `/rename`, проекты (папки) | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): ответы, tool calls, режимы подтверждения shell-команд, карточки подтверждений, `/compact` и `/rename`, проекты (папки), продолжение | `view, send, interrupt, approvals, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): ответы, размышления, tool calls, режимы подтверждения shell-команд, карточки подтверждений, `/compact` и `/rename`, проекты (папки), продолжение | `view, send, interrupt, approvals, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `opencode` | OpenCode CLI (`opencode run --format json`): текст, размышления, tool calls, модели из `opencode models`, карточки подтверждений, `/compact` и `/rename`, проекты (папки), продолжение сессии, вложения через `-f` | `view, send, interrupt, approvals, models, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
+| `openai` | любой OpenAI-совместимый `/v1/chat/completions`: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, reasoning, newChat, open, files, queue, attachments` |
 | `cli` | консольный харнесс: задача на stdin, ответ из stdout; `/compact` и `/rename`, проекты (папки), очередь и вложения | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
 
 `/api/health` и `/api/harness` сообщают активный харнесс и его capabilities;
@@ -432,10 +467,10 @@ project** спрашивает имя и папку, проект по умол�
 список команд (с `/compact`), работает **Auto-compact**, шторка режима shell
 переводит четыре политики в родные флаги прав каждого CLI, картинки из
 результатов инструментов открываются в просмотрщике, выбор вложений работает
-так же. Что действительно отличается: `billing` и `eval` есть только у Bionic;
-карточки подтверждений — только у Claude Code и Codex CLI; режим shell не
-предлагается у DeepSeek Harness, OpenCode и универсального CLI (у них нет
-надёжного флага прав, на который это можно отобразить); `/compact` у Claude Code
+так же. Что действительно отличается: `eval` есть только у Bionic, а `billing`
+— только у Bionic, Claude Code и Codex CLI; режим shell не предлагается у
+OpenCode и универсального CLI (у них нет надёжного флага прав, на который это
+можно отобразить); `/compact` у Claude Code
 выполняется его собственной headless-командой, а у остальных CLI — суммаризацией
 шлюза (короткий дайджест чата подставляется в следующий промпт, и начинается
 новая сессия CLI); перенос чата в проект с другой папкой тоже начинает новую
@@ -498,6 +533,26 @@ node bridge/bridge.mjs
 # или в Windows: bridge\start-bridge.cmd
 ```
 
+### Docker (только шлюз)
+
+Шлюз также поставляется контейнером — удобно для Linux-машины или маленького VPS
+рядом с вашими CLI-агентами:
+
+```sh
+docker compose up -d          # берёт docker-compose.yml: порт 8787, данные в томе pocketharness-data
+# или без compose:
+docker run -d --name pocketharness -p 8787:8787 -v pocketharness-data:/data \
+  ghcr.io/dar1ingg4/pocketharness-gateway:latest --host 0.0.0.0 --harness openai
+```
+
+Состояние (конфиг, список устройств, мастер-ключ, загрузки) живёт в томе
+`/data` (`POCKETHARNESS_HOME=/data`). В образе Node 22 и шлюз; CLI-харнессы
+нужно доустановить в образ (в Dockerfile есть закомментированные строки
+`npm install -g`) или обращаться к ним через `--openai-base` на хосте (в
+compose по умолчанию `http://host.docker.internal:1234/v1`). Для TLS внутри
+контейнера добавьте `--tls-cert` / `--tls-key` и опубликованный порт 8787 или
+поставьте reverse proxy перед ним.
+
 При первом старте шлюз печатает адреса (мастер-ключ не печатается никогда):
 
 ```
@@ -538,6 +593,7 @@ Local: http://127.0.0.1:8787
 --no-discovery         не отвечать на UDP-поиск хостов в локальной сети
 --tls-cert <file>      отдавать HTTPS с этим сертификатом (PEM; вместе с --tls-key)
 --tls-key <file>       приватный ключ (PEM) для --tls-cert
+                       (самоподписанный: приложение один раз просит довериться SHA-256 отпечатку из вывода при старте)
 ```
 
 `http://127.0.0.1:8787/pair` — QR-код привязки и одноразовый код,
@@ -604,7 +660,11 @@ node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:11434/v1 
   `--openai-key <key>` (env `OPENAI_API_KEY`).
 - Чаты хранятся локально у шлюза в `~/.pocketharness/adapters/openai.json` и
   видны в приложении в разделе *Chats*.
-- Это обычный чат: без инструментов, подтверждений и проектов.
+- Это обычный чат: без инструментов и подтверждений. Очередь сообщений
+  работает и здесь (ожидающие сообщения, Send now, редактирование, удаление);
+  вложения уходят так, как их ждёт OpenAI API: картинки — частями `image_url`
+  (data URL), небольшие текстовые файлы встраиваются в сообщение, остальные —
+  только упоминанием. Проектов нет.
 </details>
 
 <details>
@@ -695,7 +755,9 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
 Запускает `dsh --profile headless --json` на каждую задачу (задача — в stdin)
 и разбирает NDJSON-события: размышления, текст, вызовы инструментов с
 результатами, сессию (`--session-id` — диалог продолжается), статусы шагов и
-итог (`final`). Модель и права доступа задаются в настройках самого `dsh`.
+итог (`final`). Модель и уровень размышления можно выбрать в приложении
+(`--dsh-model`, `--dsh-models`, `--dsh-effort`, `--dsh-effort-levels`) — они
+попадают в патч конфигурации `dsh`, который шлюз передаёт CLI.
 
 ```sh
 node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
@@ -703,13 +765,19 @@ node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write 
 ```
 
 - Ключи: `--dsh-command <cmd>` (по умолчанию `dsh`), `--dsh-cwd <dir>`,
+  `--dsh-model <name>` (provider/model или просто id), `--dsh-models a,b,c`,
+  `--dsh-effort <level>`, `--dsh-effort-levels a,b,c`,
   `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
   `--dsh-add-dir <dir>` (можно повторять), `--dsh-extra-arg <arg>`
   (повторяемый), `--dsh-timeout <сек>`.
+- Режим shell: `off` → read-only, `manualReview` / `autoReview` →
+  workspace-write с `ask`, `allowAll` → danger-full-access + `never`. Карточки
+  подтверждений приходят через approval-хук/плагин DeepSeek Harness, который
+  шлюз ставит при первом использовании; запрос решается на телефоне (Allow /
+  Deny / свой ответ), а «Always allow» переключает сессию в `allowAll`.
 - Умеет: очередь сообщений, вложения (телефон и хранилище хоста), проекты
   (папки), перенос чатов, `/compact` и `/rename`, картинки из результатов
-  инструментов и Stop. Шторки режима shell нет — права по-прежнему задаются в
-  `dsh`.
+  инструментов и Stop.
 - Чаты — в `~/.pocketharness/adapters/deepseek.json`.
 </details>
 
@@ -818,6 +886,13 @@ node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder 
 - Собрать самому (см. ниже) или скачать APK из [Releases](https://github.com/Dar1ingg4/PocketHarness/releases) на GitHub.
   После первой установки приложение обновляется само: проверяет новые релизы и
   ставит APK внутри приложения (см. «Обновление внутри приложения» выше).
+- Нужен трекер обновлений как в сторе? [Obtainium](https://github.com/ImranR98/Obtainium)
+  следит за GitHub Releases и предлагает обновить APK без аккаунта —
+  нажмите на бейдж на телефоне (он откроет Obtainium с уже готовым
+  PocketHarness) или вставьте `https://github.com/Dar1ingg4/PocketHarness` в
+  Obtainium вручную.
+
+  [![Get it on Obtainium](docs/assets/obtainium-badge.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pocketharness.app%22%2C%22url%22%3A%22https%3A//github.com/Dar1ingg4/PocketHarness%22%2C%22author%22%3A%22Dar1ingg4%22%2C%22name%22%3A%22PocketHarness%22%7D)
 - **Уже стоит 1.9.0 или старее?** Удалите старую версию перед установкой
   2.0.0: установка 2.0.0 поверх 1.9.0 падает с ошибкой Android «конфликтует с
   другим пакетом» (новый APK конфликтует со старой копией самого себя).
@@ -920,9 +995,21 @@ build/windows/x64/runner/Release/pocket_harness.exe
   `gemini --debug`…) и «Шлюз использует его».
 - **Журнал** — вывод шлюза и журнал безопасности.
 - **Настройки** — папка, параметры запуска, автозапуск в Windows (запись
-  `PocketHarness` в HKCU Run), язык (15 языков) и оформление как на телефоне:
-  системная / светлая / тёмная / своя тема с предпросмотром, AMOLED, акцентный
-  цвет со своим слотом, цвет текста со своим слотом, масштаб текста.
+  `PocketHarness` в HKCU Run), язык (15 языков), обновления и оформление как на
+  телефоне: системная / светлая / тёмная / своя тема с предпросмотром, AMOLED,
+  акцентный цвет со своим слотом, цвет текста со своим слотом, масштаб текста.
+- **Обновления** — десктоп-приложение проверяет GitHub Releases при каждом
+  запуске и показывает баннер *Доступно обновление* на Обзоре. В **Настройки →
+  Обновления** есть **Проверить обновления** и **Скачать и установить**: в
+  Windows установщик скачивается в приложении и запускается тихо (приложение
+  закрывается, пока файлы заменяются); workflow релиза также публикует Linux
+  `.tar.gz` и macOS `.zip`, которые приложение скачивает и показывает в файловом
+  менеджере.
+- **Безопасность** также показывает, когда мастер-ключ создан и когда последний
+  раз менялся, с предупреждением *Рекомендуется ротация* после 180 дней и точной
+  командой для ротации (`node bridge/bridge.mjs --rotate-master-key`). Страница
+  **Доступ** показывает у каждого устройства время и IP последней активности и
+  дату/IP одобрения.
 
 **Bionic в debug-режиме.** `scripts\start-bionic-debug.cmd` (он же
 `scripts/bionic-debug.ps1`) проверяет `http://127.0.0.1:9222/json/version` и
@@ -953,12 +1040,15 @@ build/windows/x64/runner/Release/pocket_harness.exe
 | `GET /api/projects/:pid/sessions?includeTransient=1` | Сессии проекта |
 | `GET /api/projects/:pid/sessions/:sid` | Метаданные сессии |
 | `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Страницы транскрипта (`before` — в прошлое, `head` — опрос изменений) |
+| `GET /api/projects/:pid/sessions/:sid/export?format=md\|json` | Весь чат как скачиваемый Markdown-транскрипт (размышления, вызовы инструментов, диффы, ошибки) или JSON-бандл (`pocketharness-export` v1); scope `view`, имя файла в `Content-Disposition` |
 | `GET /api/projects/:pid/sessions/:sid/queue` | Очередь сообщений: `{items: [{id, type, text, createdAt, isSteering, scheduledForTimestamp?, attachments}]}` (capability `queue`; иначе `supported: false`) |
 | `GET /api/projects/:pid/files/:storeKey` | Картинки и вложения (capability `files`); ссылки в транскрипте — пути относительно шлюза, приложение достраивает адрес шлюза |
 | `POST /api/uploads` | Загрузить файл в хранилище пользователя: тело — сырые байты, заголовок `X-File-Name` (URI-encoded), `Content-Type`; ответ `{upload: {id, name, size, mime}}` (scope `userFiles`, capability `attachments`, лимит 25 МБ) |
 | `GET /api/user-files` | Файлы в хранилище пользователя: `{ok, files: [{id, name, size, mime, createdAt}]}`, новые первыми (scope `userFiles`; хранятся 7 дней) |
 | `POST /api/user-files/remove` `{id}` | Удалить файл из хранилища пользователя (scope `userFiles`; 404, если его уже нет) |
 | `GET /api/host-files?path=` | Просмотр хранилища хоста (scope `hostFiles`): список папки — без `path` первый корень (домашняя папка). Ответ `{ok, path, parent, roots: [{name, path, kind: "root"}], entries: [{name, path, kind: "dir" или "file", size, mime}], truncated}`. Сначала папки, скрытые записи пропускаются, до 500 записей. `403 outside_roots` для путей вне разрешённых корней |
+| `GET /api/host-files/read?path=&base=` | Просмотр одного файла хоста (`hostFiles` scope) для вкладки файла в чате: `{ok, kind: "text" или "image" или "binary", name, path, size, mime, text?, truncated?}`. `path` должен лежать внутри разрешённых корней ПК; `base` (необязательно) — папка, относительно которой разрешается относительный `path` (приложение передаёт рабочую папку чата). Текст возвращается первыми 128 КБ (`truncated: true` при обрезке, BOM UTF-16 декодируется), растровые картинки — `kind: "image"` (байты тянутся через `/raw`), остальное — `kind: "binary"`. Ошибки: `400 path_required / bad_path / host_file_not_a_file`, `403 insufficient_scope / outside_roots / host_file_unreadable`, `404 host_file_not_found`, `413 host_file_too_large` (25 МБ) |
+| `GET /api/host-files/raw?path=&base=` | Поток байтов одного файла хоста (`hostFiles` scope) с `Content-Type` по расширению — те же правила путей и лимиты, что у `/read`; используется для картинок во вкладке файла |
 
 **Живые события (SSE, шлюз 1.9.0+)**
 
@@ -1117,15 +1207,26 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   домашняя папка, Desktop, Documents, Downloads, Pictures и диски Windows;
   сужается переменной `POCKETHARNESS_HOST_ROOTS`). Пути разрешаются и
   symlink-и проверяются на выход из корней, скрытые записи не показываются,
-  файлы больше 25 МБ отклоняются. Содержимое файлов хоста не отдаётся телефону
-  напрямую — оно читается в композер харнесса только при отправке задачи с
-  таким вложением.
+  файлы больше 25 МБ отклоняются. С тем же правом `hostFiles` устройство может
+  и посмотреть файл внутри этих корней: `/api/host-files/read` отдаёт не больше
+  первых 128 КБ текста (или только имя, размер и тип для картинок и
+  бинарников), а `/api/host-files/raw` потоком отдаёт растровые картинки — это
+  и использует вкладка файла в чате. Пути вне корней и symlink-и, ведущие
+  наружу, по-прежнему отклоняются, а вложения читаются с диска ПК только в
+  момент отправки задачи.
 - Шлюз не рассчитан на публичный интернет: домашний Wi-Fi или Tailscale. Не
   пробрасывайте порт 8787 на роутере.
 - Без `--tls-cert/--tls-key` шлюз говорит по обычному HTTP. В Tailscale трафик
   шифрует туннель; в чужом Wi-Fi используйте TLS (собственный
-  `--tls-cert/--tls-key` шлюза или reverse proxy) либо Tailscale. Самоподписанный
-  сертификат Android не примет, пока его CA не установлен на телефоне.
+  `--tls-cert/--tls-key` шлюза или reverse proxy) либо Tailscale.
+- **HTTPS с самоподписанным сертификатом (TOFU).** Если шлюз отдаёт HTTPS с
+  сертификатом, которого не знает Android, первый вход не проходит рукопожатие,
+  и приложение показывает **SHA-256 отпечаток** сертификата — сравните его с
+  отпечатком, который шлюз печатает при старте (`TLS certificate SHA-256: …`), и
+  нажмите **Доверять и подключиться**. Отпечаток закрепляется за origin
+  (`https://host:port`); если сертификат изменится, приложение спросит снова, а
+  не примет его молча. Картинки в чате грузятся через тот же закреплённый
+  транспорт. Очистка данных приложения забывает закрепления.
 - Обновления внутри приложения берутся из ленты GitHub Releases по HTTPS и
   передаются системному установщику Android, который не примет APK,
   подписанный другим ключом: обновление ставится только поверх сборки с тем же
@@ -1149,8 +1250,9 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   очередь; Stop прерывает только текущий ход. Для управления Bionic должен быть
   запущен с `--remote-debugging-port=9222` (иначе только просмотр).
 - **Вложения** есть у адаптеров Bionic, Claude, Codex, DeepSeek Harness,
-  Antigravity, Gemini, Qwen, OpenCode и универсального CLI; у
-  OpenAI-совместимого API их нет (`not_supported`, скрепка скрыта). Загрузка с
+  Antigravity, Gemini, Qwen, OpenCode, универсального CLI и у
+  OpenAI-совместимого API (картинки — частями `image_url`, небольшие текстовые
+  файлы встраиваются, остальные — только упоминанием). Загрузка с
   телефона и прикрепление файлов из хранилища пользователя требуют права
   `userFiles`; просмотр ПК в хранилище хоста и прикрепление оттуда — `hostFiles`.
   Устройство, спаренное до появления этих прав, продолжает работать для всего
@@ -1159,11 +1261,13 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   `~/.pocketharness/adapters/files/<сессия>/` под читаемыми именами и
   перечисляют их пути в промпте (OpenCode дополнительно передаёт `-f <файл>`),
   лимиты — 8 файлов и 30 МБ на сообщение.
-- **Недельные лимиты** берутся из кэша облачного аккаунта Bionic
+- **Недельные лимиты** у Bionic берутся из кэша облачного аккаунта Bionic
   (`~/.lmstudio/apps/bionic/.internal/cloud-account.json`), который Bionic сам
-  обновляет, пока запущен. Без входа в облачный аккаунт шторка сообщит, что
-  данных биллинга пока нет.
-- **Очередь** есть у всех адаптеров, кроме OpenAI-совместимого API: у
+  обновляет, пока запущен; без входа в облачный аккаунт шторка сообщит, что
+  данных биллинга пока нет. У Claude Code и Codex CLI лимиты запрашиваются у
+  провайдера по OAuth-токену залогиненного CLI (`~/.claude/.credentials.json`,
+  `~/.codex/auth.json`) и кэшируются на 30 секунд.
+- **Очередь** есть у всех адаптеров (включая OpenAI-совместимый API): у
   CLI-адаптеров (Claude, Codex, DeepSeek, Antigravity, Gemini, Qwen, OpenCode,
   CLI) очередь держит шлюз — сообщение, отправленное во время хода,
   возвращается с `queued: true`, после нормального завершения хода следующий
@@ -1178,7 +1282,9 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   CLI по умолчанию, allowAll → danger-full-access + never), Antigravity
   (`--mode` / `--dangerously-skip-permissions`) и Gemini/Qwen
   (`--approval-mode`: off → plan, manualReview → default, autoReview →
-  auto_edit, allowAll → yolo). DeepSeek Harness, OpenCode, универсальный CLI и
+  auto_edit, allowAll → yolo), как и DeepSeek Harness (`off` → read-only,
+  `manualReview`/`autoReview` → workspace-write + `ask`, `allowAll` →
+  danger-full-access + `never`). OpenCode, универсальный CLI и
   OpenAI-совместимый API отвечают `not_supported`, и приложение скрывает эту
   кнопку. У Bionic редактирование,
   Send now и Steer работают через UI на ПК, поэтому сообщения очереди с
@@ -1209,7 +1315,8 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   файлами (CLI, OpenAI-совместимые) опрашиваются раз в секунду, так что
   `sessions.changed` приходит и у них, когда ход завершён.
 - **Уведомления** — только Android и только по SSE-потоку (шлюз 1.9.0+).
-  Кнопки подтверждений дают адаптеры Bionic, Claude Code и Codex CLI;
+  Кнопки подтверждений дают все адаптеры с карточками подтверждений (Bionic,
+  Claude Code, Codex CLI, DeepSeek Harness, Antigravity, Gemini, Qwen, OpenCode);
   остальные адаптеры сообщают о работе/завершении по списку сессий.
   Уведомления приходят, пока приложение запущено или удерживается в фоне
   foreground-сервисом; свайп из недавних
@@ -1246,7 +1353,8 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   netsh проверка правил может не сработать) или слушатель не запустился (порт
   занят). Используется только IPv4.
 - **Адаптер OpenAI-совместимый:** обычный чат — чаты лежат в JSON-файле шлюза,
-  а не на сервере; нет подтверждений, инструментов, очереди и вложений. Тело
+  а не на сервере; нет подтверждений и инструментов. Очередь и вложения
+  (картинки vision, встроенные текстовые файлы) поддерживаются. Тело
   запроса можно дополнить через `--openai-extra-body '{...}'` (env
   `POCKETHARNESS_OPENAI_EXTRA_BODY`), а уровнями reasoning
   (`--openai-reasoning-levels low,medium,high`, env
@@ -1285,15 +1393,19 @@ MCP-харнессу как инструменты `phone_*`; `--status` печ�
   Antigravity есть `--agy-arg-prompt` для режима `-p`). Есть очередь и
   вложения; проекты — это папки на ПК (с переносом чатов), слэш-команды
   (`/compact`, `/rename`) работают через шлюз, картинки из результатов
-  инструментов открываются в просмотрщике; карточек подтверждений нет. Режимы
-  shell есть у Antigravity, Gemini и Qwen; у DeepSeek Harness и OpenCode нет
-  надёжного флага прав, на который их можно отобразить. Собственный
+  инструментов открываются в просмотрщике. Карточки подтверждений приходят из
+  approval-хука/плагина, который получает каждый CLI (DeepSeek Harness: патч
+  конфига + плагин; Antigravity, Gemini, Qwen: хук в настройках; OpenCode:
+  плагин); запрос, который CLI не умеет переслать (например, интерактивный
+  вопрос), сразу отклоняется. Режимы shell есть у Antigravity, Gemini, Qwen и
+  DeepSeek Harness; у OpenCode нет надёжного флага прав. Собственный
   `/compress` Gemini CLI в headless-режиме не работает, поэтому `/compact`
   там суммаризирует шлюз. Список моделей есть у Antigravity (`agy models`) и
   OpenCode (`opencode models`), у Gemini/Qwen — если заданы
-  `--gemini-model`/`--gemini-models` или `--qwen-model`/`--qwen-models`;
-  reasoning — у Antigravity (`--agy-effort`). Выбор модели для `dsh` остаётся в
-  настройках самого `dsh`. Чаты — в `~/.pocketharness/adapters/<id>.json`.
+  `--gemini-model`/`--gemini-models` или `--qwen-model`/`--qwen-models`, а у
+  DeepSeek Harness — из `--dsh-model`/`--dsh-models`; reasoning — у Antigravity
+  (`--agy-effort`) и DeepSeek Harness (`--dsh-effort`). Чаты — в
+  `~/.pocketharness/adapters/<id>.json`.
 - **Поиск в локальной сети** требует UDP на том же номере порта, что и HTTP, и
   работает в одном broadcast-домене; роутеры и телефоны, режущие broadcast,
   могут скрыть ПК — введите адрес вручную. Одноразовые коды привязки
@@ -1338,7 +1450,7 @@ bridge/
   auth.mjs                пароль (scrypt), запросы доступа, устройства, ключи устройств из мастер-ключа, scopes, rate limit
   control.mjs, cdp.mjs    управление UI Bionic через CDP (композер, выбор модели, очередь, shell mode, меню команд «/»)
   uploads.mjs             хранилище пользователя: загрузки с телефона (~/.pocketharness/uploads, 7 дней, список/удаление через API)
-  hostfiles.mjs           хранилище хоста: листинг папок и чтение файлов внутри разрешённых корней ПК (scope hostFiles)
+  hostfiles.mjs           хранилище хоста: листинг папок и просмотр/поток файлов внутри разрешённых корней ПК (scope hostFiles)
   indicator.mjs           оверлей «Remote control» в окне Bionic (ячейка на устройство со Stop / Revoke access, сворачивание с бейджем числа активных, вопрос Revoke access?)
   kick.mjs                сценарий Stop / Revoke access: мгновенное отключение и временное удержание запомненных устройств
   net.mjs                 слушатели ПК: определение интерфейсов, проверка брандмауэра Windows (netsh/PowerShell), условия статуса, менеджер слушателей
@@ -1449,7 +1561,7 @@ flutter build windows --release  # десктопное приложение →
 flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 
 # установщик Windows (Inno Setup 6): десктоп-сборка, bridge/ и scripts/
-iscc /DAppVersion=2.6.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.6.0.exe
+iscc /DAppVersion=2.7.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.7.0.exe
 ```
 
 **Флейворы.** `github` сохраняет встроенный апдейтер APK (`REQUEST_INSTALL_PACKAGES`),
@@ -1481,15 +1593,25 @@ coffee, telegram, bolt, так что канал можно добавить и�
 без нового релиза приложения. Все способы помочь также на
 [странице поддержки](https://dar1ingg4.github.io/PocketHarness/support.html).
 
-**Approvals на телефоне для CLI-харнессов.** Claude Code и Codex CLI
-пересылают свой хук `PermissionRequest` в шлюз (`bridge/approval-hook.mjs` →
-loopback `POST /api/internal/approval`), а телефон отвечает той же карточкой
-Allow / Deny, что и для Bionic (`POST /api/control/answer`, capability
-`approvals`). Claude получает per-run `--settings`; Codex —
-`-c hooks.PermissionRequest=... --dangerously-bypass-hook-trust -a on-request`,
-если `codex exec --help` поддерживает хуки. Отключается флагами
-`--no-claude-approvals` / `--no-codex-approvals` (или
-`POCKETHARNESS_CLAUDE_APPROVALS=0` / `POCKETHARNESS_CODEX_APPROVALS=0`).
+**Approvals на телефоне для CLI-харнессов.** Каждый именованный CLI-харнесс
+пересылает свой хук или плагин разрешений инструментов в шлюз (loopback
+`POST /api/internal/approval`), а телефон отвечает той же карточкой Allow /
+Deny, что и для Bionic (`POST /api/control/answer`, capability `approvals`):
+Claude Code, Codex CLI и Qwen Code — хук `PermissionRequest`
+(`bridge/approval-hook.mjs`), Gemini CLI — `BeforeTool`, Antigravity —
+`PreToolUse` (`bridge/approval-gate-hook.mjs`), DeepSeek Harness — плагин
+`approval/request` (`bridge/plugins/dsh-approval.mjs`), OpenCode — плагин
+`permission.ask` (`bridge/plugins/opencode-approval.js`). Claude получает
+per-run `--settings`, Qwen — per-run файл настроек
+(`QWEN_CODE_SYSTEM_SETTINGS_PATH`), Gemini — per-run системный файл настроек,
+Codex — `-c hooks.PermissionRequest=... --dangerously-bypass-hook-trust -a
+on-request`, если `codex exec --help` поддерживает хуки; Antigravity вписывает
+свой хук в файл хуков, не удаляя чужие записи. У универсальной команды `cli`
+канала подтверждений нет. Каждый харнесс можно отключить флагом
+`--no-claude-approvals`, `--no-codex-approvals`, `--no-dsh-approvals`,
+`--no-agy-approvals`, `--no-gemini-approvals`, `--no-qwen-approvals` или
+`--no-opencode-approvals` (либо `POCKETHARNESS_<ID>_APPROVALS=0`, например
+`POCKETHARNESS_DSH_APPROVALS=0`).
 
 **Подпись релизов.** Официальные APK подписываются релизным ключом
 PocketHarness: `release.yml` восстанавливает его из секретов репозитория

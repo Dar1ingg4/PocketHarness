@@ -61,57 +61,57 @@ export const ADAPTERS = [
   {
     id: 'claude',
     name: 'Claude Code',
-    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice (sonnet/opus/haiku + custom), effort levels, shell approval modes (--permission-mode), headless slash commands (/compact, /init, /review, /context…), projects (folders), tool images, conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook).',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
+    description: 'Claude Code CLI in headless stream-json mode: reasoning, tools, model choice (sonnet/opus/haiku + custom), effort levels, shell approval modes (--permission-mode), headless slash commands (/compact, /init, /review, /context…), projects (folders), tool images, conversation resume, queue, attachments, remote approvals of tool permissions (PermissionRequest hook) and account usage limits (5-hour and weekly windows from the Claude login).',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing', 'moveSession', 'createProject'],
     install: 'install and log in to Claude Code (claude CLI), then pass --claude-command if it is not on PATH; options: --claude-cwd, --claude-model, --claude-permission-mode, --claude-effort, --claude-models, --claude-extra-arg',
   },
   {
     id: 'codex',
     name: 'OpenAI Codex CLI',
-    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, shell approval modes (--sandbox / -a), slash commands (/compact, /rename), projects (folders), conversation resume, queue, attachments and remote approvals of tool permissions (PermissionRequest hook).',
-    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
+    description: 'OpenAI Codex CLI in JSON mode (codex exec --json): shell commands, file edits, reasoning, effort levels, shell approval modes (--sandbox / -a), slash commands (/compact, /rename), projects (folders), conversation resume, queue, attachments, remote approvals of tool permissions (PermissionRequest hook) and account usage limits (5-hour and weekly windows from the ChatGPT login).',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'billing', 'moveSession', 'createProject'],
     install: 'install and log in to the Codex CLI (codex), then pass --codex-command if it is not on PATH; options: --codex-cwd, --codex-model, --codex-models, --codex-reasoning-effort, --codex-extra-arg',
   },
   {
     id: 'deepseek',
     name: 'DeepSeek Harness',
-    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, slash commands (/compact, /rename), projects (folders), session resume, queue and attachments. Models are set up inside dsh.',
-    capabilities: ['view', 'send', 'interrupt', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
-    install: 'npm i -g @deepseek-ai/dsh and sign in to dsh; options: --dsh-command, --dsh-cwd, --dsh-profile, --dsh-permission-mode, --dsh-approval-policy, --dsh-add-dir, --dsh-extra-arg',
+    description: 'DeepSeek Harness CLI (dsh --profile headless --json): reasoning, answers, tool calls with results, model and effort choice (agent-default-model patch), shell approval modes (permission presets), remote approvals (approval/request plugin), slash commands (/compact, /rename), projects (folders), session resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
+    install: 'npm i -g @deepseek-ai/dsh and sign in to dsh; options: --dsh-command, --dsh-cwd, --dsh-profile, --dsh-model, --dsh-models, --dsh-provider, --dsh-effort, --dsh-effort-levels, --dsh-permission-mode, --dsh-approval-policy, --dsh-add-dir, --dsh-extra-arg',
   },
   {
     id: 'antigravity',
     name: 'Google Antigravity CLI',
-    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model picker (agy models) and effort levels, shell approval modes (--mode / --dangerously-skip-permissions), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
+    description: 'Google Antigravity CLI (agy --output-format stream-json): reasoning, answers, tool calls, model picker (agy models) and effort levels, shell approval modes (--mode / --dangerously-skip-permissions), remote approvals (PreToolUse hook), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'install and sign in to the Antigravity CLI (agy); options: --agy-command, --agy-cwd, --agy-model, --agy-effort, --agy-mode, --agy-skip-permissions, --agy-arg-prompt, --agy-extra-arg',
   },
   {
     id: 'gemini',
     name: 'Google Gemini CLI',
-    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, shell approval modes (--approval-mode), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
+    description: 'Google Gemini CLI (gemini -p --output-format stream-json): answers, tool calls with results, model choice, shell approval modes, remote approvals (BeforeTool gate hook), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'npm i -g @google/gemini-cli and log in; options: --gemini-command, --gemini-cwd, --gemini-model, --gemini-models, --gemini-approval-mode, --gemini-extra-arg',
   },
   {
     id: 'qwen',
     name: 'Qwen Code CLI',
-    description: 'Qwen Code CLI (qwen --output-format stream-json): reasoning, answers, tool calls with results, model choice, shell approval modes (--approval-mode), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
+    description: 'Qwen Code CLI (qwen --output-format stream-json): reasoning, answers, tool calls with results, model choice, shell approval modes (--approval-mode), remote approvals (PermissionRequest hook), slash commands (/compact, /rename), projects (folders), conversation resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'shellMode', 'slashCommands', 'moveSession', 'createProject'],
     install: 'npm i -g @qwen-code/qwen-code and log in; options: --qwen-command, --qwen-cwd, --qwen-model, --qwen-models, --qwen-approval-mode, --qwen-extra-arg',
   },
   {
     id: 'opencode',
     name: 'OpenCode CLI',
-    description: 'OpenCode CLI (opencode run --format json): answers, reasoning (--thinking), tool calls, model picker (opencode models), slash commands (/compact, /rename), projects (folders), session resume, queue and attachments.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
+    description: 'OpenCode CLI (opencode run --format json): answers, reasoning (--thinking), tool calls, model picker (opencode models), remote approvals (permission.ask plugin), slash commands (/compact, /rename), projects (folders), session resume, queue and attachments.',
+    capabilities: ['view', 'send', 'interrupt', 'approvals', 'models', 'newChat', 'open', 'files', 'queue', 'attachments', 'slashCommands', 'moveSession', 'createProject'],
     install: 'install and log in to OpenCode (opencode); options: --opencode-command, --opencode-cwd, --opencode-model, --opencode-agent, --opencode-thinking, --opencode-extra-arg',
   },
   {
     id: 'openai',
     name: 'OpenAI-compatible API',
-    description: 'Any /v1/chat/completions server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI, DeepSeek API. Chats are stored locally by the gateway.',
-    capabilities: ['view', 'send', 'interrupt', 'models', 'newChat'],
+    description: 'Any /v1/chat/completions server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI, DeepSeek API. Vision images from attachments, queue while a reply is streaming. Chats are stored locally by the gateway.',
+    capabilities: ['view', 'send', 'interrupt', 'models', 'reasoning', 'newChat', 'open', 'files', 'queue', 'attachments'],
     install: 'start a server, e.g. LM Studio Server on http://127.0.0.1:1234/v1; pass --openai-base and --openai-key; extras: --openai-extra-body, --openai-reasoning-levels',
   },
   {
@@ -277,6 +277,14 @@ export async function createAdapter(opts = {}) {
       addDirs: add,
       extraArgs: Array.isArray(opts.dshExtraArgs) ? opts.dshExtraArgs : [],
       timeoutMs: opts.dshTimeoutMs || 600000,
+      models: parseList(opts.dshModels),
+      defaultModel: opts.dshModel || '',
+      provider: opts.dshProvider || '',
+      reasoningLevels: parseList(opts.dshEffortLevels),
+      defaultReasoning: opts.dshEffort || '',
+      enableApprovals: opts.dshApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
     });
   }
   if (id === 'antigravity') {
@@ -293,6 +301,9 @@ export async function createAdapter(opts = {}) {
       extraArgs: Array.isArray(opts.agyExtraArgs) ? opts.agyExtraArgs : [],
       streamInput: opts.agyStreamInput !== false,
       timeoutMs: opts.agyTimeoutMs || 600000,
+      enableApprovals: opts.agyApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
     });
   }
   if (id === 'gemini') {
@@ -306,6 +317,9 @@ export async function createAdapter(opts = {}) {
       includeDirs: Array.isArray(opts.geminiIncludeDirs) ? opts.geminiIncludeDirs : [],
       extraArgs: Array.isArray(opts.geminiExtraArgs) ? opts.geminiExtraArgs : [],
       timeoutMs: opts.geminiTimeoutMs || 600000,
+      enableApprovals: opts.geminiApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
     });
   }
   if (id === 'qwen') {
@@ -318,6 +332,9 @@ export async function createAdapter(opts = {}) {
       approvalMode: opts.qwenApprovalMode === undefined ? undefined : opts.qwenApprovalMode,
       extraArgs: Array.isArray(opts.qwenExtraArgs) ? opts.qwenExtraArgs : [],
       timeoutMs: opts.qwenTimeoutMs || 600000,
+      enableApprovals: opts.qwenApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
     });
   }
   if (id === 'opencode') {
@@ -331,17 +348,19 @@ export async function createAdapter(opts = {}) {
       thinking: !!opts.opencodeThinking,
       extraArgs: Array.isArray(opts.opencodeExtraArgs) ? opts.opencodeExtraArgs : [],
       timeoutMs: opts.opencodeTimeoutMs || 600000,
+      enableApprovals: opts.opencodeApprovals !== false && opts.approvals !== false,
+      approvalUrl: opts.approvalUrl || '',
+      approvalToken: opts.approvalToken || '',
     });
   }
   if (id === 'openai') {
     return createOpenAiAdapter({
+      ...shared,
       baseUrl: normalizeOpenAiBase(opts.openaiBase),
       apiKey: opts.openaiKey || '',
       extraBody: parseExtraBody(opts.openaiExtraBody),
       reasoningLevels: parseList(opts.openaiReasoningLevels),
       defaultReasoning: opts.openaiReasoningEffort || '',
-      dataDir: opts.dataDir,
-      log: opts.log,
     });
   }
   if (id === 'cli') {

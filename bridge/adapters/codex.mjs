@@ -34,6 +34,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, truncate, collapseWs } from './agentcli.mjs';
 import { newId } from './store.mjs';
+import { codexUsage } from '../usage.mjs';
 
 export const CODEX_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -319,6 +320,7 @@ export function createCodexAdapter({
       });
     },
     enableApprovals: approvalsOn && !!hooksOverride, approvalUrl, approvalToken,
+    billing: (opts = {}) => codexUsage({ fresh: !!opts.fresh }),
     onEvent: codexOnEvent,
     log,
   });

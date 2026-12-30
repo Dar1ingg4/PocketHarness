@@ -98,14 +98,21 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
   }
 }
 
+/// Called when a link inside [AppMarkdown] is tapped, with the link text and
+/// its destination exactly as the markdown wrote it.
+typedef MarkdownLinkTap = void Function(String text, String? href);
+
 class AppMarkdown extends StatelessWidget {
-  const AppMarkdown(this.data, {super.key, this.onLongPress});
+  const AppMarkdown(this.data, {super.key, this.onLongPress, this.onLinkTap});
 
   final String data;
 
   /// Kept for call-site compatibility; text is now selectable, so a long press
   /// selects a part of the message instead of copying all of it.
   final VoidCallback? onLongPress;
+
+  /// Called when a link is tapped. Without it links are shown but inert.
+  final MarkdownLinkTap? onLinkTap;
 
   @override
   Widget build(BuildContext context) {
@@ -115,6 +122,11 @@ class AppMarkdown extends StatelessWidget {
       selectable: true,
       styleSheet: appMarkdownStyle(context),
       builders: {'pre': _CodeBlockBuilder()},
+      onTapLink: onLinkTap == null
+          ? null
+          : (text, href, title) {
+              if (href != null && href.trim().isNotEmpty) onLinkTap!(text, href);
+            },
     );
   }
 }

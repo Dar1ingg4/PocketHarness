@@ -27,8 +27,34 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
+
+// Installs the global OpenCode plugin that answers `permission.ask` through
+// the gateway. OpenCode scans <config>/plugin/*.{js,ts} at startup; the file
+// is passive unless the gateway's POCKETHARNESS_APPROVAL_* env is present.
+export function installOpenCodeApprovalPlugin(log = () => {}) {
+  try {
+    const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'opencode-approval.js');
+    const content = fs.readFileSync(src, 'utf8');
+    const configDir = process.env.OPENCODE_CONFIG_DIR || path.join(process.env.POCKETHARNESS_HOOKS_HOME || os.homedir(), '.config', 'opencode');
+    const dir = path.join(configDir, 'plugin');
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, 'pocketharness-approval.js');
+    try {
+      if (fs.readFileSync(dest, 'utf8') === content) return true;
+    } catch {}
+    fs.writeFileSync(dest, content);
+    return true;
+  } catch (e) {
+    try { log(`[opencode] could not install the approval plugin: ${e.message}`); } catch {}
+    return false;
+  }
+}
 
 export function buildOpenCodeArgs({
   model = '', resumeId = '', agent = '', thinking = false, extraArgs = [], attachments = [],
@@ -145,8 +171,10 @@ export function opencodeOnEvent(ev, api) {
 export function createOpenCodeAdapter({
   command = 'opencode', cwd = '', model = '', models = [], agent = '', thinking = false,
   extraArgs = [], timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
+  enableApprovals = false, approvalUrl = '', approvalToken = '',
 } = {}) {
   const cmd = command || 'opencode';
+  const approvalsOn = enableApprovals && approvalUrl && approvalToken ? installOpenCodeApprovalPlugin(log) : false;
   const modelList = [];
   const add = (m) => { const v = String(m || '').trim(); if (v && !modelList.includes(v)) modelList.push(v); };
   for (const m of models) add(m);
@@ -177,7 +205,8 @@ export function createOpenCodeAdapter({
     promptVia: 'stdin',
     modelsProvider: refresh,
     offlineHint: 'is the OpenCode CLI installed and logged in? (opencode; --opencode-command)',
-    dataInfo: `OpenCode CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${agent ? ` · agent ${agent}` : ''}${thinking ? ' · thinking' : ''}`,
+    dataInfo: `OpenCode CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${agent ? ` · agent ${agent}` : ''}${thinking ? ' · thinking' : ''}${approvalsOn ? ' · approvals: phone' : ''}`,
+    enableApprovals: approvalsOn, approvalUrl, approvalToken,
     buildArgs: ({ model: m, resumeId, attachments }) => buildOpenCodeArgs({
       model: m, resumeId, agent, thinking, extraArgs, attachments,
     }),

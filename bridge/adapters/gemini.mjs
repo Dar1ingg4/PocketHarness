@@ -35,8 +35,56 @@
  * attachments, shellMode, slashCommands, moveSession, createProject.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, toolResultText, toolHint, collapseWs, truncate, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
+
+// Per-run system settings with a BeforeTool gate hook that asks the phone.
+// Passed through GEMINI_CLI_SYSTEM_SETTINGS_PATH, so the user's own settings
+// and the project folder stay untouched.
+export function writeGeminiApprovalSettings(dataDir) {
+  const hookScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'approval-gate-hook.mjs');
+  const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}`;
+  try {
+    const dir = dataDir || os.tmpdir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'gemini-approval-hooks.json');
+    const settings = {
+      hooks: {
+        BeforeTool: [{ matcher: '.*', hooks: [{ type: 'command', command, timeout: 590 }] }],
+      },
+    };
+    fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+    return file;
+  } catch {
+    return '';
+  }
+}
+
+// Per-run system settings with a PermissionRequest hook (the same script
+// Claude Code uses) that asks the phone. Passed through
+// QWEN_CODE_SYSTEM_SETTINGS_PATH.
+export function writeQwenApprovalSettings(dataDir) {
+  const hookScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'approval-hook.mjs');
+  const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}`;
+  try {
+    const dir = dataDir || os.tmpdir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'qwen-approval-hooks.json');
+    const settings = {
+      hooks: {
+        PermissionRequest: [{ hooks: [{ type: 'command', command, timeout: 590 }] }],
+      },
+    };
+    fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+    return file;
+  } catch {
+    return '';
+  }
+}
 
 export const GEMINI_APPROVAL_MODES = ['default', 'auto_edit', 'yolo', 'plan'];
 export const GEMINI_DEFAULT_APPROVAL_MODE = 'yolo';
@@ -270,11 +318,20 @@ export function qwenOnEvent(ev, api) {
 }
 
 export function createGeminiAdapter({
-  command = 'gemini', cwd = '', model = '', models = [], approvalMode = GEMINI_DEFAULT_APPROVAL_MODE,
+  command = 'gemini', cwd = '', model = '', models = [], approvalMode = undefined,
   includeDirs = [], extraArgs = [], timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
+  enableApprovals = false, approvalUrl = '', approvalToken = '',
 } = {}) {
   const cmd = command || 'gemini';
-  const approval = approvalMode === '' ? '' : (approvalMode || GEMINI_DEFAULT_APPROVAL_MODE);
+  const settingsPath = enableApprovals && approvalUrl && approvalToken ? writeGeminiApprovalSettings(dataDir) : '';
+  const approvalsOn = !!settingsPath;
+  // An explicit --gemini-approval-mode keeps the old CLI-mode mapping; with
+  // approvals on and no explicit flag the CLI runs in yolo and the BeforeTool
+  // gate hook asks the phone per shell mode (off -> plan, the rest -> yolo).
+  const explicitMode = approvalMode !== undefined && approvalMode !== '';
+  const approval = explicitMode ? approvalMode : (approvalsOn ? '' : GEMINI_DEFAULT_APPROVAL_MODE);
+  const gateOn = approvalsOn && !explicitMode;
+  const shellDefault = approvalsOn ? 'manualReview' : geminiShellModeDefault(approval || 'default');
   return createAgentCliAdapter({
     id: 'gemini',
     name: 'Google Gemini CLI',
@@ -289,17 +346,27 @@ export function createGeminiAdapter({
     defaultModel: model || '',
     enableAttachments: true,
     enableQueue: true,
-    shellModeDefault: geminiShellModeDefault(approval),
+    shellModeDefault: shellDefault,
     slash: {
       compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
       rename: true,
     },
     promptVia: 'stdin',
     offlineHint: 'is the Gemini CLI installed and logged in? (npm i -g @google/gemini-cli; --gemini-command)',
-    dataInfo: `Gemini CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''} · approval mode: ${approval || 'default'}`,
-    buildArgs: ({ model: m, resumeId, shellMode }) => buildGeminiArgs({
-      model: m, approvalMode: GEMINI_SHELL_MODES[shellMode] || approval, resumeId, includeDirs, extraArgs,
-    }),
+    dataInfo: `Gemini CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''} · approval mode: ${approval || 'default'}${approvalsOn ? ' · approvals: phone' : ''}`,
+    buildArgs: ({ model: m, resumeId, shellMode }) => {
+      let am;
+      if (gateOn) am = shellMode === 'off' ? 'plan' : 'yolo';
+      else am = GEMINI_SHELL_MODES[shellMode] || approval;
+      return buildGeminiArgs({ model: m, approvalMode: am, resumeId, includeDirs, extraArgs });
+    },
+    extraEnv: approvalsOn
+      ? (c) => ({
+          GEMINI_CLI_SYSTEM_SETTINGS_PATH: settingsPath,
+          POCKETHARNESS_APPROVAL_POLICY: gateOn ? ((c && c.shellMode) || shellDefault || 'manualReview') : 'allowAll',
+        })
+      : null,
+    enableApprovals: approvalsOn, approvalUrl, approvalToken,
     onEvent: geminiOnEvent,
     log,
   });
@@ -319,11 +386,19 @@ export function buildQwenArgs({
 }
 
 export function createQwenAdapter({
-  command = 'qwen', cwd = '', model = '', models = [], approvalMode = GEMINI_DEFAULT_APPROVAL_MODE,
+  command = 'qwen', cwd = '', model = '', models = [], approvalMode = undefined,
   extraArgs = [], timeoutMs = 10 * 60 * 1000, dataDir, uploads = null, readHostFile = null, log = () => {},
+  enableApprovals = false, approvalUrl = '', approvalToken = '',
 } = {}) {
   const cmd = command || 'qwen';
-  const approval = approvalMode === '' ? '' : (approvalMode || GEMINI_DEFAULT_APPROVAL_MODE);
+  const settingsPath = enableApprovals && approvalUrl && approvalToken ? writeQwenApprovalSettings(dataDir) : '';
+  const approvalsOn = !!settingsPath;
+  // With approvals on Qwen must not run in yolo: its default approval mode
+  // asks, and the PermissionRequest hook answers for the phone.
+  const approval = approvalMode === undefined || approvalMode === ''
+    ? (approvalsOn ? 'default' : GEMINI_DEFAULT_APPROVAL_MODE)
+    : approvalMode;
+  const shellDefault = approvalsOn ? 'manualReview' : geminiShellModeDefault(approval);
   return createAgentCliAdapter({
     id: 'qwen',
     name: 'Qwen Code CLI',
@@ -338,17 +413,19 @@ export function createQwenAdapter({
     defaultModel: model || '',
     enableAttachments: true,
     enableQueue: true,
-    shellModeDefault: geminiShellModeDefault(approval),
+    shellModeDefault: shellDefault,
     slash: {
       compact: { style: 'gateway', keyword: '/compact', label: 'Compact', description: 'Summarize the conversation and continue in a fresh context' },
       rename: true,
     },
     promptVia: 'stdin',
     offlineHint: 'is the Qwen Code CLI installed and logged in? (npm i -g @qwen-code/qwen-code; --qwen-command)',
-    dataInfo: `Qwen Code CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''} · approval mode: ${approval || 'default'}`,
+    dataInfo: `Qwen Code CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''} · approval mode: ${approval || 'default'}${approvalsOn ? ' · approvals: phone' : ''}`,
     buildArgs: ({ model: m, resumeId, shellMode }) => buildQwenArgs({
       model: m, approvalMode: QWEN_SHELL_MODES[shellMode] || approval, resumeId, extraArgs,
     }),
+    extraEnv: approvalsOn ? { QWEN_CODE_SYSTEM_SETTINGS_PATH: settingsPath } : null,
+    enableApprovals: approvalsOn, approvalUrl, approvalToken,
     onEvent: qwenOnEvent,
     log,
   });

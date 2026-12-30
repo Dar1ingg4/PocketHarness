@@ -11,6 +11,7 @@ import '../chat_prefs.dart';
 import '../control_text.dart';
 import '../drafts.dart';
 import '../events.dart';
+import '../host_hub.dart';
 import '../models.dart';
 import '../notification_center.dart';
 import '../platform_native.dart';
@@ -69,9 +70,11 @@ class _HomeScreenState extends State<HomeScreen> {
   String _appVersion = '';
 
   // Local notifications (agent finished / approval needed) live for the whole
-  // signed-in session: Home owns the center, SessionScreen shares its client.
+  // signed-in session: with multi-host the hub owns the center (kept alive
+  // while another PC is on screen); a standalone Home owns it itself.
   NotificationCenter? _notifCenter;
   StreamSubscription<SessionRef>? _notifOpenSub;
+  HubHost? _hubHost;
 
   // "Disconnected on the PC" after Stop in the overlay: no traffic to the PC
   // until the user taps Reconnect (unless auto-reconnect is enabled in settings).
@@ -108,9 +111,23 @@ class _HomeScreenState extends State<HomeScreen> {
     _initUpdates();
     _startNotifications();
     _bindNative();
+    // A notification of a background PC switched the hub to this host: open
+    // the session it asked for once the chat list is on screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pending = HostHub.instance.takePendingOpen(widget.client.baseUrl);
+      if (pending != null) unawaited(_openSessionFromNotification(pending));
+    });
   }
 
   void _startNotifications() {
+    // Multi-host: the hub owns the notification center of every connected PC
+    // and keeps it alive while the user switches between hosts.
+    final hubHost = HostHub.instance.attachHome(widget.client, _openSessionFromNotification);
+    if (hubHost != null) {
+      _hubHost = hubHost;
+      return;
+    }
     final host = widget.hostname?.trim();
     final center = NotificationCenter(
       client: widget.client,
@@ -534,6 +551,10 @@ class _HomeScreenState extends State<HomeScreen> {
       s.cancel();
     }
     _eventSubs.clear();
+    if (_hubHost != null) {
+      HostHub.instance.detachHome(widget.client, _openSessionFromNotification);
+      _hubHost = null;
+    }
     _notifOpenSub?.cancel();
     _notifOpenSub = null;
     _notifCenter?.dispose();

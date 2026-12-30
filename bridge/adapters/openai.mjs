@@ -12,23 +12,48 @@
  * and --openai-reasoning-levels low,medium,high enables the reasoning picker
  * (sent as `reasoning_effort`).
  *
- * Capabilities: view, send, interrupt, models, (reasoning), newChat.
+ * Attachments: files uploaded from the phone or picked on the PC are sent the
+ * way a chat API understands them — images as `image_url` data URLs (vision
+ * models), small text files inline, other files as a name/mime note. The chat
+ * keeps attachment chips and image previews (served by the gateway).
+ *
+ * Queue: a message sent while a reply is still streaming waits in the chat's
+ * queue and runs right after the current turn (edit / reorder / remove /
+ * send now from the app, same as the CLI harnesses).
+ *
+ * Capabilities: view, send, interrupt, models, (reasoning), newChat, open,
+ * files, queue, attachments.
  */
 
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { adapterError } from './errors.mjs';
 import { JsonStore, newId, sessionMeta, titleFromText, sliceBlocks } from './store.mjs';
+import { sniffImageMime } from './agentcli.mjs';
 
 const PROJECT_ID = 'no-project';
 const PROJECT_NAME = 'No Project';
+const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+const MAX_INLINE_TEXT_BYTES = 200 * 1024;
+const MEDIA_KEY_RE = /^[a-f0-9]{16,64}$/;
+const TEXT_MIME_RE = /^(text\/|application\/(json|xml|javascript|x-sh|yaml|x-yaml|toml|sql|csv|graphql)|image\/svg\+xml)/i;
 
-export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody = null, reasoningLevels = [], defaultReasoning = '', log = () => {} }) {
+export function createOpenAiAdapter({
+  baseUrl, apiKey = '', dataDir, extraBody = null, reasoningLevels = [], defaultReasoning = '',
+  uploads = null, readHostFile = null, log = () => {},
+} = {}) {
   const base = String(baseUrl || '').replace(/\/+$/, '');
   const extra = extraBody && typeof extraBody === 'object' && !Array.isArray(extraBody) ? extraBody : null;
   const levels = Array.isArray(reasoningLevels) ? reasoningLevels.filter((x) => typeof x === 'string' && x) : [];
-  const store = new JsonStore(`${dataDir}/openai.json`, () => ({ version: 1, sessions: {}, settings: { model: '' } }));
-  const busy = new Map(); // sid -> AbortController
+  const mediaDir = path.join(dataDir || path.join(os.tmpdir(), 'pocketharness-adapters'), 'openai-media');
+  const store = new JsonStore(`${dataDir}/openai.json`, () => ({ version: 2, sessions: {}, settings: { model: '' } }));
+  const busy = new Map(); // sid -> turn entry {ctrl, interrupted, sendNowNext}
   let lastActiveSid = '';
   let modelCache = { at: 0, ids: [] };
+  let closed = false;
 
   function headers() {
     const h = { 'Content-Type': 'application/json', Accept: 'application/json' };
@@ -54,6 +79,114 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
     return sessionMeta(s, { status: busy.has(s.id) ? 'working' : 'idle', preview });
   }
 
+  // ---- Attachments -------------------------------------------------------------
+
+  function resolveAttachments(list) {
+    if (!list.length) return { files: [], used: [] };
+    if (list.length > MAX_ATTACHMENTS) return { error: 'too_many_attachments' };
+    const files = [];
+    const used = [];
+    let total = 0;
+    for (const a of list) {
+      const hostPath = a && typeof a === 'object' && typeof a.hostPath === 'string' ? a.hostPath : '';
+      let name = 'file';
+      let mime = 'application/octet-stream';
+      let buf = null;
+      if (hostPath) {
+        if (!readHostFile) return { error: 'host_file_not_found', path: hostPath };
+        let hf;
+        try { hf = readHostFile(hostPath); } catch { hf = null; }
+        if (!hf || !hf.ok) return { error: (hf && hf.error) || 'host_file_not_found', path: hostPath };
+        name = hf.name || path.basename(hostPath);
+        mime = hf.mime || mime;
+        buf = hf.buffer;
+      } else {
+        const upId = typeof a === 'string' ? a : (a && typeof a.id === 'string' ? a.id : '');
+        const up = uploads && upId ? uploads.get(upId) : null;
+        if (!up) return { error: 'attachment_not_found', id: upId };
+        try { buf = fs.readFileSync(up.path); } catch { return { error: 'attachment_missing', id: upId }; }
+        name = up.name || 'file';
+        mime = up.mime || mime;
+        used.push(upId);
+      }
+      if (!Buffer.isBuffer(buf)) buf = Buffer.from(String(buf ?? ''), 'utf8');
+      total += buf.length;
+      if (total > MAX_ATTACHMENT_BYTES) return { error: 'attachments_too_large' };
+      const sniffed = sniffImageMime(buf);
+      if (sniffed) mime = sniffed;
+      files.push({ name, mime, size: buf.length, buf });
+    }
+    return { files, used };
+  }
+
+  // Keeps the bytes the model will need in the media folder and returns the
+  // small refs stored in the chat block (images are previewed in the app).
+  function storeAttachments(files) {
+    const out = [];
+    for (const f of files) {
+      const image = !!sniffImageMime(f.buf);
+      const text = !image && TEXT_MIME_RE.test(f.mime || '') && f.size <= MAX_INLINE_TEXT_BYTES;
+      let key = null;
+      if (image || text) {
+        try {
+          fs.mkdirSync(mediaDir, { recursive: true });
+          key = crypto.randomBytes(16).toString('hex');
+          fs.writeFileSync(path.join(mediaDir, key), f.buf);
+        } catch (e) {
+          log(`[openai] could not store attachment: ${e.message}`);
+          key = null;
+        }
+      }
+      out.push({ kind: image ? 'image' : (text ? 'text' : 'file'), name: f.name, mime: f.mime, size: f.size, key });
+    }
+    return out;
+  }
+
+  function readMedia(key) {
+    if (typeof key !== 'string' || !MEDIA_KEY_RE.test(key)) return null;
+    try { return fs.readFileSync(path.join(mediaDir, key)); } catch { return null; }
+  }
+
+  function userMessageContent(b) {
+    const parts = [];
+    const text = b.text || '';
+    if (text) parts.push({ type: 'text', text });
+    let hasImage = false;
+    for (const f of Array.isArray(b.files) ? b.files : []) {
+      if (!f || typeof f !== 'object') continue;
+      if (f.kind === 'image') {
+        const buf = readMedia(f.key);
+        if (buf) {
+          parts.push({ type: 'image_url', image_url: { url: `data:${f.mime || 'image/png'};base64,${buf.toString('base64')}` } });
+          hasImage = true;
+          continue;
+        }
+      }
+      if (f.kind === 'text') {
+        const buf = readMedia(f.key);
+        if (buf) {
+          parts.push({ type: 'text', text: `\n\n--- Attached file: ${f.name} (${f.mime}) ---\n${buf.toString('utf8')}` });
+          continue;
+        }
+      }
+      parts.push({ type: 'text', text: `\n\n[Attached file: ${f.name} (${f.mime || 'file'}, ${f.size || 0} bytes) — the content is not sent to a plain chat API]` });
+    }
+    if (!parts.length) return '';
+    if (!hasImage) return parts.map((p) => p.text).join('');
+    return parts;
+  }
+
+  function decorateBlocks(blocks) {
+    return (blocks || []).map((b) => {
+      if (!b || typeof b !== 'object') return b;
+      const imgs = Array.isArray(b.images) ? b.images : null;
+      if (!imgs || !imgs.some((im) => im && im.storeKey && !im.url)) return b;
+      return { ...b, images: imgs.map((im) => (im && im.storeKey && !im.url ? { ...im, url: `/api/projects/${PROJECT_ID}/files/${im.storeKey}` } : im)) };
+    });
+  }
+
+  // ---- Chat completion + queue -------------------------------------------------
+
   async function listModels() {
     if (Date.now() - modelCache.at < 15000 && modelCache.ids.length) return modelCache.ids;
     let res;
@@ -71,14 +204,72 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
     return ids;
   }
 
-  async function runCompletion(sid, ctrl) {
+  function queueList(s) {
+    return Array.isArray(s.queue) ? s.queue : [];
+  }
+
+  function queueItems(s) {
+    return queueList(s).map((q) => ({
+      id: q.id,
+      type: 'userMessage',
+      text: q.text || '',
+      createdAt: q.createdAt || 0,
+      isSteering: !!q.isSteering,
+      attachments: Array.isArray(q.files) ? q.files.length : 0,
+    }));
+  }
+
+  function pumpQueue(sid) {
+    if (closed) return;
+    const s = store.load().sessions[sid];
+    if (!s) return;
+    const q = queueList(s);
+    if (!q.length) return;
+    const item = q[0];
+    store.update((d) => {
+      const ss = d.sessions[sid];
+      if (ss) ss.queue = queueList(ss).filter((x) => x.id !== item.id);
+    });
+    startTurn(sid, item);
+  }
+
+  function startTurn(sid, item) {
+    const s0 = store.load().sessions[sid];
+    if (!s0) return null;
+    const files = Array.isArray(item.files) ? item.files : [];
+    const chips = files.map((f) => ({ kind: 'attachment', name: f.name, size: f.size || 0 }));
+    const images = files.filter((f) => f.kind === 'image' && f.key).map((f) => ({ storeKey: f.key, url: null, name: f.name, mime: f.mime }));
+    const firstUser = !(s0.blocks || []).some((b) => b.kind === 'user');
+    store.update((d) => {
+      const ss = d.sessions[sid];
+      if (!ss) return;
+      ss.blocks.push({ kind: 'user', id: newId(), text: item.text || '', chips, images, files, at: Date.now() });
+      ss.updatedAt = Date.now();
+      if (firstUser) {
+        const titleText = item.text && item.text.trim() ? item.text : (chips[0] ? `[file] ${chips[0].name}` : 'New chat');
+        ss.title = titleFromText(titleText);
+        ss.explicitName = false;
+      }
+    });
+    const entry = { ctrl: new AbortController(), interrupted: false, sendNowNext: null };
+    busy.set(sid, entry);
+    lastActiveSid = sid;
+    void runCompletion(sid, entry);
+    return entry;
+  }
+
+  async function runCompletion(sid, entry) {
+    const ctrl = entry.ctrl;
     const d = store.load();
     const s = d.sessions[sid];
-    if (!s) { busy.delete(sid); return; }
+    if (!s) {
+      if (busy.get(sid) === entry) busy.delete(sid);
+      return;
+    }
     const model = s.model || d.settings.model || '';
     const messages = [];
     for (const b of s.blocks) {
-      if (b.kind === 'user') messages.push({ role: 'user', content: b.text || '' });
+      if (b.kind === 'user') messages.push({ role: 'user', content: userMessageContent(b) });
       else if (b.kind === 'assistant') {
         const text = (b.segments || []).filter((x) => x.type === 'text').map((x) => x.text || '').join('\n');
         if (text) messages.push({ role: 'assistant', content: text });
@@ -137,7 +328,7 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
       const aborted = ctrl.signal.aborted;
       store.update((dd) => {
         const ss = dd.sessions[sid];
-        if (!ss) return;
+        if (!ss || closed) return;
         if (aborted) {
           ss.blocks.push({ kind: 'interrupted', id: newId(), at: Date.now() });
         } else {
@@ -153,8 +344,16 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
       });
     } finally {
       clearTimeout(guard);
-      if (busy.get(sid) === ctrl) busy.delete(sid);
     }
+    if (busy.get(sid) === entry) busy.delete(sid);
+    if (closed) return;
+    if (entry.interrupted) {
+      // Stop / send-now aborted the turn: send-now starts the picked item,
+      // a plain Stop leaves the rest of the queue waiting for the user.
+      if (entry.sendNowNext) startTurn(sid, entry.sendNowNext);
+      return;
+    }
+    pumpQueue(sid);
   }
 
   function newSession() {
@@ -162,7 +361,7 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
     const id = newId();
     const model = store.load().settings.model || '';
     store.update((d) => {
-      d.sessions[id] = { id, title: 'New chat', createdAt: now, updatedAt: now, model, reasoning: null, blocks: [] };
+      d.sessions[id] = { id, title: 'New chat', createdAt: now, updatedAt: now, model, reasoning: null, blocks: [], queue: [] };
     });
     return id;
   }
@@ -170,8 +369,8 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
   return {
     id: 'openai',
     name: 'OpenAI-compatible API',
-    description: 'LM Studio Server, Ollama, llama.cpp, OpenAI — any /v1/chat/completions server. Chats are stored locally.',
-    capabilities: ['view', 'send', 'interrupt', 'models', ...(levels.length ? ['reasoning'] : []), 'newChat'],
+    description: 'LM Studio Server, Ollama, llama.cpp, OpenAI — any /v1/chat/completions server. Vision images from attachments, queue while a reply is streaming. Chats are stored locally.',
+    capabilities: ['view', 'send', 'interrupt', 'models', ...(levels.length ? ['reasoning'] : []), 'newChat', 'open', 'files', 'queue', 'attachments'],
     offlineHint: 'is the OpenAI-compatible server running? (--openai-base)',
     dataInfo: `Server: ${base}`,
 
@@ -237,10 +436,27 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
         session: metaOf(s),
         headEntryId: last,
         totalEntries: page.total,
-        blocks: page.blocks,
+        blocks: decorateBlocks(page.blocks),
         nextOlder: page.nextOlder,
         generatedAt: Date.now(),
       };
+    },
+
+    async queue(pid, sid) {
+      if (pid !== PROJECT_ID) throw adapterError(404, 'not_found', 'Project not found');
+      const s = getSession(sid);
+      return { ok: true, projectId: pid, sessionId: sid, items: queueItems(s) };
+    },
+
+    file(pid, key) {
+      if (pid !== PROJECT_ID) throw adapterError(404, 'not_found', 'Project not found');
+      if (typeof key !== 'string' || !MEDIA_KEY_RE.test(key)) throw adapterError(400, 'bad_request', 'Invalid file key');
+      const p = path.join(mediaDir, key);
+      let size;
+      try { size = fs.statSync(p).size; } catch { throw adapterError(404, 'not_found', 'File not found'); }
+      let mime = 'application/octet-stream';
+      try { mime = sniffImageMime(fs.readFileSync(p)) || 'application/octet-stream'; } catch {}
+      return { path: p, size, mime };
     },
 
     async controlStatus() {
@@ -316,32 +532,103 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
       }
       if (action === 'prompt') {
         const text = typeof body.text === 'string' ? body.text : '';
-        if (!text.trim()) return { ok: false, error: 'text_required' };
+        const attList = Array.isArray(body.attachments) ? body.attachments : [];
+        if (!text.trim() && !attList.length) return { ok: false, error: 'text_required' };
         if (!sid) return { ok: false, error: 'sessionId_required' };
         if (text.length > 200000) return { ok: false, error: 'text_too_long' };
-        const s = getSession(sid);
-        if (busy.has(sid)) return { ok: false, error: 'session_busy' };
-        const firstUser = !s.blocks.some((b) => b.kind === 'user');
-        store.update((d) => {
-          const ss = d.sessions[sid];
-          ss.blocks.push({ kind: 'user', id: newId(), text, chips: [], images: [], at: Date.now() });
-          ss.updatedAt = Date.now();
-          if (firstUser) { ss.title = titleFromText(text); ss.explicitName = false; }
-        });
-        const ctrl = new AbortController();
-        busy.set(sid, ctrl);
-        lastActiveSid = sid;
-        void runCompletion(sid, ctrl);
+        getSession(sid);
+        const resolved = resolveAttachments(attList);
+        if (resolved.error) {
+          const out = { ok: false, error: resolved.error };
+          if (resolved.id) out.id = resolved.id;
+          if (resolved.path) out.path = resolved.path;
+          return out;
+        }
+        if (uploads) for (const upId of resolved.used) { try { uploads.remove(upId); } catch {} }
+        const item = { id: newId(), text, files: storeAttachments(resolved.files), createdAt: Date.now(), isSteering: false };
+        if (busy.has(sid)) {
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            if (!ss) return;
+            if (!Array.isArray(ss.queue)) ss.queue = [];
+            ss.queue.push(item);
+          });
+          return { ok: true, queued: true, queuedUserTurnId: item.id };
+        }
+        startTurn(sid, item);
         return { ok: true };
       }
       if (action === 'interrupt') {
         const targets = sid ? [sid] : [...busy.keys()];
         let stopped = 0;
         for (const t of targets) {
-          const c = busy.get(t);
-          if (c) { try { c.abort(); } catch {} stopped++; }
+          const e = busy.get(t);
+          if (e) { e.interrupted = true; try { e.ctrl.abort(); } catch {} stopped++; }
         }
         if (!stopped) return { ok: false, error: 'not_working' };
+        return { ok: true };
+      }
+      if (action === 'queue_remove' || action === 'queue_edit' || action === 'queue_steer' || action === 'queue_move' || action === 'queue_send_now') {
+        const qid = typeof body.queuedUserTurnId === 'string' ? body.queuedUserTurnId : '';
+        if (!sid) return { ok: false, error: 'sessionId_required' };
+        if (!qid) return { ok: false, error: 'queuedUserTurnId_required' };
+        const s = getSession(sid);
+        const queue = queueList(s);
+        const idx = queue.findIndex((q) => q.id === qid);
+        if (idx < 0) return { ok: false, error: 'queue_item_gone' };
+        if (action === 'queue_edit') {
+          const nextText = typeof body.text === 'string' ? body.text.trim() : '';
+          if (!nextText) return { ok: false, error: 'queue_item_empty' };
+          store.update((d) => {
+            const it = queueList(d.sessions[sid]).find((q) => q.id === qid);
+            if (it) it.text = nextText;
+          });
+          return { ok: true };
+        }
+        if (action === 'queue_steer') {
+          const steering = !!body.steering;
+          store.update((d) => {
+            const it = queueList(d.sessions[sid]).find((q) => q.id === qid);
+            if (it) it.isSteering = steering;
+          });
+          return { ok: true, steering };
+        }
+        if (action === 'queue_move') {
+          const to = Number(body.toIndex);
+          if (!Number.isFinite(to)) return { ok: false, error: 'toIndex_required' };
+          const target = Math.max(0, Math.min(queue.length - 1, Math.trunc(to)));
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            const q = queueList(ss);
+            const from = q.findIndex((x) => x.id === qid);
+            if (from < 0) return;
+            const [it] = q.splice(from, 1);
+            q.splice(target, 0, it);
+            ss.queue = q;
+          });
+          return { ok: true };
+        }
+        if (action === 'queue_remove') {
+          store.update((d) => {
+            const ss = d.sessions[sid];
+            ss.queue = queueList(ss).filter((q) => q.id !== qid);
+          });
+          return { ok: true };
+        }
+        // queue_send_now: interrupt the current turn and send this item right away.
+        const item = queue[idx];
+        store.update((d) => {
+          const ss = d.sessions[sid];
+          ss.queue = queueList(ss).filter((q) => q.id !== qid);
+        });
+        const cur = busy.get(sid);
+        if (cur) {
+          cur.sendNowNext = item;
+          cur.interrupted = true;
+          try { cur.ctrl.abort(); } catch {}
+        } else {
+          startTurn(sid, item);
+        }
         return { ok: true };
       }
       if (action === 'answer') {
@@ -355,7 +642,8 @@ export function createOpenAiAdapter({ baseUrl, apiKey = '', dataDir, extraBody =
     },
 
     close() {
-      for (const c of busy.values()) { try { c.abort(); } catch {} }
+      closed = true;
+      for (const e of busy.values()) { e.interrupted = true; try { e.ctrl.abort(); } catch {} }
       busy.clear();
     },
   };

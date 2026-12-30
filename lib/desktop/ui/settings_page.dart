@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../l10n.dart';
 import '../../theme.dart';
 import '../desktop_platform.dart';
+import '../desktop_updater.dart';
 import '../gateway_controller.dart';
 import '../harness_catalog.dart';
 import 'appearance_settings.dart';
@@ -308,9 +309,111 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             DSectionTitle(tr(context, 'Appearance')),
             DCard(child: AppearanceSettings(prefs: widget.prefs)),
+            DSectionTitle(tr(context, 'Updates')),
+            const _DesktopUpdatesCard(),
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Settings → Updates: current desktop version, a manual check and the
+/// in-app download + silent install (Inno Setup on Windows).
+class _DesktopUpdatesCard extends StatelessWidget {
+  const _DesktopUpdatesCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final u = DesktopUpdater.instance;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) {
+        final r = u.release;
+        final phase = u.phase;
+        String status;
+        Color color = BColor.dim;
+        switch (phase) {
+          case DesktopUpdatePhase.checking:
+            status = tr(context, 'Checking for updates…');
+            break;
+          case DesktopUpdatePhase.upToDate:
+            status = tr(context, 'You are running the latest version');
+            color = BColor.green;
+            break;
+          case DesktopUpdatePhase.available:
+            status = r != null ? '${tr(context, 'Update available')}: ${r.version}' : '';
+            color = BColor.accent;
+            break;
+          case DesktopUpdatePhase.downloading:
+            status = '${tr(context, 'Downloading the update')}… ${(u.progress * 100).round()}%';
+            color = BColor.accent;
+            break;
+          case DesktopUpdatePhase.downloaded:
+            status = u.downloadedPath != null
+                ? '${tr(context, 'Update downloaded')}: ${u.downloadedPath}'
+                : tr(context, 'Update downloaded');
+            color = BColor.green;
+            break;
+          case DesktopUpdatePhase.error:
+            status = '${tr(context, 'Update check failed')}: ${u.error ?? ''}';
+            color = BColor.red;
+            break;
+          default:
+            status = tr(context, 'The desktop app checks GitHub Releases on every launch.');
+        }
+        final canInstall = phase == DesktopUpdatePhase.available && r != null;
+        return DCard(
+          title: tr(context, 'PocketHarness Desktop'),
+          leadingIcon: Icons.system_update_alt_rounded,
+          trailing: u.currentVersion.isNotEmpty
+              ? DChip('v${u.currentVersion}', mono: true)
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(status, style: TextStyle(fontSize: 13, height: 1.4, color: color)),
+              if (phase == DesktopUpdatePhase.downloading) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(value: u.progress <= 0 ? null : u.progress, minHeight: 6),
+                ),
+              ],
+              if (phase == DesktopUpdatePhase.available && r != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    r.hasAsset
+                        ? tr(context, 'The installer downloads in the app and starts the update. The app closes while the files are replaced.')
+                        : tr(context, 'This release has no installer for this platform. Download it from the GitHub release page.'),
+                    style: TextStyle(fontSize: 12.5, height: 1.4, color: BColor.dim),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: u.busy ? null : () => u.check(),
+                    icon: u.busy && phase == DesktopUpdatePhase.checking
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.refresh_rounded, size: 17),
+                    label: Text(tr(context, 'Check for updates')),
+                  ),
+                  if (canInstall) ...[
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => u.downloadAndInstall(),
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: Text(tr(context, 'Download and install')),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

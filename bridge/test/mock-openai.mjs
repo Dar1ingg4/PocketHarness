@@ -9,6 +9,7 @@ function json(res, status, obj) {
 }
 
 export function startMockOpenAi() {
+  const requests = [];
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url || '/', 'http://localhost');
     if (req.method === 'GET' && u.pathname === '/v1/models') {
@@ -20,10 +21,14 @@ export function startMockOpenAi() {
       for await (const c of req) body += c;
       let j = {};
       try { j = JSON.parse(body); } catch {}
+      requests.push(j);
       const msgs = Array.isArray(j.messages) ? j.messages : [];
       const last = [...msgs].reverse().find((m) => m.role === 'user');
-      const text = String((last && last.content) || '');
-      if (text.includes('slow')) await new Promise((r) => setTimeout(r, 6000));
+      const raw = last && last.content;
+      const text = typeof raw === 'string' ? raw
+        : Array.isArray(raw) ? raw.filter((x) => x && x.type === 'text').map((x) => x.text || '').join(' ') : '';
+      const slow = text.match(/slow(?: (\d+))?/);
+      if (slow) await new Promise((r) => setTimeout(r, slow[1] ? Number(slow[1]) : 6000));
       if (text.includes('fail')) {
         json(res, 500, { error: { message: 'mock upstream failure' } });
         return;
@@ -48,6 +53,6 @@ export function startMockOpenAi() {
     json(res, 404, { error: 'not found' });
   });
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, requests }));
   });
 }

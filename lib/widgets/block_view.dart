@@ -7,6 +7,7 @@ import '../transcript.dart';
 import 'file_diff.dart';
 import 'image_viewer.dart';
 import 'markdown.dart';
+import 'trusted_image.dart';
 
 Map<String, dynamic> _map(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 List<Map<String, dynamic>> _maps(dynamic v) =>
@@ -29,17 +30,21 @@ class BlockView extends StatelessWidget {
     required this.block,
     required this.client,
     this.onOpenSession,
+    this.onLinkTap,
   });
 
   final Map<String, dynamic> block;
   final ApiClient client;
   final void Function(String sessionId)? onOpenSession;
 
+  /// Links inside the user message text (chat links are tappable).
+  final MarkdownLinkTap? onLinkTap;
+
   @override
   Widget build(BuildContext context) {
     switch (_str(block['kind'])) {
       case 'user':
-        return UserBlockView(block: block, client: client);
+        return UserBlockView(block: block, client: client, onLinkTap: onLinkTap);
       case 'elicitation':
         return ElicitationCard(block: block);
       case 'error':
@@ -59,10 +64,11 @@ class BlockView extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class UserBlockView extends StatelessWidget {
-  const UserBlockView({super.key, required this.block, required this.client});
+  const UserBlockView({super.key, required this.block, required this.client, this.onLinkTap});
 
   final Map<String, dynamic> block;
   final ApiClient client;
+  final MarkdownLinkTap? onLinkTap;
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +110,7 @@ class UserBlockView extends StatelessWidget {
                 maxHeight: 230,
               ),
             ),
-          if (text.isNotEmpty) AppMarkdown(text),
+          if (text.isNotEmpty) AppMarkdown(text, onLinkTap: onLinkTap),
         ],
       ),
     );
@@ -191,14 +197,13 @@ class RemoteImage extends StatelessWidget {
       label: tr(context, 'View image'),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => showImageViewer(context, url: fullUrl, headers: client.authHeaders),
+        onTap: () => showImageViewer(context, url: fullUrl, headers: client.authHeaders, httpClient: client.httpClient),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: double.infinity),
-            child: Image.network(
-              fullUrl,
-              headers: client.authHeaders,
+            child: Image(
+              image: TrustedNetworkImage(fullUrl, headers: client.authHeaders, client: client.httpClient),
               fit: BoxFit.contain,
               loadingBuilder: (context, child, progress) {
                 if (progress == null) return child;

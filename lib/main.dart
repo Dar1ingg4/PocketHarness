@@ -10,12 +10,14 @@ import 'app_lock.dart';
 import 'app_role.dart';
 import 'app_settings.dart';
 import 'desktop/ui/desktop_app.dart';
+import 'host_hub.dart';
 import 'l10n.dart';
 import 'platform_native.dart';
 import 'screens/connect_screen.dart';
 import 'screens/role_screen.dart';
 import 'theme.dart';
 import 'theme_controller.dart';
+import 'tls_pins.dart';
 import 'update_center.dart';
 import 'widgets/brand_logo.dart';
 
@@ -25,6 +27,8 @@ void main() async {
   await L10n.load(prefs);
   AppRoleController.load(prefs);
   await ThemeController.instance.load(prefs);
+  // Pinned certificates of HTTPS gateways (TOFU, see TlsTrust).
+  await TlsTrust.instance.load(prefs);
   ThemeController.instance.setSystemBrightness(
     WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light,
   );
@@ -90,6 +94,9 @@ class _PocketHarnessAppState extends State<PocketHarnessApp> with WidgetsBinding
       builder: (context, _) => MaterialApp(
         title: 'PocketHarness',
         debugShowCheckedModeBanner: false,
+        // The hub shows a host's chat list when a notification of a
+        // background PC is tapped or a connected host is picked in the menu.
+        navigatorKey: HostHub.instance.navigatorKey,
         theme: buildAppTheme(),
         builder: (context, child) {
           Widget out = L10nScope(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n.dart';
 import '../../theme.dart';
 import '../desktop_platform.dart';
+import '../desktop_updater.dart';
 import '../gateway_controller.dart';
 import 'access_widgets.dart';
 import 'desktop_kit.dart';
@@ -50,6 +51,7 @@ class OverviewPage extends StatelessWidget {
                 title: tr(context, 'Gateway is stopped'),
                 text: tr(context, 'PocketHarness Desktop runs the gateway on this PC: it serves the phone app and shows its state here.'),
               ),
+              _DesktopUpdateNotice(onOpenSettings: () => onNavigate(DesktopSection.settings)),
               if (controller.lastError != null && controller.phase == GatewayPhase.stopped)
                 DErrorNotice(text: _startErrorText(context, controller.lastError!)),
               if (controller.repoDir.isEmpty)
@@ -75,6 +77,7 @@ class OverviewPage extends StatelessWidget {
         DStack(
           gap: 16,
           children: [
+            _DesktopUpdateNotice(onOpenSettings: () => onNavigate(DesktopSection.settings)),
             if (controller.external)
               DNotice(
                 icon: Icons.info_outline_rounded,
@@ -243,6 +246,34 @@ class _HostCard extends StatelessWidget {
                 ),
               ],
             ),
+    );
+  }
+}
+
+/// Shows an update banner when GitHub Releases has a newer desktop build.
+class _DesktopUpdateNotice extends StatelessWidget {
+  const _DesktopUpdateNotice({required this.onOpenSettings});
+
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = DesktopUpdater.instance;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) {
+        final r = u.release;
+        if (u.phase != DesktopUpdatePhase.available || r == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: DNotice(
+            icon: Icons.system_update_alt_rounded,
+            color: BColor.accent,
+            text: '${tr(context, 'Update available')}: ${r.version}',
+            action: TextButton(onPressed: onOpenSettings, child: Text(tr(context, 'Open settings'))),
+          ),
+        );
+      },
     );
   }
 }

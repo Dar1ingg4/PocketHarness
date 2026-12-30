@@ -4,6 +4,174 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.7.0
+
+### Obtainium badge and catalog entry
+
+- **"Get it on Obtainium" badge** in the READMEs (top badge row and the
+  *Phone — install the app* section) and on the landing page (step 2 and the
+  download block). It is a redirect deep link
+  (`apps.obtainium.imranr.dev/redirect?r=obtainium://app/…`) that opens
+  Obtainium with PocketHarness ready to add, or shows how to get Obtainium when
+  it is not installed. Badge image: `docs/assets/obtainium-badge.png`
+  (trimmed Obtainium badge, 564×168, shown at 161×48).
+- **Catalog config** `store/obtainium/dev.pocketharness.app.json` for the
+  crowdsourced directory at apps.obtainium.imranr.dev (simple GitHub source,
+  icon from `store/play/icon-512.png`, categories automation / utilities /
+  research_and_development, English description), with
+  `store/obtainium/README.md` explaining where the file goes, the directory
+  rules (100 stars, an 8-month-old repository — not met yet) and a ready
+  issue/PR text.
+
+### Multi-host — several PCs at once
+
+- **Staying connected to several PCs.** Signing in to another PC from the
+  menu (**Change host / add host**) no longer drops the previous one: the
+  hub in `lib/host_hub.dart` keeps every signed-in PC alive with its own
+  client, event stream, notifications and folder state. `HostRoot`
+  (`lib/screens/host_root.dart`) swaps the chat list when another PC is
+  chosen in **Quick connect** (connected PCs get a cloud icon and
+  "Connected", the active one a green check); **Back** from the connect
+  screen returns to the current PC, and **Disconnect** drops only the PC you
+  are on.
+- **Notifications follow the PC.** Every notification payload carries its
+  host, so tapping a notification or its Stop action goes to the right PC
+  (`lib/notification_center.dart` keeps a registry of centres). The
+  foreground-service notification is shared: `PocketHarness · 2 PCs` with
+  one status line per PC.
+- **Unchanged single-host behaviour** for a standalone client (outside the
+  hub) — the existing tests still cover it.
+
+### Offline outbox
+
+- **A message written without a connection is not lost.** When the chat
+  cannot reach the PC (no Wi-Fi/Tailscale, the gateway is down), pressing
+  Send puts the message — attachments included — into a local outbox on the
+  phone (`lib/outbox.dart`) shown as a **Waiting for connection** panel above
+  the composer (`lib/widgets/outbox_panel.dart`); a message can be removed
+  before it goes out. The moment the session is back online the outbox is
+  flushed automatically. `ControlResult.network` marks the failures that mean
+  "PC unreachable" (as opposed to a refused action).
+
+### Approvals for every CLI harness
+
+- **Phone approvals in all seven CLI adapters.** Claude Code and Codex CLI
+  were the first two; now DeepSeek Harness (`approval/request` plugin),
+  Google Antigravity (`PreToolUse` hook), Gemini CLI (`BeforeTool` gate
+  hook), Qwen Code (`PermissionRequest` hook) and OpenCode (`permission.ask`
+  plugin) also ask the phone before a tool call. The shared pieces are
+  `bridge/approval-gate-hook.mjs` and `bridge/approval-hook.mjs`;
+  `bridge/plugins/{dsh-approval.mjs,opencode-approval.js}`; every one of the
+  seven adapters reports the `approvals` capability and shows it in its
+  `dataInfo`. The generic `cli` command has no approval channel.
+- **Opting out** — `--no-dsh-approvals`, `--no-agy-approvals`,
+  `--no-gemini-approvals`, `--no-qwen-approvals`, `--no-opencode-approvals`
+  (and `POCKETHARNESS_<ID>_APPROVALS=0`) alongside the existing Claude and
+  Codex flags.
+- **Tests:** `bridge/test/approvals-all.test.mjs`.
+
+### OpenAI-compatible adapter: queue and attachments
+
+- The OpenAI-compatible endpoint (`--harness openai`) is no longer plain
+  chat: it accepts **attachments** (images are sent as vision content) and
+  keeps the same **queue** as the other adapters — send now, steer, edit,
+  reorder — and advertises `queue`, `attachments` and `files` in its
+  capabilities. Covered in `bridge/test/adapters.test.mjs` and
+  `bridge/test/features.test.mjs`.
+
+### Usage limits for Claude Code and Codex CLI
+
+- **Billing-style limits outside Bionic.** `bridge/usage.mjs` reads the
+  account usage windows of the Claude Code login (5-hour and weekly) and the
+  Codex CLI login and exposes them through `GET /api/control/billing` with
+  the same shape the app already draws for the Bionic billing tab. The
+  limits sheet now works on Claude Code and Codex CLI too. Test:
+  `bridge/test/usage.test.mjs`.
+
+### Export chat
+
+- **Gateway:** `GET /api/projects/:pid/sessions/:sid/export?format=md|json`
+  (`bridge/export.mjs`, `view` scope). Markdown is the readable transcript —
+  answers, reasoning, tool calls, diffs and errors; JSON is a self-contained
+  bundle (`pocketharness-export` v1) for backup. The whole chat is paginated
+  through `nextOlder` with a loop guard; the response carries a
+  `Content-Disposition` file name and is gzip-compressed above 1 KB. Test:
+  `bridge/test/export.test.mjs`.
+- **App:** `ApiClient.exportSession()` and a share menu in the session app
+  bar (**Export as Markdown** / **Export as JSON**). On Android the file is
+  written to the cache and sent through the system share sheet
+  (`NativePlatform.shareDocument` → `MainActivity.kt`, `FileProvider`); when
+  no share target exists the text goes to the clipboard. Tests:
+  `bridge/test/export.test.mjs`, `test/export_chat_test.dart`.
+
+### HTTPS with a self-signed certificate (TOFU)
+
+- **Trust on first use instead of "install the CA".** When the gateway
+  serves HTTPS with a certificate Android does not know, sign-in fails the
+  handshake and the app shows the certificate's SHA-256 fingerprint (plus the
+  origin) to compare with the `TLS certificate SHA-256: …` line the gateway
+  prints at startup; **Trust and connect** pins it per origin in
+  `tls_pins_v1` (`lib/tls_pins.dart`). A later certificate that does not
+  match is refused. The same pinned HTTP client loads chat images
+  (`TrustedNetworkImage`), so images keep working over self-signed HTTPS.
+  Tests: `test/tls_pins_test.dart` (including a real self-signed TLS server).
+- The gateway prints the certificate fingerprint at startup and mentions it
+  in `--help`.
+
+### Device details and master-key age
+
+- **Access page:** each device now shows when it was approved, the IP it was
+  approved from and when it was last seen (`createdIp` / `lastSeenIp` from
+  `bridge/auth.mjs`).
+- **Security page:** a card shows when the master key was created and last
+  rotated (`masterKeyCreatedAt` / `masterKeyRotatedAt` in
+  `/api/admin/overview`) and warns that rotation is recommended after 180
+  days, with the exact `--rotate-master-key` command. Test:
+  `bridge/test/device-info.test.mjs`.
+
+### Desktop app: self-update, Linux and macOS builds, Docker gateway
+
+- **Updates inside the desktop app.** `lib/desktop/desktop_updater.dart`
+  checks GitHub Releases, downloads the asset and, on Windows, runs the
+  installer silently while the app exits; on other platforms it reveals the
+  downloaded archive. Overview shows an *Update available* banner and
+  **Settings → Updates** has **Check for updates** and **Download and
+  install**.
+- **Release workflow:** a portable Linux `.tar.gz`, a macOS `.zip`, and a
+  `ghcr.io` Docker image of the gateway (`Dockerfile`, `docker-compose.yml`,
+  documented in the README).
+- **Harness catalogue** on the Harnesses page follows the adapters: new
+  capabilities (approvals everywhere, DeepSeek shell modes, queue on the
+  OpenAI adapter) and updated descriptions.
+
+### DeepSeek Harness: model, effort and shell modes
+
+- `--dsh-model`, `--dsh-models`, `--dsh-effort` and `--dsh-effort-levels`
+  choose the default model and reasoning effort and the lists shown in the
+  app picker; the shell-mode sheet maps the four policies onto DeepSeek's
+  permission presets (`DEEPSEEK_SHELL_MODES`).
+
+### Clickable links and the file tab
+
+- **Clickable links in the chat.** Web links (`http`, `https`, `mailto`, `tel`
+  and other schemes) open in the system browser only after a warning dialog
+  that shows the full address. Links to files — `file://` URIs, Windows and
+  POSIX paths, paths relative to the chat's working folder and gateway file
+  links (`/api/projects/:pid/files/:key`) — open in a bottom **file tab**:
+  text and code with syntax highlighting (the first 128 KB of larger files),
+  images with pinch-to-zoom, a short notice for binaries. **Minimize**, a tap
+  outside or a swipe down turns the tab into a thin strip under the composer —
+  tap the strip to bring the file back, ✕ to close it for good.
+- **Gateway: host file preview API.** `GET /api/host-files/read?path=&base=`
+  returns a capped text preview (128 KB) or just the kind, size and type of an
+  image or binary file; `GET /api/host-files/raw?path=&base=` streams raster
+  images. Both need the `hostFiles` scope and stay inside the shared PC roots;
+  `base` resolves relative paths from chat links against the chat's working
+  folder. Host paths now also accept `~`.
+- New strings translated into all 14 languages (links, file tab, offline
+  outbox, export, TLS trust dialog, desktop updates, master key, multi-host
+  status).
+
 ## 2.6.0
 
 ### CLI harnesses at Bionic parity

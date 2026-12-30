@@ -79,6 +79,8 @@ class DeviceInfo {
     required this.remembered,
     this.createdAt,
     this.lastSeenAt,
+    this.createdIp = '',
+    this.lastSeenIp = '',
     this.expiresAt,
   });
 
@@ -89,6 +91,8 @@ class DeviceInfo {
   final bool remembered;
   final int? createdAt;
   final int? lastSeenAt;
+  final String createdIp;
+  final String lastSeenIp;
   final int? expiresAt;
 
   factory DeviceInfo.fromJson(dynamic j) {
@@ -101,6 +105,8 @@ class DeviceInfo {
       remembered: m['remembered'] == true,
       createdAt: _intOrNull(m['createdAt']),
       lastSeenAt: _intOrNull(m['lastSeenAt']),
+      createdIp: _str(m['createdIp']),
+      lastSeenIp: _str(m['lastSeenIp']),
       expiresAt: _intOrNull(m['expiresAt']),
     );
   }
@@ -116,6 +122,8 @@ class Overview {
     required this.pending,
     required this.devices,
     required this.serverTime,
+    this.masterKeyCreatedAt,
+    this.masterKeyRotatedAt,
   });
 
   final String version;
@@ -126,6 +134,10 @@ class Overview {
   final List<PendingRequest> pending;
   final List<DeviceInfo> devices;
   final int serverTime;
+
+  /// When the master key on this PC was created and last rotated (ms epoch).
+  final int? masterKeyCreatedAt;
+  final int? masterKeyRotatedAt;
 
   List<PendingRequest> get activePending => pending.where((p) => p.isPending).toList(growable: false);
   int get rememberedCount => devices.where((d) => d.remembered).length;
@@ -141,6 +153,8 @@ class Overview {
       pending: (m['pending'] is List ? m['pending'] as List : const []).map(PendingRequest.fromJson).toList(growable: false),
       devices: (m['devices'] is List ? m['devices'] as List : const []).map(DeviceInfo.fromJson).toList(growable: false),
       serverTime: _int(m['serverTime']),
+      masterKeyCreatedAt: m['masterKey'] is Map ? _intOrNull((m['masterKey'] as Map)['createdAt']) : null,
+      masterKeyRotatedAt: m['masterKey'] is Map ? _intOrNull((m['masterKey'] as Map)['rotatedAt']) : null,
     );
   }
 }

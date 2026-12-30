@@ -33,8 +33,41 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createAgentCliAdapter, makeToolCall, makeToolResult, valueToText, toolHint, collapseWs, imagesFromContent } from './agentcli.mjs';
 import { newId } from './store.mjs';
+
+// Antigravity has no per-run settings overlay: its CLI reads lifecycle hooks
+// from .agents/hooks.json (project) and ~/.gemini/config/hooks.json (global).
+// The gateway registers one named global hook (merged into an existing file,
+// never replacing the user's own hooks). The hook is passive outside
+// PocketHarness runs, so Antigravity used on its own behaves as before.
+export function ensureAgyApprovalHook(log = () => {}) {
+  const hookScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'approval-gate-hook.mjs');
+  const command = `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}`;
+  try {
+    const dir = path.join(process.env.POCKETHARNESS_HOOKS_HOME || os.homedir(), '.gemini', 'config');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'hooks.json');
+    let doc = {};
+    try {
+      const raw = fs.readFileSync(file, 'utf8');
+      const j = JSON.parse(raw);
+      if (j && typeof j === 'object' && !Array.isArray(j)) doc = j;
+    } catch {}
+    const want = { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command, timeout: 590 }] }] };
+    if (JSON.stringify(doc['pocketharness-approval']) === JSON.stringify(want)) return true;
+    doc['pocketharness-approval'] = want;
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n');
+    return true;
+  } catch (e) {
+    try { log(`[antigravity] could not install the approval hook: ${e.message}`); } catch {}
+    return false;
+  }
+}
 
 export const AGY_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGY_MODES = ['accept-edits', 'auto', 'plan'];
@@ -224,8 +257,10 @@ export function createAntigravityAdapter({
   command = 'agy', cwd = '', model = '', models = [], effort = '', mode = '', skipPermissions = false,
   addDirs = [], extraArgs = [], streamInput = true, timeoutMs = 10 * 60 * 1000, dataDir,
   uploads = null, readHostFile = null, log = () => {},
+  enableApprovals = false, approvalUrl = '', approvalToken = '',
 } = {}) {
   const cmd = command || 'agy';
+  const approvalsOn = enableApprovals && approvalUrl && approvalToken ? ensureAgyApprovalHook(log) : false;
   const modelList = [];
   const add = (m) => { const v = String(m || '').trim(); if (v && !modelList.includes(v)) modelList.push(v); };
   for (const m of models) add(m);
@@ -259,7 +294,9 @@ export function createAntigravityAdapter({
     promptVia: streamInput ? 'stdin-json' : 'arg',
     modelsProvider: refresh,
     offlineHint: 'is the Antigravity CLI installed and signed in? (agy; --agy-command)',
-    dataInfo: `Antigravity CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${mode ? ` · mode ${mode}` : ''}${skipPermissions ? ' · skip permissions' : ''}`,
+    dataInfo: `Antigravity CLI: ${cmd}${cwd ? ` · cwd ${cwd}` : ''}${mode ? ` · mode ${mode}` : ''}${skipPermissions ? ' · skip permissions' : ''}${approvalsOn ? ' · approvals: phone' : ''}`,
+    extraEnv: approvalsOn ? (c) => ({ POCKETHARNESS_APPROVAL_POLICY: (c && c.shellMode) || 'autoReview' }) : null,
+    enableApprovals: approvalsOn, approvalUrl, approvalToken,
     buildArgs: ({ model: m, reasoning, resumeId, prompt, shellMode, shellModeExplicit }) => {
       let md = mode;
       let skip = skipPermissions;

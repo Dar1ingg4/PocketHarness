@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../app_settings.dart';
 import '../device_identity.dart';
+import '../host_hub.dart';
 import '../saved_hosts.dart';
 import '../screens/connect_screen.dart';
 import '../theme.dart';
@@ -12,16 +13,31 @@ import '../update_center.dart';
 import 'brand_logo.dart';
 import 'thank_you_sheet.dart';
 
-/// Opens the connect screen with a fresh navigation stack, so switching the
-/// host from a nested chat does not leave stale Home/Session routes behind.
-/// The old [client] is closed for good: its live-events stream and polling
-/// stop, so the PC stops showing this device as active right away.
+/// Opens the connect screen to sign in to another PC (or add a new one).
+///
+/// With multi-host a connection managed by [HostHub] stays alive in the
+/// background (its notifications and queued work keep flowing), so the connect
+/// screen is pushed on top and Back returns to the current PC. A standalone
+/// client (tests, legacy callers) is closed and replaced for good, so its SSE
+/// stream and polling stop and the PC stops showing this device as active.
 void openConnectScreen(BuildContext context, SharedPreferences prefs, ApiClient client, {String? url}) {
   final saved = ConnectionStore.load(prefs);
   final target = url ?? saved?.baseUrl ?? client.baseUrl;
   // Do not let a snackbar from the screen we are leaving land on the connect
   // screen (e.g. a request that failed because the client is being closed).
   ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+  final hubManaged = HostHub.instance.hostForClient(client) != null;
+  if (hubManaged) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ConnectScreen(
+          prefs: prefs,
+          initialUrl: target,
+        ),
+      ),
+    );
+    return;
+  }
   client.close();
   Navigator.of(context).pushAndRemoveUntil(
     MaterialPageRoute(
@@ -93,11 +109,24 @@ Future<void> handleDisconnect(
     } catch (_) {}
   }
   // Stop SSE + polling before the screen changes, so nothing on this device
-  // can keep the PC thinking it is still in use.
-  client.close();
-  await StopHoldStore.clear(prefs, client.baseUrl);
+  // can keep the PC thinking it is still in use. A host managed by the hub
+  // also loses its notification center and background connection.
+  final baseUrl = client.baseUrl;
+  final hubManaged = HostHub.instance.hostForClient(client) != null;
+  HostHub.instance.remove(baseUrl);
+  if (!hubManaged) client.close();
+  await StopHoldStore.clear(prefs, baseUrl);
   await ConnectionStore.clear(prefs);
   if (!context.mounted) return;
+  if (hubManaged) {
+    // The hub is empty now (or still holds other PCs): show the connect
+    // screen on a fresh stack, exactly like a plain disconnect.
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => ConnectScreen(prefs: prefs)),
+      (_) => false,
+    );
+    return;
+  }
   openConnectScreen(context, prefs, client);
 }
 
@@ -328,37 +357,67 @@ class AppMenuDrawer extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: hosts.isEmpty
-                  ? Padding(
-                      padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: ListenableBuilder(
+                listenable: HostHub.instance,
+                builder: (context, _) {
+                  final hub = HostHub.instance;
+                  if (hosts.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                       child: Text(
                         'Saved hosts appear here for one-tap switching. Open the connect screen to add one.',
                         style: TextStyle(fontSize: 12.5, height: 1.45, color: BColor.dim),
                       ),
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      children: [
-                        for (final h in hosts)
-                          ListTile(
+                    );
+                  }
+                  return ListView(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    children: [
+                      for (final h in hosts)
+                        Builder(builder: (context) {
+                          final connected = hub.hostFor(h.baseUrl, hostId: h.hostId);
+                          final isCurrent = connected != null && identical(connected, hub.active);
+                          final isThisHost = hub.isActive(client.baseUrl);
+                          final active = isCurrent || (isThisHost && h.baseUrl == client.baseUrl);
+                          return ListTile(
                             dense: true,
                             leading: Icon(
-                              h.baseUrl == client.baseUrl ? Icons.check_circle_rounded : Icons.dns_outlined,
+                              connected != null
+                                  ? (active ? Icons.check_circle_rounded : Icons.cloud_done_rounded)
+                                  : Icons.dns_outlined,
                               size: 20,
-                              color: h.baseUrl == client.baseUrl ? BColor.green : BColor.dim,
+                              color: active
+                                  ? BColor.green
+                                  : (connected != null ? BColor.accent : BColor.dim),
                             ),
                             title: Text(h.label, style: TextStyle(fontSize: 14, color: BColor.text)),
                             subtitle: Text(
-                              h.address,
-                              style: TextStyle(fontSize: 11.5, color: BColor.dim, fontFamily: 'monospace'),
+                              connected != null && !active
+                                  ? '${h.address} · ${tr(context, 'Connected')}'
+                                  : h.address,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: connected != null && !active ? BColor.accent : BColor.dim,
+                                fontFamily: 'monospace',
+                              ),
                             ),
                             onTap: () {
                               onClose();
-                              if (h.baseUrl != client.baseUrl) onGoToConnect(url: h.address);
+                              if (active) return;
+                              if (connected != null) {
+                                // Already connected in the background: switch
+                                // to this PC without signing in again.
+                                hub.activate(connected.baseUrl);
+                                return;
+                              }
+                              onGoToConnect(url: h.address);
                             },
-                          ),
-                      ],
-                    ),
+                          );
+                        }),
+                    ],
+                  );
+                },
+              ),
             ),
             Divider(height: 1, color: BColor.border),
             if (onShowLimits != null)

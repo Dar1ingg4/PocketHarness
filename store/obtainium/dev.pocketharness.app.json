@@ -1,0 +1,17 @@
+{
+    "config": {
+        "id": "dev.pocketharness.app",
+        "url": "https://github.com/Dar1ingg4/PocketHarness",
+        "author": "Dar1ingg4",
+        "name": "PocketHarness"
+    },
+    "icon": "https://raw.githubusercontent.com/Dar1ingg4/PocketHarness/main/store/play/icon-512.png",
+    "categories": [
+        "automation",
+        "utilities",
+        "research_and_development"
+    ],
+    "description": {
+        "en": "Remote control for AI agent harnesses on your PC: read the transcript, answer tool approvals, send tasks and pick models from your phone over home Wi-Fi or Tailscale. Self-hosted, no cloud, no accounts, no telemetry."
+    }
+}

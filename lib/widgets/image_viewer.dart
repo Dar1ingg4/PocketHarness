@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import 'l10n_text.dart';
+import 'trusted_image.dart';
 
 /// Full-screen image viewer opened by tapping an image in the transcript.
 /// Pinch to zoom, drag to pan, double-tap to zoom in/out; ✕ or Back closes it.
@@ -9,6 +11,7 @@ Future<void> showImageViewer(
   BuildContext context, {
   required String url,
   Map<String, String> headers = const {},
+  http.Client? httpClient,
 }) {
   return Navigator.of(context).push<void>(
     PageRouteBuilder<void>(
@@ -16,7 +19,8 @@ Future<void> showImageViewer(
       barrierColor: Colors.black,
       transitionDuration: const Duration(milliseconds: 180),
       reverseTransitionDuration: const Duration(milliseconds: 140),
-      pageBuilder: (ctx, animation, secondaryAnimation) => _ImageViewerPage(url: url, headers: headers),
+      pageBuilder: (ctx, animation, secondaryAnimation) =>
+          _ImageViewerPage(url: url, headers: headers, httpClient: httpClient),
       transitionsBuilder: (ctx, animation, secondaryAnimation, child) =>
           FadeTransition(opacity: animation, child: child),
     ),
@@ -24,10 +28,11 @@ Future<void> showImageViewer(
 }
 
 class _ImageViewerPage extends StatefulWidget {
-  const _ImageViewerPage({required this.url, required this.headers});
+  const _ImageViewerPage({required this.url, required this.headers, this.httpClient});
 
   final String url;
   final Map<String, String> headers;
+  final http.Client? httpClient;
 
   @override
   State<_ImageViewerPage> createState() => _ImageViewerPageState();
@@ -78,9 +83,8 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
                 scaleEnabled: true,
                 clipBehavior: Clip.none,
                 child: Center(
-                  child: Image.network(
-                    widget.url,
-                    headers: widget.headers,
+                  child: Image(
+                    image: TrustedNetworkImage(widget.url, headers: widget.headers, client: widget.httpClient),
                     fit: BoxFit.contain,
                     loadingBuilder: (context, child, progress) {
                       if (progress == null) return child;

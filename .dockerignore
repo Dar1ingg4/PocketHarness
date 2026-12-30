@@ -1,0 +1,6 @@
+# Only the gateway code goes into the image.
+*
+!bridge
+!bridge/**
+bridge/test
+bridge/node_modules

@@ -9,6 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Dar1ingg4/PocketHarness?label=license" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Android%20%7C%20Windows-1f6feb" alt="Platforms: Android and Windows">
   <img src="https://img.shields.io/badge/PC-Windows%20desktop%20app%20%2B%20Node.js%20gateway-1f6feb" alt="PC: Windows desktop app plus Node.js gateway">
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pocketharness.app%22%2C%22url%22%3A%22https%3A//github.com/Dar1ingg4/PocketHarness%22%2C%22author%22%3A%22Dar1ingg4%22%2C%22name%22%3A%22PocketHarness%22%7D"><img src="docs/assets/obtainium-badge.png" width="161" height="48" alt="Get it on Obtainium"></a>
 </p>
 
 # PocketHarness
@@ -76,7 +77,33 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   paging for huge sessions, images shown inline (loaded from the gateway with
   the device token; tap an image to open it full screen — pinch to zoom, drag
   to pan, double-tap to zoom) and file chips.
+- **Clickable links in the chat.** Web links (`http`, `https`, `mailto`, `tel`
+  and other schemes) never open silently: a confirmation dialog shows the full
+  address, and only *Open in browser* hands it to the system browser. Links to
+  files — `file://` URIs, Windows and POSIX paths, paths relative to the
+  chat's working folder, and the gateway's own file links
+  (`/api/projects/:pid/files/:key`) — open in a bottom **file tab**: text and
+  code with syntax highlighting (the first 128 KB of larger files), images
+  with pinch-to-zoom, and a short notice for binaries. The tab does not have
+  to be closed — **Minimize**, a tap outside or a swipe down turns it into a
+  thin strip right under the composer (tap the strip to bring the file back,
+  ✕ to close it). Reading files on the PC needs the `hostFiles` permission; a
+  gateway without `/api/host-files/read` shows a *needs a newer gateway*
+  notice instead of failing silently.
 - Any existing session can be opened.
+- **Several PCs at once (multi-host).** Signing in to another PC from the menu
+  (**Change host / add host**) keeps the previous one connected: every PC
+  keeps its live stream, notifications and background service running. The
+  **Quick connect** list marks PCs connected in the background (cloud icon,
+  “Connected”) — tap one to switch the chat list to it at once; Back from the
+  connect screen returns to the current PC. Notifications are tagged with
+  their PC and open that PC's chat; the foreground-service notification reads
+  `PocketHarness · 2 PCs` with one status line per PC. **Disconnect** drops only
+  the PC you are on.
+- **Export chat.** The share button in the session app bar exports the whole
+  chat as **Markdown** (transcript with reasoning, tool calls, diffs and
+  errors) or **JSON** (raw blocks for backup) through the Android share sheet
+  (`GET /api/projects/:pid/sessions/:sid/export?format=md|json`).
 - **Phone-friendly transcript UX:** the composer keeps a **draft per session**
   (survives switching chats and app restarts), a **N new messages / Jump to
   latest** pill appears when you scroll up while the agent keeps writing, and a
@@ -86,6 +113,11 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
 
 - Send prompts from the composer; if the session is busy the message is queued
   (Bionic's *Add to send queue*), with a queued counter in the status bar.
+- **Offline outbox:** a message written while the PC cannot be reached (no
+  Wi-Fi/Tailscale, the gateway is down) is not lost — it waits in a **Waiting
+  for connection** panel above the composer (attachments included), can be
+  removed before sending, and is delivered automatically the moment the chat
+  reaches the PC again.
 - **Send queue panel** (above the composer, collapsible): the messages waiting
   for the current turn, each with **Send now** (stops the current turn and sends
   it right away — asks for confirmation when a turn is running), **Steer after
@@ -122,15 +154,20 @@ Phone (PocketHarness app)  ──HTTP──▶  Gateway (bridge.mjs, Node 22+, n
   (name and monthly price) and **Usage limit**: **Weekly usage limit** with the
   percentage remaining, a progress bar and the reset time (plus 5-hour and
   model-specific limits when the harness reports them). Backed by
-  `GET /api/control/billing` (capability `billing`, `view` scope), which reads
-  the cloud account cache Bionic keeps locally (`cloud-account.json`).
+  `GET /api/control/billing` (capability `billing`, `view` scope). With Bionic
+  it reads the cloud account cache Bionic keeps locally
+  (`cloud-account.json`); with Claude Code and Codex CLI it asks the provider
+  using the OAuth token of the CLI already logged in on the PC
+  (`~/.claude/.credentials.json`, `~/.codex/auth.json`), cached for 30 seconds
+  (`?fresh=1` bypasses the cache).
 - **Shell mode** button (shield / robot / warning icon, colour shows the
   policy): *Off*, *Ask every time*, *Auto Review*, *Allow all* — identical to
   Bionic's Command approval settings. With the CLI harnesses the same four
   policies map onto each CLI's own permission flags (Claude Code
   `--permission-mode`, Codex `--sandbox` / `-a`, Antigravity `--mode`,
-  Gemini/Qwen `--approval-mode`); DeepSeek Harness, OpenCode and the generic
-  CLI have no reliable flag to map onto, so the button stays hidden there.
+  Gemini/Qwen `--approval-mode`, DeepSeek Harness `--permission-mode` /
+  `--approval-policy`); OpenCode and the generic CLI have no reliable flag to
+  map onto, so the button stays hidden there.
   Changing it requires the `admin` permission.
 - **Composer actions menu** (⋯ button left of Shell mode, accent while
   auto-compact is on): expands the three compact buttons that used to sit in
@@ -406,12 +443,12 @@ Ten adapters ship in the box, plus `auto`, which picks one for your PC:
 | `bionic` | LM Studio Bionic: sessions SQLite (read-only) + UI control over CDP | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, eval, queue, attachments, shellMode, slashCommands, billing, moveSession, createProject` |
 | `claude` | Claude Code CLI (`claude -p --output-format stream-json`): reasoning, text, tool calls, model choice, effort, shell approval modes, headless slash commands, projects (folders), tool images, resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
 | `codex` | OpenAI Codex CLI (`codex exec --json`): reasoning, messages, shell commands, file edits, shell approval modes, `/compact` and `/rename`, projects (folders), resume, approvals | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): reasoning, text, tool calls with results, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
-| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): text, tool steps, models from `agy models`, effort, shell approval modes, `/compact` and `/rename`, projects (folders) | `view, send, interrupt, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): answers, tool calls, shell approval modes, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): answers, reasoning, tool calls, shell approval modes, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
-| `opencode` | OpenCode CLI (`opencode run --format json`): text, reasoning, tool calls, models from `opencode models`, `/compact` and `/rename`, projects (folders), resume, `-f` attachments | `view, send, interrupt, models, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
-| `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, newChat` |
+| `deepseek` | DeepSeek Harness CLI (`dsh --profile headless --json`): reasoning, text, tool calls with results, models and effort, shell approval modes, approval cards, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `antigravity` | Google Antigravity CLI (`agy --input-format stream-json`): text, tool steps, models from `agy models`, effort, shell approval modes, approval cards, `/compact` and `/rename`, projects (folders) | `view, send, interrupt, approvals, models, reasoning, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `gemini` | Google Gemini CLI (`gemini --output-format stream-json`): answers, tool calls, shell approval modes, approval cards, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, approvals, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `qwen` | Qwen Code CLI (`qwen --output-format stream-json`): answers, reasoning, tool calls, shell approval modes, approval cards, `/compact` and `/rename`, projects (folders), resume | `view, send, interrupt, approvals, models, newChat, open, files, queue, attachments, shellMode, slashCommands, moveSession, createProject` |
+| `opencode` | OpenCode CLI (`opencode run --format json`): text, reasoning, tool calls, models from `opencode models`, approval cards, `/compact` and `/rename`, projects (folders), resume, `-f` attachments | `view, send, interrupt, approvals, models, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
+| `openai` | Any OpenAI-compatible `/v1/chat/completions` server: LM Studio Server, Ollama, llama.cpp, vLLM, OpenAI… | `view, send, interrupt, models, reasoning, newChat, open, files, queue, attachments` |
 | `cli` | A generic command-line harness: prompt on stdin, stdout is the answer; `/compact` and `/rename`, projects (folders), queue and attachments | `view, send, interrupt, newChat, open, files, queue, attachments, slashCommands, moveSession, createProject` |
 
 `/api/health` and `/api/harness` report the active harness and its
@@ -427,10 +464,10 @@ chats move between projects with the same **Move** sheet, `/` opens the command
 list (with `/compact`), **Auto-compact** works, the shell-approval sheet maps
 the four policies onto each CLI's own permission flags, tool-result images from
 the transcript open in the viewer, and the attachment picker works the same.
-What genuinely differs: `billing` and `eval` exist only for Bionic; approval
-cards only for Claude Code and Codex CLI; shell modes are not offered for
-DeepSeek Harness, OpenCode and the generic CLI (those CLIs have no reliable
-permission flag to map onto); `/compact` runs as Claude Code's own headless
+What genuinely differs: `eval` exists only for Bionic and `billing` only for
+Bionic, Claude Code and Codex CLI; shell modes are not offered for OpenCode and
+the generic CLI (those CLIs have no reliable permission flag to map onto);
+`/compact` runs as Claude Code's own headless
 command there and as gateway summarisation (a short digest of the chat is fed
 into the next prompt and a fresh CLI session starts) for the other CLIs;
 moving a chat to a project with another folder also starts a fresh CLI session
@@ -493,6 +530,26 @@ node bridge/bridge.mjs
 # or on Windows: bridge\start-bridge.cmd
 ```
 
+### Docker (gateway only)
+
+The gateway also ships as a container — handy for a Linux box or a small VPS
+next to your agent CLIs:
+
+```sh
+docker compose up -d          # uses docker-compose.yml: port 8787, data in the pocketharness-data volume
+# or, without compose:
+docker run -d --name pocketharness -p 8787:8787 -v pocketharness-data:/data \
+  ghcr.io/dar1ingg4/pocketharness-gateway:latest --host 0.0.0.0 --harness openai
+```
+
+State (config, device list, master key, uploads) lives in the `/data` volume
+(`POCKETHARNESS_HOME=/data`). The image contains Node 22 and the gateway; the
+CLI harnesses have to be installed inside the image (the Dockerfile lists the
+commented-out `npm install -g` lines) or reached through `--openai-base` on the
+host (`http://host.docker.internal:1234/v1` by default in the compose file).
+Add `--tls-cert` / `--tls-key` and a published 8787 port when you terminate TLS
+inside the container, or put a reverse proxy in front.
+
 On first start the gateway prints its addresses (the master key is never
 printed):
 
@@ -535,6 +592,7 @@ Options:
 --no-discovery         Do not answer LAN host-discovery probes (UDP <port>)
 --tls-cert <file>      Serve HTTPS with this certificate (PEM; use with --tls-key)
 --tls-key <file>       Private key (PEM) for --tls-cert
+                       (self-signed: the app asks once to trust the SHA-256 fingerprint printed at startup)
 ```
 
 Open `http://127.0.0.1:8787/pair` for the pairing QR code and one-time code,
@@ -600,7 +658,11 @@ node bridge/bridge.mjs --harness openai --openai-base http://127.0.0.1:11434/v1 
   `--openai-key <key>` (env `OPENAI_API_KEY`).
 - Chats are stored locally by the gateway in
   `~/.pocketharness/adapters/openai.json` and shown in the app under *Chats*.
-- It is a plain chat harness: no tools, no approvals, no projects.
+- It is a plain chat harness: no tools and no approvals. The send queue works
+  here too (waiting messages, Send now, edit, remove); attachments are sent
+  the way the OpenAI API expects: images as `image_url` parts (data URLs), small
+  text files inlined into the message, other files only as a note. Projects
+  are not offered.
 </details>
 
 <details>
@@ -687,10 +749,12 @@ node bridge/bridge.mjs --harness cli --cli-command "my-agent --headless" --cli-c
 <details>
 <summary><b>DeepSeek Harness CLI</b> (<code>--harness deepseek</code>)</summary>
 
-Runs `dsh --profile headless --json` for every prompt (the prompt goes to
+Run `dsh --profile headless --json` for every prompt (the prompt goes to
 stdin) and parses its NDJSON events: reasoning, text, tool calls with results,
 the session (`--session-id` continues the conversation), step statuses and the
-final result. Model and permissions are configured in `dsh` itself.
+final result. Model and reasoning effort can be picked from the app
+(`--dsh-model`, `--dsh-models`, `--dsh-effort`, `--dsh-effort-levels`); they are
+written into the `dsh` config patch the gateway passes to the CLI.
 
 ```sh
 node bridge/bridge.mjs --harness deepseek --dsh-cwd D:\repo
@@ -698,12 +762,19 @@ node bridge/bridge.mjs --harness deepseek --dsh-permission-mode workspace-write 
 ```
 
 - Options: `--dsh-command <cmd>` (default `dsh`), `--dsh-cwd <dir>`,
+  `--dsh-model <name>` (provider/model or a bare id), `--dsh-models a,b,c`,
+  `--dsh-effort <level>`, `--dsh-effort-levels a,b,c`,
   `--dsh-permission-mode <mode>`, `--dsh-approval-policy ask|never`,
   `--dsh-add-dir <dir>` (repeatable), `--dsh-extra-arg <arg>` (repeatable),
   `--dsh-timeout <sec>`.
+- Shell mode: `off` → read-only, `manualReview` / `autoReview` →
+  workspace-write with `ask`, `allowAll` → danger-full-access + `never`.
+  Approval cards come from the DeepSeek Harness approval hook/plugin the
+  gateway installs on first use; a request is answered on the phone (Allow /
+  Deny / typed answer) and "Always allow" switches the session to `allowAll`.
 - Supports the send queue, attachments (phone uploads and host storage),
   projects (folders), chat moves, `/compact` and `/rename`, tool images and
-  Stop. No shell-mode sheet — permissions stay configured in `dsh`.
+  Stop.
 - Chats live in `~/.pocketharness/adapters/deepseek.json`.
 </details>
 
@@ -812,6 +883,13 @@ node bridge/bridge.mjs --harness opencode --opencode-model lmstudio/qwen3-coder 
   [Releases](https://github.com/Dar1ingg4/PocketHarness/releases). After the
   first install the app keeps itself up to date: it checks for new releases
   and installs the APK in-app (see *In-app updates* above).
+- Prefer a store-like tracker? [Obtainium](https://github.com/ImranR98/Obtainium)
+  follows GitHub Releases and offers each new APK for update without an
+  account — tap the badge below on the phone (it opens Obtainium with
+  PocketHarness ready to add) or paste
+  `https://github.com/Dar1ingg4/PocketHarness` into Obtainium by hand.
+
+  [![Get it on Obtainium](docs/assets/obtainium-badge.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pocketharness.app%22%2C%22url%22%3A%22https%3A//github.com/Dar1ingg4/PocketHarness%22%2C%22author%22%3A%22Dar1ingg4%22%2C%22name%22%3A%22PocketHarness%22%7D)
 - **Already have 1.9.0 or older?** Uninstall it before installing 2.0.0:
   installing 2.0.0 over 1.9.0 fails with Android's “conflicts with another
   package” error (the new APK conflicts with the older copy of itself).
@@ -916,9 +994,20 @@ build/windows/x64/runner/Release/pocket_harness.exe
   `RUST_LOG=debug codex`, `gemini --debug`, ...) and *Use with gateway*.
 - **Logs** — gateway output and the security audit log.
 - **Settings** — folder, launch options, Windows autostart (a `PocketHarness`
-  entry in HKCU Run), language (15 languages) and the same look & feel as on
-  the phone: system / light / dark / custom theme with a live preview, AMOLED,
-  accent colour with a custom slot, text colour with a custom slot, text scale.
+  entry in HKCU Run), language (15 languages), updates and the same look &
+  feel as on the phone: system / light / dark / custom theme with a live
+  preview, AMOLED, accent colour with a custom slot, text colour with a custom
+  slot, text scale.
+- **Updates** — the desktop app checks GitHub Releases on every launch and
+  shows an *Update available* banner on Overview. **Settings → Updates** has
+  **Check for updates** and **Download and install**: on Windows the installer
+  is downloaded in the app and started silently (the app closes while the files
+  are replaced); the release workflow also publishes a Linux `.tar.gz` and a
+  macOS `.zip`, which the app downloads and reveals in the file manager.
+- **Security** also shows when the master key was created and last rotated,
+  with a *Rotation recommended* warning after 180 days and the exact command
+  to rotate it (`node bridge/bridge.mjs --rotate-master-key`). The **Access**
+  page lists each device's last seen time and IP and the approval date/IP.
 
 **Bionic in debug mode.** `scripts\start-bionic-debug.cmd` (backed by
 `scripts/bionic-debug.ps1`) checks `http://127.0.0.1:9222/json/version` and
@@ -949,12 +1038,15 @@ returns HTTP 200 with `{"ok": false, "error": "<code>"}`.
 | `GET /api/projects/:pid/sessions?includeTransient=1` | Sessions of a project |
 | `GET /api/projects/:pid/sessions/:sid` | Session metadata |
 | `GET /api/projects/:pid/sessions/:sid/blocks?limit=60&before=&head=` | Transcript pages (`before` = older cursor, `head` = poll for changes) |
+| `GET /api/projects/:pid/sessions/:sid/export?format=md\|json` | Whole chat as a downloadable Markdown transcript (reasoning, tool calls, diffs, errors) or a JSON bundle (`pocketharness-export` v1); `view` scope, `Content-Disposition` file name |
 | `GET /api/projects/:pid/sessions/:sid/queue` | Queued follow-up turns: `{items: [{id, type, text, createdAt, isSteering, scheduledForTimestamp?, attachments}]}` (capability `queue`; `supported: false` otherwise) |
 | `GET /api/projects/:pid/files/:storeKey` | Images / attachments (capability `files`); links in transcripts are paths relative to the gateway, the app resolves them against the gateway URL |
 | `POST /api/uploads` | Upload a file to the user storage: raw body, `X-File-Name` header (URI-encoded), `Content-Type`; returns `{upload: {id, name, size, mime}}` (`userFiles` scope, capability `attachments`, 25 MB limit) |
 | `GET /api/user-files` | Files in the user storage: `{ok, files: [{id, name, size, mime, createdAt}]}`, newest first (`userFiles` scope; kept for 7 days) |
 | `POST /api/user-files/remove` `{id}` | Delete a file from the user storage (`userFiles` scope; 404 if it is already gone) |
 | `GET /api/host-files?path=` | Browse host storage (`hostFiles` scope): lists a folder — without `path` the first root (the home folder). Returns `{ok, path, parent, roots: [{name, path, kind: "root"}], entries: [{name, path, kind: "dir" or "file", size, mime}], truncated}`. Folders first, hidden entries skipped, 500 entries per page. `403 outside_roots` for paths outside the allowed roots |
+| `GET /api/host-files/read?path=&base=` | Preview one host file (`hostFiles` scope) for the chat's file tab: `{ok, kind: "text" or "image" or "binary", name, path, size, mime, text?, truncated?}`. `path` must stay inside the allowed PC roots; `base` (optional) is the folder a relative `path` resolves against — the app sends the chat's working folder. Text comes back as the first 128 KB (`truncated: true` when cut, UTF-16 BOMs decoded), raster images as `kind: "image"` (fetch the bytes from `/raw`), anything else as `kind: "binary"`. Errors: `400 path_required / bad_path / host_file_not_a_file`, `403 insufficient_scope / outside_roots / host_file_unreadable`, `404 host_file_not_found`, `413 host_file_too_large` (25 MB) |
+| `GET /api/host-files/raw?path=&base=` | Stream the bytes of one host file (`hostFiles` scope) with a `Content-Type` from its extension — same path rules and limits as `/read`; used for images in the file tab |
 
 **Live events (SSE, gateway 1.9.0+)**
 
@@ -1114,15 +1206,26 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   Desktop, Documents, Downloads, Pictures and the Windows drives by default;
   override with `POCKETHARNESS_HOST_ROOTS`). Paths are resolved and symlinks
   followed before the containment check, hidden entries are not listed, and
-  files over 25 MB are refused. The phone never receives file contents of host
-  files directly — they are read into the harness composer only when a prompt
-  with that attachment is sent.
+  files over 25 MB are refused. With the same `hostFiles` permission a device
+  can also preview a file inside those roots: `/api/host-files/read` returns at
+  most the first 128 KB of a text file (or only its name, size and type for
+  images and binaries) and `/api/host-files/raw` streams raster images — that
+  is what the chat's file tab uses. Paths outside the roots and symlinks that
+  lead out of them stay refused, and attachments sent to the harness are still
+  read from the PC's disk at send time only.
 - The gateway is not meant for the public internet: use home Wi-Fi or
   Tailscale. Do not port-forward 8787 on your router.
 - Without `--tls-cert/--tls-key` the gateway speaks plain HTTP. Over Tailscale
   traffic is encrypted by the tunnel; on untrusted Wi-Fi use TLS (the gateway's
-  own `--tls-cert/--tls-key` or a reverse proxy) or Tailscale. A self-signed
-  certificate is rejected by Android unless you install its CA on the phone.
+  own `--tls-cert/--tls-key` or a reverse proxy) or Tailscale.
+- **HTTPS with a self-signed certificate (TOFU).** When the gateway serves
+  HTTPS with a certificate Android does not know, the first sign-in fails the
+  handshake and the app shows the certificate's **SHA-256 fingerprint** —
+  compare it with the one the gateway prints at startup (`TLS certificate
+  SHA-256: …`) and press **Trust and connect**. The fingerprint is pinned per
+  origin (`https://host:port`) in the app; if the certificate ever changes the
+  app asks again instead of accepting it silently. Images in the chat are
+  fetched through the same pinned transport. Cleared app data forgets pins.
 - In-app updates come from the GitHub Releases feed over HTTPS and are handed
   to Android's package installer, which refuses an APK signed with a different
   key — an update installs only over a build signed with the same key.
@@ -1144,9 +1247,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   only the current turn. Bionic must run with `--remote-debugging-port=9222`
   for control (otherwise view-only).
 - **Attachments** work with Bionic, Claude, Codex, DeepSeek Harness,
-  Antigravity, Gemini, Qwen, OpenCode and the generic CLI adapter; the
-  OpenAI-compatible API does not support them (`not_supported`, the paperclip
-  is hidden). Uploading from the phone and attaching user-storage files need
+  Antigravity, Gemini, Qwen, OpenCode, the generic CLI adapter and the
+  OpenAI-compatible API (images as `image_url` parts, small text files inlined,
+  other files only as a note). Uploading from the phone and attaching
+  user-storage files need
   the `userFiles` permission; browsing the PC in host storage and attaching
   files from it need `hostFiles`. A device that was paired before these
   permissions existed keeps working for everything else and shows a hint in the
@@ -1154,11 +1258,12 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   CLI adapters copy attachments into `~/.pocketharness/adapters/files/<session>/`
   under readable names and list their paths in the prompt (OpenCode also
   passes `-f <file>`); limits are 8 files and 30 MB per message.
-- **Usage limits** come from the Bionic cloud account cache
+- **Usage limits** for Bionic come from the cloud account cache
   (`~/.lmstudio/apps/bionic/.internal/cloud-account.json`), which Bionic itself
   refreshes while it runs. Without a signed-in cloud account the sheet says
   there is no billing data yet.
-- **Send queue** works with every adapter except the OpenAI-compatible API:
+- **Send queue** works with every adapter (including the OpenAI-compatible
+  API):
   for the CLI adapters (Claude, Codex, DeepSeek, Antigravity, Gemini, Qwen,
   OpenCode, CLI) the gateway keeps the queue itself — a prompt sent while a
   turn is running comes back with `queued: true`, the next item starts by
@@ -1173,8 +1278,10 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   default, allowAll → danger-full-access + never), Antigravity (`--mode` /
   `--dangerously-skip-permissions`) and Gemini/Qwen (`--approval-mode`: off →
   plan, manualReview → default, autoReview → auto_edit, allowAll → yolo).
-  DeepSeek Harness, OpenCode, the generic CLI and the OpenAI-compatible API
-  report `not_supported` and the app hides that button. With Bionic, editing,
+  as does DeepSeek Harness (`off` → read-only, `manualReview`/`autoReview` →
+  workspace-write + `ask`, `allowAll` → danger-full-access + `never`).
+  OpenCode, the generic CLI and the OpenAI-compatible API report
+  `not_supported` and the app hides that button. With Bionic, editing,
   Send now and Steer go through the desktop UI, so queued messages that carry
   attachments can only be removed from the phone (Bionic re-inserts attachment
   chips only for composer text). Changing the shell mode needs the `admin`
@@ -1203,8 +1310,9 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   (CLI, OpenAI-compatible) are polled once a second, so `sessions.changed`
   still fires when a run finishes.
 - **Notifications** are Android-only and driven by the SSE stream (gateway
-  1.9.0+). Approval buttons come from the Bionic, Claude Code and Codex CLI
-  adapters; the others report working/finished from their session list.
+  1.9.0+). Approval buttons come from every adapter that offers approval
+  cards (Bionic, Claude Code, Codex CLI, DeepSeek Harness, Antigravity, Gemini,
+  Qwen, OpenCode); the others report working/finished from their session list.
   Alerts arrive while the app is running or kept in the background by the
   foreground service; swiping the app away from Recents stops the service and
   closes the connection until the app is opened again. Android 13+ needs the
@@ -1245,7 +1353,8 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   administrator rights; a localized netsh output may hide the rule check) or
   the listener could not start (port is taken). Only IPv4 addresses are used.
 - **OpenAI-compatible adapter:** plain chat — chats live in the gateway's JSON
-  file, not in the server; no approvals, tools, queue or attachments. Extra
+  file, not in the server; no approvals or tools. The queue and attachments
+  (vision images, inlined text files) are supported. Extra
   request fields can be added with `--openai-extra-body '{...}'` (env
   `POCKETHARNESS_OPENAI_EXTRA_BODY`), and reasoning levels
   (`--openai-reasoning-levels low,medium,high`, env
@@ -1285,15 +1394,19 @@ Error codes include `not_supported`, `harness_unavailable`, `session_busy`,
   `opencode run --format json`; Antigravity has `--agy-arg-prompt` for the
   `-p` style). Queue and attachments are supported; projects are folders on
   the PC (chat moves included), slash commands (`/compact`, `/rename`) work
-  through the gateway, tool-result images open in the viewer; no approval
-  cards. Shell modes exist for Antigravity, Gemini and Qwen; DeepSeek Harness
-  and OpenCode have no reliable permission flag to map onto. Gemini CLI's own
-  `/compress` does not run in headless mode, so `/compact` is summarised by
-  the gateway there. Model lists come from `agy models` and `opencode models`,
-  for Gemini/Qwen only when `--gemini-model`/`--gemini-models` or
-  `--qwen-model`/`--qwen-models` are given; reasoning is supported by
-  Antigravity (`--agy-effort`). The model for `dsh` stays configured in `dsh`
-  itself. Chats live in `~/.pocketharness/adapters/<id>.json`.
+  through the gateway, tool-result images open in the viewer. Approval cards
+  come from the approval hook / plugin each CLI gets (DeepSeek Harness: config
+  patch + plugin; Antigravity, Gemini, Qwen: settings hook; OpenCode: plugin);
+  a request the CLI cannot forward (for example an interactive question tool)
+  is denied right away. Shell modes exist for Antigravity, Gemini, Qwen and
+  DeepSeek Harness; OpenCode has no reliable permission flag to map onto.
+  Gemini CLI's own `/compress` does not run in headless mode, so `/compact` is
+  summarised by the gateway there. Model lists come from `agy models` and
+  `opencode models`, for Gemini/Qwen only when `--gemini-model`/`--gemini-models`
+  or `--qwen-model`/`--qwen-models` are given, and for DeepSeek Harness from
+  `--dsh-model`/`--dsh-models`; reasoning is supported by Antigravity
+  (`--agy-effort`) and DeepSeek Harness (`--dsh-effort`). Chats live in
+  `~/.pocketharness/adapters/<id>.json`.
 - **LAN discovery** needs UDP on the same port number as HTTP and works within
   one broadcast domain; routers or phones that block broadcast may hide the
   PC — type the address instead. One-time pairing codes are single-use; the
@@ -1338,7 +1451,7 @@ bridge/
   auth.mjs                password (scrypt), access requests, devices, per-device keys derived from the master key, scopes, rate limit
   control.mjs, cdp.mjs    Bionic UI control over CDP (composer, model picker, queue, shell mode, "/" command menu)
   uploads.mjs             user storage: phone uploads (~/.pocketharness/uploads, kept 7 days, listed/removed over the API)
-  hostfiles.mjs           host storage: folder listing + file reading inside the allowed PC roots (hostFiles scope)
+  hostfiles.mjs           host storage: folder listing + file preview/stream inside the allowed PC roots (hostFiles scope)
   indicator.mjs           "Remote control" overlay in the Bionic window (per-device cells with Stop / Revoke access, collapse with active-count badge, Revoke access? prompt)
   kick.mjs                Stop / Revoke access flow: immediate disconnect, temporary hold of remembered devices
   net.mjs                 PC listeners: interface detection, Windows firewall probe (netsh/PowerShell), status conditions, listener manager
@@ -1450,7 +1563,7 @@ flutter build windows --release      # desktop app → build/windows/x64/runner/
 flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 
 # Windows installer (Inno Setup 6): bundles the desktop build, bridge/ and scripts/
-iscc /DAppVersion=2.6.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.6.0.exe
+iscc /DAppVersion=2.7.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.7.0.exe
 ```
 
 **Flavors.** `github` keeps the in-app APK updater (`REQUEST_INSTALL_PACKAGES`);
@@ -1481,15 +1594,25 @@ copy link). Icon keys: favorite, star, card, crypto, coffee, telegram, bolt, so
 a channel can be added or changed on GitHub without a new app release. All ways
 to help are also on the [support page](https://dar1ingg4.github.io/PocketHarness/support.html).
 
-**Approvals on the phone for CLI harnesses.** Claude Code and Codex CLI forward
-their `PermissionRequest` hook to the gateway (`bridge/approval-hook.mjs` →
-loopback `POST /api/internal/approval`), and the phone answers with the same
-Allow / Deny card as for Bionic (`POST /api/control/answer`, capability
-`approvals`). Claude gets a per-run `--settings` override; Codex gets
-`-c hooks.PermissionRequest=... --dangerously-bypass-hook-trust -a on-request`
-when `codex exec --help` supports hooks. `--no-claude-approvals` /
-`--no-codex-approvals` (or `POCKETHARNESS_CLAUDE_APPROVALS=0` /
-`POCKETHARNESS_CODEX_APPROVALS=0`) disable it.
+**Approvals on the phone for CLI harnesses.** Every named CLI harness forwards
+its tool-permission hook or plugin to the gateway (loopback
+`POST /api/internal/approval`), and the phone answers with the same Allow /
+Deny card as for Bionic (`POST /api/control/answer`, capability `approvals`):
+Claude Code, Codex CLI and Qwen Code use a `PermissionRequest` hook
+(`bridge/approval-hook.mjs`), Gemini CLI a `BeforeTool` and Antigravity a
+`PreToolUse` hook (`bridge/approval-gate-hook.mjs`), DeepSeek Harness an
+`approval/request` plugin (`bridge/plugins/dsh-approval.mjs`) and OpenCode a
+`permission.ask` plugin (`bridge/plugins/opencode-approval.js`). Claude gets a
+per-run `--settings` override, Qwen a per-run settings file
+(`QWEN_CODE_SYSTEM_SETTINGS_PATH`), Gemini a per-run system settings file and
+Codex `-c hooks.PermissionRequest=... --dangerously-bypass-hook-trust -a
+on-request` when `codex exec --help` supports hooks; Antigravity registers
+its hook in the hooks file without removing the user's own entries. The
+generic `cli` command has no approval channel. Each harness can opt out with
+`--no-claude-approvals`, `--no-codex-approvals`, `--no-dsh-approvals`,
+`--no-agy-approvals`, `--no-gemini-approvals`, `--no-qwen-approvals` or
+`--no-opencode-approvals` (or `POCKETHARNESS_<ID>_APPROVALS=0`, for example
+`POCKETHARNESS_DSH_APPROVALS=0`).
 
 **Release signing.** Official APKs are signed with the PocketHarness release
 key: `release.yml` restores it from the repository secrets

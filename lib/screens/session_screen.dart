@@ -14,8 +14,11 @@ import '../chat_prefs.dart';
 import '../control_text.dart';
 import '../drafts.dart';
 import '../events.dart';
+import '../link_actions.dart';
+import '../link_target.dart';
 import '../models.dart';
 import '../notification_center.dart';
+import '../outbox.dart';
 import '../platform_native.dart';
 import '../quick_phrases.dart';
 import '../reconnect_flow.dart';
@@ -29,9 +32,11 @@ import '../widgets/auto_compact_sheet.dart';
 import '../widgets/block_view.dart';
 import '../widgets/composer.dart';
 import '../widgets/limits_sheet.dart';
+import '../widgets/local_file_sheet.dart';
 import '../widgets/markdown.dart';
 import '../widgets/menu_drawer.dart';
 import '../widgets/model_sheet.dart';
+import '../widgets/outbox_panel.dart';
 import '../widgets/queue_panel.dart';
 import '../widgets/settings_sheet.dart';
 import '../widgets/shell_mode_sheet.dart';
@@ -123,6 +128,7 @@ class _SessionScreenState extends State<SessionScreen> {
   // Quick phrases shown above the keyboard.
   List<QuickPhrase> _quickPhrases = const [];
   bool _muted = false;
+  bool _exporting = false;
 
   // Remote control state (CDP bridge)
   ControlStatus? _control;
@@ -154,6 +160,12 @@ class _SessionScreenState extends State<SessionScreen> {
   String? _queueBusyId;
   String? _queueBusyAction;
 
+  // Offline outbox: messages written while the PC was unreachable (outbox.dart)
+  List<OutboxItem> _outbox = const [];
+  bool _outboxExpanded = true;
+  bool _outboxFlushing = false;
+  String? _outboxBusyId;
+
   // Files from the user's or the host's storage, waiting for the next message
   static const int _maxAttachments = 8;
   final List<UploadedFile> _pendingAttachments = [];
@@ -172,6 +184,11 @@ class _SessionScreenState extends State<SessionScreen> {
   // /compact command once the session context reaches the threshold.
   AutoCompactConfig _autoCompact = AutoCompactConfig.disabled;
 
+  // Local-file tab opened from a link in chat. Minimizing the sheet leaves a
+  // thin strip under the composer until the file tab is closed for good.
+  LinkTarget? _fileTab;
+  bool _fileTabMinimized = false;
+
   // Harness slash commands (Bionic's "/" menu) loaded on the first "/" typed
   List<SlashCommand> _slashCommands = const [];
   bool _slashLoaded = false;
@@ -189,6 +206,7 @@ class _SessionScreenState extends State<SessionScreen> {
     _autoCompact = AutoCompactStore.load(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
     _quickPhrases = QuickPhraseStore.load(widget.prefs);
     _muted = ChatPrefsStore.isMuted(widget.prefs, widget.projectId, widget.sessionId);
+    _outbox = OutboxStore.forSession(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
     _load();
     _bindEvents();
     _pollControl();
@@ -311,6 +329,7 @@ class _SessionScreenState extends State<SessionScreen> {
     }
     setState(() {});
     _syncPolling();
+    if (_events.state.value == EventsState.live) unawaited(_flushOutbox());
   }
 
   // The PC stopped remote control (■ Stop in the overlay). Cancel every timer
@@ -437,6 +456,7 @@ class _SessionScreenState extends State<SessionScreen> {
       _scrollToBottomSoon();
       _pollQueue();
       _loadScheduled();
+      unawaited(_flushOutbox());
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException && e.statusCode == 401) _markAccessLost();
@@ -540,6 +560,8 @@ class _SessionScreenState extends State<SessionScreen> {
           setState(() => _meta = page.session);
         }
       }
+      // The PC answered: deliver the messages that were waiting offline.
+      if (_outbox.isNotEmpty && !_outboxFlushing && !_accessLost) unawaited(_flushOutbox());
     } catch (e) {
       if (e is ApiException && e.statusCode == 401) _markAccessLost();
       // Otherwise keep the last good state; the next tick will retry.
@@ -773,6 +795,31 @@ class _SessionScreenState extends State<SessionScreen> {
     m.showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Downloads the whole chat from the gateway (Markdown or JSON) and opens
+  /// the system share sheet (Save to Files, Drive, Telegram, ...). When the
+  /// share sheet is not available the document is copied to the clipboard.
+  Future<void> _exportChat(String format) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final out = await widget.client.exportSession(widget.projectId, widget.sessionId, format: format);
+      if (!mounted) return;
+      final mime = out.format == 'json' ? 'application/json' : 'text/markdown';
+      final shared = await NativePlatform.shareDocument(name: out.fileName, text: out.text, mime: mime);
+      if (!mounted) return;
+      if (!shared) {
+        await Clipboard.setData(ClipboardData(text: out.text));
+        if (!mounted) return;
+        _toast('Chat copied to the clipboard');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Could not export the chat: $e');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Slash commands: "/" opens the harness command list; built-in commands
   // (e.g. /compact) are run through the harness menu, not sent as text
@@ -956,11 +1003,96 @@ class _SessionScreenState extends State<SessionScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 900));
       _poll();
       _pollQueue();
+    } else if (r.network) {
+      // No connection to the PC: keep the message in the offline outbox and
+      // send it automatically once the chat reaches the PC again.
+      await OutboxStore.add(
+        widget.prefs,
+        baseUrl: widget.client.baseUrl,
+        projectId: widget.projectId,
+        sessionId: widget.sessionId,
+        text: text,
+        attachments: [for (final f in files) f.toPromptJson()],
+      );
+      if (!mounted) return;
+      _composer.clear();
+      _clearDraft();
+      setState(() {
+        _hasText = false;
+        _controlBusy = false;
+        _pendingAttachments.clear();
+        _outbox = OutboxStore.forSession(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
+      });
+      _toast('No connection — the message will be sent when the PC is reachable');
     } else {
       setState(() => _controlBusy = false);
       _toast(controlErrorText(r.error, fallback: 'Could not send the message'));
       _pollControl();
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Offline outbox: deliver the waiting messages when the PC answers again
+  // ---------------------------------------------------------------------------
+
+  Future<void> _flushOutbox() async {
+    if (_outboxFlushing || _accessLost || !mounted) return;
+    final pending = OutboxStore.forSession(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
+    if (pending.isEmpty) {
+      if (_outbox.isNotEmpty) setState(() => _outbox = const []);
+      return;
+    }
+    if (_outbox.length != pending.length) setState(() => _outbox = pending);
+    _outboxFlushing = true;
+    var sent = 0;
+    var keepWaiting = false;
+    for (final item in pending) {
+      if (!mounted || _accessLost) break;
+      setState(() => _outboxBusyId = item.id);
+      final body = <String, dynamic>{
+        'projectId': widget.projectId,
+        'sessionId': widget.sessionId,
+        'text': item.text,
+      };
+      if (item.attachments.isNotEmpty) body['attachments'] = item.attachments;
+      final r = await widget.client.controlPost('prompt', body);
+      if (!mounted) break;
+      if (r.ok) {
+        await OutboxStore.remove(widget.prefs, item.id);
+        sent++;
+        continue;
+      }
+      if (r.network) {
+        keepWaiting = true;
+        break;
+      }
+      // The PC answered with an error: drop the message instead of retrying forever.
+      await OutboxStore.remove(widget.prefs, item.id);
+      _toast(controlErrorText(r.error, fallback: 'Could not send the waiting message'));
+    }
+    _outboxFlushing = false;
+    if (!mounted) return;
+    setState(() {
+      _outboxBusyId = null;
+      _outbox = OutboxStore.forSession(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId);
+    });
+    if (sent > 0) {
+      _toast(sent == 1 ? 'Waiting message sent' : 'Sent $sent waiting messages');
+      _stickToBottom = true;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      _poll();
+      _pollControl();
+      _pollQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      _poll();
+    }
+    if (keepWaiting) return;
+  }
+
+  Future<void> _removeOutbox(OutboxItem item) async {
+    await OutboxStore.remove(widget.prefs, item.id);
+    if (!mounted) return;
+    setState(() => _outbox = OutboxStore.forSession(widget.prefs, widget.client.baseUrl, widget.projectId, widget.sessionId));
   }
 
   // ---------------------------------------------------------------------------
@@ -1808,6 +1940,124 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   // ---------------------------------------------------------------------------
+  // Links in chat: web links ask first and open in the browser; links to files
+  // on the PC open in the file tab at the bottom of the session
+  // ---------------------------------------------------------------------------
+
+  void _onMarkdownLink(String text, String? href) {
+    final target = classifyLink(
+      href,
+      gatewayBaseUrl: widget.client.baseUrl,
+      workingDirectory: _meta?.workingDirectory,
+    );
+    switch (target.kind) {
+      case LinkTargetKind.ignore:
+        return;
+      case LinkTargetKind.external:
+        unawaited(_confirmExternalLink(target.url));
+      case LinkTargetKind.gatewayFile:
+      case LinkTargetKind.hostFile:
+        unawaited(_openFileTab(target));
+    }
+  }
+
+  Future<void> _confirmExternalLink(String url) async {
+    if (!mounted) return;
+    _dismissKeyboard();
+    final uri = Uri.tryParse(url);
+    final isWeb = uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('external-link-dialog'),
+        backgroundColor: BColor.panel,
+        title: Text(
+          tr(ctx, 'Open external link?'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isWeb
+                  ? 'This link leads to an external site. It will open in your browser:'
+                  : 'This link opens outside PocketHarness:',
+              style: TextStyle(fontSize: 13.5, height: 1.4, color: BColor.dim),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: BColor.codeBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: BColor.border),
+              ),
+              child: SelectableText(
+                url,
+                key: const ValueKey('external-link-url'),
+                style: TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.35, color: BColor.text),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            key: const ValueKey('external-link-open'),
+            style: FilledButton.styleFrom(minimumSize: const Size(96, 42)),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isWeb ? 'Open in browser' : 'Open'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (uri == null) {
+      _toast('Could not open the link');
+      return;
+    }
+    final launched = await openExternalLink(uri);
+    if (!launched && mounted) _toast('Could not open the link');
+  }
+
+  Future<void> _openFileTab(LinkTarget target) async {
+    if (!mounted) return;
+    _dismissKeyboard();
+    setState(() {
+      _fileTab = target;
+      _fileTabMinimized = false;
+    });
+    await _presentFileTab();
+  }
+
+  Future<void> _presentFileTab() async {
+    final target = _fileTab;
+    if (target == null || !mounted) return;
+    if (_fileTabMinimized) setState(() => _fileTabMinimized = false);
+    final result = await showFileTabSheet(context, client: widget.client, target: target);
+    if (!mounted) return;
+    if (!identical(_fileTab, target)) return; // another file was opened meanwhile
+    if (result == FileTabResult.close) {
+      setState(() {
+        _fileTab = null;
+        _fileTabMinimized = false;
+      });
+    } else {
+      // Minimized (or swiped away): the strip under the composer keeps the file.
+      setState(() => _fileTabMinimized = true);
+    }
+  }
+
+  void _closeFileTab() {
+    setState(() {
+      _fileTab = null;
+      _fileTabMinimized = false;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
 
@@ -1919,6 +2169,32 @@ class _SessionScreenState extends State<SessionScreen> {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _accessLost ? _reconnect : _load,
           ),
+          if (_exporting)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Center(
+                child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              ),
+            )
+          else
+            PopupMenuButton<String>(
+              key: const ValueKey('session-export-menu'),
+              tooltip: tr(context, 'Export chat'),
+              icon: Icon(Icons.ios_share_rounded, size: 21, color: BColor.dim),
+              onSelected: _exportChat,
+              itemBuilder: (ctx) => [
+                PopupMenuItem<String>(
+                  key: const ValueKey('session-export-md'),
+                  value: 'md',
+                  child: const Text('Export as Markdown (.md)'),
+                ),
+                PopupMenuItem<String>(
+                  key: const ValueKey('session-export-json'),
+                  value: 'json',
+                  child: const Text('Export as JSON (.json)'),
+                ),
+              ],
+            ),
         ],
       ),
       body: Column(
@@ -1956,6 +2232,15 @@ class _SessionScreenState extends State<SessionScreen> {
               text: widget.client.harnessHint.isNotEmpty
                   ? 'Remote control offline — ${widget.client.harnessHint}'
                   : 'Remote control is not available for this harness',
+            ),
+          if (_outbox.isNotEmpty)
+            OutboxPanel(
+              items: _outbox,
+              expanded: _outboxExpanded,
+              sending: _outboxFlushing,
+              busyId: _outboxBusyId,
+              onToggle: () => setState(() => _outboxExpanded = !_outboxExpanded),
+              onRemove: _removeOutbox,
             ),
           if (_queueSupported && _queueItems.isNotEmpty)
             QueuePanel(
@@ -2047,6 +2332,12 @@ class _SessionScreenState extends State<SessionScreen> {
                       ),
                     )
                   : null,
+            ),
+          if (_fileTab != null && _fileTabMinimized)
+            LocalFileStrip(
+              target: _fileTab!,
+              onExpand: _presentFileTab,
+              onClose: _closeFileTab,
             ),
           _StatusBar(
             projectName: widget.projectName,
@@ -2204,13 +2495,19 @@ class _SessionScreenState extends State<SessionScreen> {
           block: item.block,
           client: widget.client,
           onOpenSession: _openSubSession,
+          onLinkTap: _onMarkdownLink,
         );
       case BlockItem():
-        return BlockView(block: item.block, client: widget.client, onOpenSession: _openSubSession);
+        return BlockView(
+          block: item.block,
+          client: widget.client,
+          onOpenSession: _openSubSession,
+          onLinkTap: _onMarkdownLink,
+        );
       case TextItem():
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 3, 12, 3),
-          child: AppMarkdown(item.text, onLongPress: () => _copyText(item.text)),
+          child: AppMarkdown(item.text, onLongPress: () => _copyText(item.text), onLinkTap: _onMarkdownLink),
         );
       case TurnSummaryItem():
         return TurnSummaryLine(durationMs: item.durationMs);

@@ -1,0 +1,55 @@
+# PocketHarness gateway in Docker.
+#
+#   docker compose up -d --build
+#
+# The gateway keeps its master key, approved devices and chats in the named
+# volume `pocketharness-data` (/data inside the container).
+#
+# By default the port is published on 0.0.0.0:8787, so the phone can reach it
+# over Tailscale or Wi-Fi. To expose it only on Tailscale, replace the port
+# line with the host's Tailscale address, e.g. "100.122.34.95:8787:8787".
+# Never publish it on a public interface without a reverse proxy and TLS.
+services:
+  gateway:
+    image: ghcr.io/dar1ingg4/pocketharness-gateway:latest
+    # build: .          # uncomment to build the image locally instead
+    container_name: pocketharness
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8787:8787"
+    volumes:
+      - pocketharness-data:/data
+    environment:
+      # An OpenAI-compatible server (LM Studio Server, Ollama, vLLM…) on the
+      # Docker host. Pass --cli-command / other adapter flags after the image
+      # name (command:) to drive a CLI harness installed in the image instead.
+      OPENAI_BASE_URL: http://host.docker.internal:1234/v1
+      OPENAI_API_KEY: ""
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # --- Optional: reach the LAN through a Tailscale sidecar -------------------
+  # Uncomment to put the gateway on your tailnet without installing Tailscale
+  # on the host. Follow https://tailscale.com/kb/1282/docker for the auth key
+  # and state volume; then change the gateway's network_mode to
+  # `service: tailscale` and publish the port on 127.0.0.1 only.
+  #
+  # tailscale:
+  #   image: tailscale/tailscale:latest
+  #   container_name: pocketharness-tailscale
+  #   environment:
+  #     - TS_AUTHKEY=tskey-auth-...
+  #     - TS_STATE_DIR=/var/lib/tailscale
+  #     - TS_HOSTNAME=pocketharness
+  #   volumes:
+  #     - pocketharness-tailscale:/var/lib/tailscale
+  #   devices:
+  #     - /dev/net/tun:/dev/net/tun
+  #   cap_add:
+  #     - NET_ADMIN
+  #     - NET_RAW
+  #   restart: unless-stopped
+
+volumes:
+  pocketharness-data:
+  # pocketharness-tailscale:

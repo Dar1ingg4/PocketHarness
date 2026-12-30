@@ -188,8 +188,94 @@ class NotificationCenter with WidgetsBindingObserver {
     PhNotifications? notifications,
   }) : _notif = notifications ?? PhNotifications.instance;
 
-  /// The center attached to the signed-in session (owned by HomeScreen).
+  /// The center attached to the signed-in session (owned by HostHub, or by
+  /// HomeScreen when it is mounted standalone).
   static NotificationCenter? current;
+
+  /// Every started center keyed by the host base URL. With multi-host several
+  /// centers run at once: one global notification action handler looks up the
+  /// `host` key of the tapped payload and routes it to the right PC.
+  static final Map<String, NotificationCenter> _registry = {};
+
+  static void _dispatchAction(Map<String, dynamic> raw) {
+    final host = raw['host']?.toString() ?? '';
+    final center = (host.isNotEmpty ? _registry[host] : null) ?? current;
+    if (center != null) unawaited(center._onAction(raw));
+  }
+
+  /// Foreground-service coordinator: one Android service notification covers
+  /// every connected PC ("PocketHarness · 2 PCs" + one line per PC).
+  static final Map<String, NotificationCenter> _fgsWanted = {};
+  static final Map<String, String> _fgsBodies = {};
+  static NotificationCenter? _fgsOwner;
+  static bool _fgsOn = false;
+  static bool _fgsStarting = false;
+  static String _fgsShownTitle = '';
+  static String _fgsShownBody = '';
+
+  static void _syncFgs() {
+    final n = _fgsWanted.length;
+    if (n == 0) {
+      final owner = _fgsOwner;
+      final wasOn = _fgsOn;
+      final starting = _fgsStarting;
+      _fgsOwner = null;
+      _fgsOn = false;
+      _fgsStarting = false;
+      _fgsShownTitle = '';
+      _fgsShownBody = '';
+      if (wasOn && !starting && owner != null) unawaited(owner._notif.stopService());
+      return;
+    }
+    final owner = _fgsWanted.values.first;
+    final title = n > 1 ? L10n.t('PocketHarness · {0} PCs').replaceAll('{0}', '$n') : 'PocketHarness';
+    final body = n == 1
+        ? (_fgsBodies[_fgsWanted.keys.first] ?? '')
+        : _fgsWanted.entries
+            .map((e) => _fgsBodies[e.key] ?? '')
+            .where((s) => s.isNotEmpty)
+            .join('\n');
+    if (_fgsOn) {
+      if (title == _fgsShownTitle && body == _fgsShownBody) {
+        _fgsOwner = owner;
+        return;
+      }
+      _fgsOwner = owner;
+      _fgsShownTitle = title;
+      _fgsShownBody = body;
+      unawaited(owner._notif.updateService(title: title, body: body));
+      return;
+    }
+    if (_fgsStarting) return;
+    _fgsStarting = true;
+    _fgsOwner = owner;
+    unawaited(owner._notif.startService(title: title, body: body).then((ok) {
+      _fgsStarting = false;
+      final stillWanted = _fgsWanted.isNotEmpty && identical(_fgsOwner, owner);
+      if (!ok || !stillWanted) {
+        if (ok && !stillWanted) unawaited(owner._notif.stopService());
+        if (identical(_fgsOwner, owner)) {
+          _fgsOwner = null;
+          _fgsOn = false;
+          _fgsShownTitle = '';
+          _fgsShownBody = '';
+        }
+        if (_fgsWanted.isNotEmpty) _syncFgs();
+        return;
+      }
+      _fgsOn = true;
+      _fgsShownTitle = title;
+      _fgsShownBody = body;
+      _syncFgs();
+    }));
+  }
+
+  static void _leaveService(String key) {
+    final had = _fgsWanted.remove(key) != null;
+    _fgsBodies.remove(key);
+    if (!had) return;
+    _syncFgs();
+  }
 
   final ApiClient client;
   final SharedPreferences prefs;
@@ -226,8 +312,6 @@ class NotificationCenter with WidgetsBindingObserver {
   bool _foreground = true;
   bool _started = false;
   bool _revoked = false;
-  bool _serviceOn = false;
-  String _serviceText = '';
 
   bool get _shouldNotify =>
       AppSettings.notificationsEnabled(prefs) && (!AppSettings.notifyOnlyInBackground(prefs) || !_foreground);
@@ -255,10 +339,11 @@ class NotificationCenter with WidgetsBindingObserver {
     if (_started) return;
     _started = true;
     current = this;
+    _registry[client.baseUrl] = this;
     final ls = WidgetsBinding.instance.lifecycleState;
     _foreground = ls == null || ls == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    _notif.setActionHandler(_onAction);
+    _notif.setActionHandler(_dispatchAction);
     final ev = client.events;
     ev.state.addListener(_onEventsState);
     _subs.add(ev.sessionsChanged.listen((_) => _scheduleRefresh()));
@@ -273,7 +358,8 @@ class NotificationCenter with WidgetsBindingObserver {
   void dispose() {
     if (!_started) return;
     _started = false;
-    if (current == this) current = null;
+    if (identical(_registry[client.baseUrl], this)) _registry.remove(client.baseUrl);
+    if (current == this) current = _registry.isEmpty ? null : _registry.values.last;
     WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _debounce = null;
@@ -282,12 +368,10 @@ class NotificationCenter with WidgetsBindingObserver {
       s.cancel();
     }
     _subs.clear();
-    _notif.setActionHandler(null);
+    // Another host may still be connected: keep the shared action handler.
+    if (_registry.isEmpty) _notif.setActionHandler(null);
     if (!_openRequests.isClosed) _openRequests.close();
-    if (_serviceOn) {
-      _serviceOn = false;
-      unawaited(_notif.stopService());
-    }
+    _stopService();
   }
 
   @override
@@ -353,7 +437,7 @@ class NotificationCenter with WidgetsBindingObserver {
           id: kDisconnectedNotificationId,
           title: 'Disconnected from $hostname',
           body: 'Remote control was stopped on the PC. Tap to open PocketHarness and reconnect.',
-          payload: const {'kind': 'open'},
+          payload: {'kind': 'open', 'host': client.baseUrl},
         ));
       }
       return;
@@ -520,7 +604,7 @@ class NotificationCenter with WidgetsBindingObserver {
     _workingNotified.add(key);
     final actions = <PhNotificationAction>[];
     if (client.can('send') && client.harnessCan('interrupt')) {
-      actions.add(PhNotificationAction(id: 'stop', label: L10n.t('Stop'), payload: const {'kind': 'working'}));
+      actions.add(PhNotificationAction(id: 'stop', label: L10n.t('Stop'), payload: {'kind': 'working', 'host': client.baseUrl}));
     }
     unawaited(_notif.show(
       id: sessionNotificationId(s.sessionId),
@@ -528,7 +612,7 @@ class NotificationCenter with WidgetsBindingObserver {
       body: s.title,
       bigText: s.title,
       actions: actions,
-      payload: {'kind': 'working', 'projectId': s.projectId, 'sessionId': s.sessionId},
+      payload: {'kind': 'working', 'host': client.baseUrl, 'projectId': s.projectId, 'sessionId': s.sessionId},
     ));
   }
 
@@ -601,7 +685,7 @@ class NotificationCenter with WidgetsBindingObserver {
       body: headline,
       bigText: big,
       actions: actions,
-      payload: {'kind': 'approval', 'projectId': projectId, 'sessionId': sessionId},
+      payload: {'kind': 'approval', 'host': client.baseUrl, 'projectId': projectId, 'sessionId': sessionId},
       silentUpdate: existing != null,
     ));
   }
@@ -619,7 +703,7 @@ class NotificationCenter with WidgetsBindingObserver {
       title: title,
       body: s.title,
       bigText: big,
-      payload: {'kind': 'finished', 'projectId': s.projectId, 'sessionId': s.sessionId},
+      payload: {'kind': 'finished', 'host': client.baseUrl, 'projectId': s.projectId, 'sessionId': s.sessionId},
     ));
   }
 
@@ -641,31 +725,20 @@ class NotificationCenter with WidgetsBindingObserver {
 
   void _syncService() {
     if (!_started) return;
+    final key = client.baseUrl;
     final want = !_revoked && AppSettings.backgroundConnection(prefs) && client.events.isLive;
-    final body = _serviceBody();
     if (!want) {
       _stopService();
       return;
     }
-    if (!_serviceOn) {
-      _serviceOn = true;
-      _serviceText = body;
-      unawaited(_notif.startService(title: 'PocketHarness', body: body).then((ok) {
-        if (!ok) _serviceOn = false;
-      }));
-      return;
-    }
-    if (body != _serviceText) {
-      _serviceText = body;
-      unawaited(_notif.updateService(title: 'PocketHarness', body: body));
-    }
+    final body = _serviceBody();
+    _fgsWanted[key] = this;
+    _fgsBodies[key] = body;
+    _syncFgs();
   }
 
   void _stopService() {
-    if (!_serviceOn) return;
-    _serviceOn = false;
-    _serviceText = '';
-    unawaited(_notif.stopService());
+    _leaveService(client.baseUrl);
   }
 
   String _serviceBody() {
@@ -752,7 +825,7 @@ class NotificationCenter with WidgetsBindingObserver {
           body: res.freeFormRequired
               ? 'This approval needs a typed answer — open the chat.'
               : 'Open PocketHarness to answer the approval.',
-          payload: {'kind': 'open', 'projectId': pid, 'sessionId': sessionId},
+          payload: {'kind': 'open', 'host': client.baseUrl, 'projectId': pid, 'sessionId': sessionId},
         ));
       }
       return;

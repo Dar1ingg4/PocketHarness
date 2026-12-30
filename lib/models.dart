@@ -385,10 +385,15 @@ class ControlResult {
     this.sourceRetained = false,
     this.project,
     this.detail = '',
+    this.network = false,
   });
 
   final bool ok;
   final String? error;
+
+  /// True when the request never reached the PC (no connection, timeout):
+  /// used by the offline outbox to keep the message instead of dropping it.
+  final bool network;
   final String action; // "Send" | "Add to send queue" (prompt)
   final bool queued;
   final bool cleared;
@@ -460,6 +465,7 @@ class ControlResult {
         sourceRetained: _asBool(j['sourceRetained']),
         project: j['project'] is Map ? ProjectInfo.fromJson(Map<String, dynamic>.from(j['project'] as Map)) : null,
         detail: _asString(j['detail']),
+        network: _asBool(j['network']),
       );
 }
 
@@ -669,6 +675,39 @@ class HostListing {
       message: _asStringOrNull(j['message']),
     );
   }
+}
+
+/// Preview of one file on the PC (`GET /api/host-files/read`): the first
+/// 128 KB of a text file, or just kind/size/mime for images and binaries.
+class HostFilePreview {
+  const HostFilePreview({
+    required this.kind,
+    required this.name,
+    required this.path,
+    required this.size,
+    required this.mime,
+    this.text = '',
+    this.truncated = false,
+  });
+
+  /// `text`, `image` or `binary`.
+  final String kind;
+  final String name;
+  final String path;
+  final int size;
+  final String mime;
+  final String text;
+  final bool truncated;
+
+  factory HostFilePreview.fromJson(Map<String, dynamic> j) => HostFilePreview(
+        kind: _asString(j['kind'], 'binary'),
+        name: _asString(j['name']),
+        path: _asString(j['path']),
+        size: _asInt(j['size']),
+        mime: _asString(j['mime']),
+        text: _asString(j['text']),
+        truncated: _asBool(j['truncated']),
+      );
 }
 
 /// One usage-limit window (weekly or 5-hour) of the harness account.

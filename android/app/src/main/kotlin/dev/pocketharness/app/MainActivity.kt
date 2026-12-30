@@ -163,6 +163,28 @@ class MainActivity : FlutterActivity() {
                     result
                 )
                 "isDeviceSecure" -> result.success(isDeviceSecure())
+                "shareDocument" -> {
+                    val name = call.argument<String>("name") ?: "export.txt"
+                    val text = call.argument<String>("text") ?: ""
+                    val mime = call.argument<String>("mime") ?: "text/plain"
+                    try {
+                        val dir = File(cacheDir, "exports").apply { mkdirs() }
+                        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "export.txt" }
+                        val file = File(dir, safe)
+                        file.writeText(text, Charsets.UTF_8)
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = mime
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, safe)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(intent, safe))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
