@@ -403,6 +403,8 @@ test('Claude Code: projects, shell modes, headless slash commands, images (files
     const sid4 = await newChat(g.base, g.token, 'no-project');
     await api(g.base, 'POST', '/api/control/prompt', { ...t, body: { sessionId: sid4, text: 'show image' } });
     const imgBlocks = await waitForBlocks(g.base, g.token, 'no-project', sid4, (bs) => textSegments(bs).includes('Image shown'));
+    // move_session below rejects a session whose CLI process has not exited yet.
+    await waitIdle(g.base, g.token, 'no-project', sid4);
     const readCall = toolSegments(imgBlocks).find((c) => c.name === 'Read');
     assert.ok(readCall && readCall.result);
     assert.equal(readCall.result.text.trim(), 'screenshot taken\n[image]');

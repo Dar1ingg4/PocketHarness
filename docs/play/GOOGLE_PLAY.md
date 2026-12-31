@@ -8,7 +8,7 @@
 
 | Артефакт | Где взять |
 | --- | --- |
-| Play AAB (флейвор `play`, без `REQUEST_INSTALL_PACKAGES`, без встроенного APK-апдейтера) | GitHub Release `v2.7.0` → `PocketHarness-v2.7.0.aab` (CI: `flutter build appbundle --release --flavor play --dart-define=PH_PLAY_BUILD=true` → `build/app/outputs/bundle/playRelease/app-play-release.aab`) |
+| Play AAB (флейвор `play`, без `REQUEST_INSTALL_PACKAGES`, без встроенного APK-апдейтера) | GitHub Release `v2.7.1` → `PocketHarness-v2.7.1.aab` (CI: `flutter build appbundle --release --flavor play --dart-define=PH_PLAY_BUILD=true` → `build/app/outputs/bundle/playRelease/app-play-release.aab`) |
 | Иконка 512×512 | `store/play/icon-512.png` |
 | Feature graphic 1024×500 | `store/play/feature-graphic-1024x500.png` |
 | Политика конфиденциальности (MD) | `PRIVACY.md` |
@@ -44,12 +44,12 @@ Branch: `main`, папка `/docs` → Save**. Через 1–2 минуты с�
 2. **Upload the AAB to Internal testing** — самый быстрый способ проверить
    подпись и пройти ревью:
    - Testing → Internal testing → Create new release → Upload
-     `PocketHarness-v2.7.0.aab` из GitHub Release.
+     `PocketHarness-v2.7.1.aab` из GitHub Release.
    - Play App Signing: согласитесь на **Google-managed key** (рекомендуется).
      Ваш `pocket_harness-release.jks` становится *upload key*. Важно: сборка из
      Play будет подписана ключом Google, поэтому поверх GitHub-APK она не
      встанет — перед установкой из Play удалите старую версию (и наоборот).
-   - Release name: `2.7.0 (28)`, Release notes — из `CHANGELOG.md`.
+   - Release name: `2.7.1 (29)`, Release notes — из `CHANGELOG.md`.
    - Testers: добавьте свой e-mail, скопируйте opt-in ссылку, установите из Play.
 3. **App content** (Policy → App content) — заполнить один раз:
    - **Privacy policy**: URL страницы выше.
@@ -176,7 +176,7 @@ PocketHarness is MIT-licensed. Source code, gateway and guides: https://github.c
 Note: the app needs the free PocketHarness gateway on a PC (Node.js 20+). The GitHub build can update itself from GitHub Releases; this Google Play build is updated by Google Play.
 ```
 
-**What's new (2.7.0):** see `CHANGELOG.md` → 2.7.0 (several PCs connected at once, offline outbox, approvals on every CLI harness, chat export as Markdown or JSON, certificate pinning for self-signed HTTPS, usage limits for Claude Code and Codex CLI, desktop app self-update, clickable links with a file tab).
+**What's new (2.7.1):** see `CHANGELOG.md` → 2.7.1 (the update dialog opens from the connect screen again, and the release ships the first portable macOS desktop archive). Everything from 2.7.0 is included: several PCs connected at once, offline outbox, approvals on every CLI harness, chat export as Markdown or JSON, certificate pinning for self-signed HTTPS, usage limits for Claude Code and Codex CLI, desktop app self-update, clickable links with a file tab.
 
 ## Store listing — Русский
 
@@ -276,7 +276,7 @@ Source code (MIT): https://github.com/Dar1ingg4/PocketHarness
 - [ ] В Play Console вставлены Privacy policy URL, тексты EN/RU, иконка, feature graphic
 - [ ] Загружены скриншоты из `store/play/screenshots/en/` (EN) и `store/play/screenshots/ru/` (RU)
 - [ ] Видео из `store/play/videos/` залиты на YouTube (Unlisted) / Google Drive, ссылки вставлены в FGS-декларации
-- [ ] AAB `PocketHarness-v2.7.0.aab` загружен в Internal testing, установка из Play работает
+- [ ] AAB `PocketHarness-v2.7.1.aab` загружен в Internal testing, установка из Play работает
 - [ ] Заполнены App content: App access (с живым демо-хостом!), Data safety, Content rating, Target audience, Foreground service permissions (mediaProjection + specialUse)
 - [ ] Пройдено closed testing 12 тестировщиков × 14 дней (если аккаунт личный)
 - [ ] Production → Review and release

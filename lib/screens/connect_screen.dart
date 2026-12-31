@@ -1122,7 +1122,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   const SizedBox(height: 8),
                   ListenableBuilder(
                     listenable: UpdateCenter.instance,
-                    builder: (context, _) {
+                    // Keep `context` from _buildHostsDrawer (the screen's State
+                    // context): the builder's own context is unmounted once the
+                    // drawer closes, which silently cancelled runUpdateCheck.
+                    builder: (drawerContext, _) {
                       final hasUpdate = UpdateCenter.instance.hasUpdate;
                       return OutlinedButton.icon(
                         key: const Key('connect-check-updates'),

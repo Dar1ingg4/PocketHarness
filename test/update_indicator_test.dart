@@ -364,6 +364,42 @@ void main() {
       expect(find.byKey(const Key('connect-update-dot')), findsNothing);
     });
 
+    testWidgets('tapping Update available on the connect screen opens the update dialog after the drawer closes',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      UpdateCenter.instance.configureForTests(
+        currentVersion: () async => '2.0.0',
+        check: ({String? currentVersion}) async {
+          // Slower than the drawer close animation: the dialog has to come from
+          // the connect screen's own context, not from the closing drawer.
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return UpdateCheckResult(release: _release('2.1.0'), currentVersion: currentVersion ?? '2.0.0');
+        },
+      );
+
+      await tester.pumpWidget(MaterialApp(theme: buildAppTheme(), home: ConnectScreen(prefs: prefs)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Update available'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('connect-check-updates')));
+      // Frames for the drawer close animation: the drawer subtree is unmounted
+      // once it finishes, before the update check (500 ms) answers.
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      // The drawer closed, yet the update dialog opened from the connect screen.
+      expect(find.byKey(const Key('connect-check-updates')), findsNothing);
+      expect(find.text('PocketHarness 2.1.0 is available. You have 2.0.0.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Update'), findsOneWidget);
+    });
+
     testWidgets('opening the swipe menu checks for updates and highlights a found release', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();

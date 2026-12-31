@@ -4,6 +4,32 @@ All notable changes to PocketHarness are recorded here. Versions follow the
 app `versionName` in `pubspec.yaml`; the gateway reports the same version from
 `/api/health`.
 
+## 2.7.1
+
+### Fixed
+
+- **Update button on the connect screen did nothing.** The "Update available"
+  row in the swipe menu captured the drawer builder's `BuildContext`, which is
+  unmounted as soon as the drawer closes; `runUpdateCheck` then bailed out at
+  `context.mounted` and no dialog appeared. It now uses the screen's own
+  context, so the update dialog and download flow open from the connect screen
+  just like from the chat list.
+
+### Desktop — macOS portable build
+
+- **`PocketHarness-<version>-macos.zip`** (unzip → `PocketHarness.app`) is now
+  built and attached to the release. The v2.7.0 run never started the macOS
+  job (the runner stayed queued until GitHub cancelled it), so 2.7.1 brings it
+  back together with the fixes the app needs to work on a Mac: the generated
+  runner uses the `dev.pocketharness` bundle id, its Release entitlements drop
+  the App Sandbox and allow incoming and outgoing connections
+  (`network.client` / `network.server`) so host mode can spawn `node`, listen
+  on a port and talk over Wi-Fi and Tailscale, and `Info.plist` carries
+  `NSLocalNetworkUsageDescription` plus the display name `PocketHarness`. The
+  archive is ad-hoc signed, not notarised — first launch via right-click →
+  Open or `xattr -dr com.apple.quarantine PocketHarness.app`. README (EN/RU)
+  gained a "Desktop app on macOS and Linux" section.
+
 ## 2.7.0
 
 ### Obtainium badge and catalog entry

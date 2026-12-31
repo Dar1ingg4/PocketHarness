@@ -185,7 +185,26 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Generate the macOS runner
-        run: flutter create --platforms=macos --project-name pocket_harness .
+        run: flutter create --platforms=macos --org dev.pocketharness --project-name pocket_harness .
+      - name: Unlock networking and CLI harnesses for the portable build
+        # flutter create ships a sandboxed Release profile without network.client,
+        # while host mode spawns `node`, listens on a port and talks over
+        # Wi-Fi / Tailscale. The portable (non-Mac-App-Store) build runs
+        # unsandboxed, and Info.plist explains the local-network access to macOS.
+        run: |
+          PLIST=/usr/libexec/PlistBuddy
+          for f in macos/Runner/DebugProfile.entitlements macos/Runner/Release.entitlements; do
+            for kv in "com.apple.security.app-sandbox:false" "com.apple.security.network.client:true" "com.apple.security.network.server:true"; do
+              k="${kv%%:*}"; v="${kv##*:}"
+              "$PLIST" -c "Delete :$k" "$f" >/dev/null 2>&1 || true
+              "$PLIST" -c "Add :$k bool $v" "$f"
+            done
+            echo "--- $f"; cat "$f"
+          done
+          INFO=macos/Runner/Info.plist
+          "$PLIST" -c "Delete :NSLocalNetworkUsageDescription" "$INFO" >/dev/null 2>&1 || true
+          "$PLIST" -c "Add :NSLocalNetworkUsageDescription string PocketHarness connects to the gateway on this Mac over Wi-Fi and Tailscale." "$INFO"
+          "$PLIST" -c "Set :CFBundleDisplayName PocketHarness" "$INFO" >/dev/null 2>&1 || "$PLIST" -c "Add :CFBundleDisplayName string PocketHarness" "$INFO"
       - name: Build the macOS desktop app
         run: flutter build macos --release
       - name: Package the app
@@ -194,7 +213,11 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           VER="${TAG#v}"
-          ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/pocket_harness.app "PocketHarness-${VER}-macos.zip"
+          APP="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' -print -quit)"
+          echo "app: $APP"
+          rm -rf staging && mkdir -p staging
+          ditto "$APP" staging/PocketHarness.app
+          ditto -c -k --sequesterRsrc --keepParent staging/PocketHarness.app "PocketHarness-${VER}-macos.zip"
           ls -lh PocketHarness-*-macos.zip
       - name: Publish the macOS archive to the GitHub Release
         uses: softprops/action-gh-release@v2

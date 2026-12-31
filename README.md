@@ -1009,6 +1009,18 @@ build/windows/x64/runner/Release/pocket_harness.exe
   to rotate it (`node bridge/bridge.mjs --rotate-master-key`). The **Access**
   page lists each device's last seen time and IP and the approval date/IP.
 
+### Desktop app on macOS and Linux
+
+Releases also carry portable desktop builds from the same sources:
+`PocketHarness-<version>-macos.zip` (unzip → `PocketHarness.app`) and
+`PocketHarness-<version>-linux-x64.tar.gz` (unpack → run `./pocket_harness`).
+The macOS archive is ad-hoc signed, not notarised, so the first launch needs
+right-click → **Open** (or `xattr -dr com.apple.quarantine PocketHarness.app`).
+The bundles hold the desktop app only; to run the gateway on that machine keep
+a checkout of this repository and point **Settings → Folder** at it (or start
+`node bridge/bridge.mjs` yourself — the app adopts a running gateway). Phones
+connect to a macOS or Linux host exactly as to a Windows one.
+
 **Bionic in debug mode.** `scripts\start-bionic-debug.cmd` (backed by
 `scripts/bionic-debug.ps1`) checks `http://127.0.0.1:9222/json/version` and
 waits for an open Bionic window (a `page` target in `http://127.0.0.1:9222/json`),
@@ -1563,7 +1575,7 @@ flutter build windows --release      # desktop app → build/windows/x64/runner/
 flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 
 # Windows installer (Inno Setup 6): bundles the desktop build, bridge/ and scripts/
-iscc /DAppVersion=2.7.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.7.0.exe
+iscc /DAppVersion=2.7.1 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.7.1.exe
 ```
 
 **Flavors.** `github` keeps the in-app APK updater (`REQUEST_INSTALL_PACKAGES`);

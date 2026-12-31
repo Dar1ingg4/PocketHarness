@@ -1,13 +1,13 @@
 ; PocketHarness Desktop installer (Inno Setup 6).
 ; Build from the repository root:
-;   iscc /DAppVersion=2.7.0 installer\pocketharness.iss
+;   iscc /DAppVersion=2.7.1 installer\pocketharness.iss
 ; The result is build\installer\PocketHarness-Setup-<version>.exe.
 ; The installer bundles the Flutter Windows build, the Node gateway (bridge\)
 ; and the Bionic debug script, so the installed folder is self-contained
 ; (findRepoDir looks for bridge\bridge.mjs next to pocket_harness.exe).
 
 #ifndef AppVersion
-  #define AppVersion "2.7.0"
+  #define AppVersion "2.7.1"
 #endif
 #define AppName "PocketHarness"
 #define AppExe "pocket_harness.exe"

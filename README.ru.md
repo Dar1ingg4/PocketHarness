@@ -1011,6 +1011,19 @@ build/windows/x64/runner/Release/pocket_harness.exe
   **Доступ** показывает у каждого устройства время и IP последней активности и
   дату/IP одобрения.
 
+### Десктопное приложение для macOS и Linux
+
+В Releases также лежат переносные десктоп-сборки из тех же исходников:
+`PocketHarness-<версия>-macos.zip` (распаковать → `PocketHarness.app`) и
+`PocketHarness-<версия>-linux-x64.tar.gz` (распаковать → запустить
+`./pocket_harness`). macOS-архив подписан ad-hoc, без нотаризации, поэтому при
+первом запуске нужно ПКМ → **Открыть** (или
+`xattr -dr com.apple.quarantine PocketHarness.app`). В архивах только
+десктоп-приложение; чтобы поднять шлюз на этой машине, держите рядом клон
+репозитория и укажите его в **Настройки → Папка** (или запустите
+`node bridge/bridge.mjs` сами — приложение подхватит работающий шлюз). Телефоны
+подключаются к хосту на macOS или Linux так же, как к Windows-хосту.
+
 **Bionic в debug-режиме.** `scripts\start-bionic-debug.cmd` (он же
 `scripts/bionic-debug.ps1`) проверяет `http://127.0.0.1:9222/json/version` и
 ждёт открытое окно Bionic (цель `page` в `http://127.0.0.1:9222/json`),
@@ -1561,7 +1574,7 @@ flutter build windows --release  # десктопное приложение →
 flutter build apk --release --flavor github --dart-define=PH_UPDATE_FEED=http://10.0.2.2:8899/latest.json
 
 # установщик Windows (Inno Setup 6): десктоп-сборка, bridge/ и scripts/
-iscc /DAppVersion=2.7.0 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.7.0.exe
+iscc /DAppVersion=2.7.1 installer\pocketharness.iss   # → build\installer\PocketHarness-Setup-2.7.1.exe
 ```
 
 **Флейворы.** `github` сохраняет встроенный апдейтер APK (`REQUEST_INSTALL_PACKAGES`),
